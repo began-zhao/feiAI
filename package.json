@@ -1,0 +1,18 @@
+{
+  "name": "feiai",
+  "private": true,
+  "description": "面向电商团队内部使用的开源 AI 创作平台",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @feiai/web --filter @feiai/worker dev",
+    "build": "pnpm --filter @feiai/web build",
+    "typecheck": "pnpm -r typecheck",
+    "db:generate": "pnpm --filter @feiai/db generate",
+    "db:migrate": "pnpm --filter @feiai/db migrate",
+    "db:seed": "pnpm --filter @feiai/db seed",
+    "db:setup": "pnpm db:migrate && pnpm db:seed"
+  }
+}
