@@ -2,13 +2,14 @@ import { createProductSchema, extForMime, getStorage, isAllowedUploadMime } from
 import { desc, eq, getDb, products } from "@feiai/db";
 import { NextResponse } from "next/server";
 import { handleError, jsonError } from "@/lib/http";
-import { getCurrentUser } from "@/lib/session";
+import { apiUser } from "@/lib/session";
 import { toProductView } from "@/lib/views";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 export async function GET() {
   try {
+    await apiUser();
     const rows = await getDb().select().from(products).orderBy(desc(products.createdAt));
     return NextResponse.json({ products: rows.map(toProductView) });
   } catch (err) {
@@ -19,7 +20,7 @@ export async function GET() {
 /** multipart/form-data：sku、name、category、sellingPoints（逗号或换行分隔）、image（可选）。 */
 export async function POST(req: Request) {
   try {
-    const user = await getCurrentUser();
+    const user = await apiUser();
     const form = await req.formData();
     const str = (k: string) => {
       const v = form.get(k);

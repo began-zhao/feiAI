@@ -30,7 +30,7 @@ function RailLink({ href, label, icon }: { href: string; label: string; icon: Ic
   );
 }
 
-export function Rail() {
+export function Rail({ isAdmin }: { isAdmin: boolean }) {
   return (
     <nav
       aria-label="主导航"
@@ -40,7 +40,7 @@ export function Rail() {
         <RailLink key={it.href} {...it} />
       ))}
       <div className="flex-1" />
-      <RailLink href="/admin" label="管理后台" icon="settings" />
+      {isAdmin && <RailLink href="/admin" label="管理后台" icon="settings" />}
     </nav>
   );
 }

@@ -4,11 +4,13 @@
  */
 import { eq } from "drizzle-orm";
 import { closeDb, getDb } from "./client";
+import { generatePassword, hashPassword } from "./password";
 import { creditLedger, departments, products, templates, users } from "./schema";
 
 const db = getDb();
-const email = process.env.DEFAULT_USER_EMAIL ?? "admin@feiai.local";
+const email = (process.env.ADMIN_EMAIL ?? "admin@feiai.local").toLowerCase();
 const INITIAL_CREDITS = 2000;
+let printPassword: string | undefined;
 
 await db.transaction(async (tx) => {
   let [user] = await tx.select().from(users).where(eq(users.email, email));
@@ -20,6 +22,14 @@ await db.transaction(async (tx) => {
       .returning();
     await tx.insert(creditLedger).values({ userId: user!.id, delta: INITIAL_CREDITS, reason: "grant", note: "初始额度" });
     console.log(`已创建管理员 ${email}，初始额度 ${INITIAL_CREDITS} 点`);
+  }
+
+  // 管理员还没有密码时设置一个：优先用 ADMIN_PASSWORD，否则随机生成并打印一次
+  if (!user!.passwordHash) {
+    const password = process.env.ADMIN_PASSWORD || generatePassword();
+    await tx.update(users).set({ passwordHash: await hashPassword(password) }).where(eq(users.id, user!.id));
+    if (!process.env.ADMIN_PASSWORD) printPassword = password;
+    else console.log(`已为 ${email} 设置 ADMIN_PASSWORD 中的密码`);
   }
 
   const existingTemplates = await tx.select({ id: templates.id }).from(templates).limit(1);
@@ -47,3 +57,7 @@ await db.transaction(async (tx) => {
 });
 
 await closeDb();
+
+if (printPassword) {
+  console.log(`\n管理员登录信息（只显示这一次，请登录后在右上角修改密码）：\n  邮箱：${email}\n  密码：${printPassword}\n`);
+}

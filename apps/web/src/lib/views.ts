@@ -1,7 +1,15 @@
 import "server-only";
-import { describeErrorCode, fileUrl, type TaskWithResults } from "@feiai/core";
-import type { Product, Template } from "@feiai/db";
-import type { ProductView, TaskView, TemplateView } from "./types";
+import { describeErrorCode, fileUrl, getBatch, latestPerCell, type BatchSummary, type TaskWithResults } from "@feiai/core";
+import { getDb, inArray, products, templates, type Product, type Result, type Template } from "@feiai/db";
+import type {
+  BatchDetailView,
+  BatchSummaryView,
+  CellView,
+  ProductView,
+  ResultView,
+  TaskView,
+  TemplateView,
+} from "./types";
 
 export function toTaskView(t: TaskWithResults): TaskView {
   return {
@@ -18,10 +26,68 @@ export function toTaskView(t: TaskWithResults): TaskView {
     templateId: t.input.templateId ?? null,
     error: t.status === "failed" ? t.error : null,
     errorLabel: t.status === "failed" ? describeErrorCode(t.errorCode) : null,
+    batchId: t.batchId,
     createdAt: t.createdAt.toISOString(),
-    results: t.results
-      .filter((r) => r.storageKey)
-      .map((r) => ({ id: r.id, url: fileUrl(r.storageKey)!, width: r.width, height: r.height })),
+    results: t.results.flatMap(toResultView),
+  };
+}
+
+function toResultView(r: Result): ResultView[] {
+  return r.storageKey ? [{ id: r.id, url: fileUrl(r.storageKey)!, width: r.width, height: r.height, picked: r.picked }] : [];
+}
+
+export function toBatchSummaryView(b: BatchSummary): BatchSummaryView {
+  return {
+    id: b.id,
+    name: b.name,
+    tool: b.tool,
+    model: b.model,
+    aspectRatio: b.aspectRatio,
+    countPerItem: b.countPerItem,
+    products: b.productIds.length,
+    templates: b.templateIds.length,
+    cells: b.productIds.length * b.templateIds.length,
+    succeeded: b.succeeded,
+    failed: b.failed,
+    active: b.active,
+    credits: b.credits,
+    picked: b.picked,
+    createdAt: b.createdAt.toISOString(),
+  };
+}
+
+/** 组装审核矩阵需要的全部数据。商品和模板按批次创建时的顺序排列。 */
+export async function loadBatchView(userId: string, batchId: string): Promise<BatchDetailView> {
+  const { batch, tasks: list } = await getBatch(userId, batchId);
+  const db = getDb();
+  const [productRows, templateRows] = await Promise.all([
+    db.select().from(products).where(inArray(products.id, batch.productIds)),
+    db.select().from(templates).where(inArray(templates.id, batch.templateIds)),
+  ]);
+  const order = (ids: string[]) => (a: { id: string }, b: { id: string }) => ids.indexOf(a.id) - ids.indexOf(b.id);
+
+  const latest = latestPerCell(list);
+  const cells: Record<string, CellView> = {};
+  for (const [key, task] of latest) cells[key] = { task: toTaskView(task), kept: [] };
+  for (const t of list) {
+    const key = `${t.input.productId}|${t.input.templateId}`;
+    if (latest.get(key) === t) continue;
+    const kept = t.results.filter((r) => r.picked).flatMap(toResultView);
+    if (kept.length) (cells[key] ??= { task: null, kept: [] }).kept.push(...kept);
+  }
+
+  return {
+    id: batch.id,
+    name: batch.name,
+    tool: batch.tool,
+    model: batch.model,
+    aspectRatio: batch.aspectRatio,
+    countPerItem: batch.countPerItem,
+    userPrompt: batch.userPrompt,
+    createdAt: batch.createdAt.toISOString(),
+    products: productRows.sort(order(batch.productIds)).map(toProductView),
+    templates: templateRows.sort(order(batch.templateIds)).map(toTemplateView),
+    cells,
   };
 }
 

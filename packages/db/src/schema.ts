@@ -38,9 +38,25 @@ export const users = pgTable(
     departmentId: uuid("department_id").references(() => departments.id),
     /** 可用额度（点）。每次变动都必须同时写一条 credit_ledger。 */
     creditBalance: integer("credit_balance").notNull().default(0),
+    /** scrypt 哈希，格式见 packages/core/src/auth.ts。为空表示还不能登录。 */
+    passwordHash: text("password_hash"),
+    disabled: boolean("disabled").notNull().default(false),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("users_email_idx").on(t.email)],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    /** 会话 token 的 SHA-256。数据库泄露也拿不到可用的 token。 */
+    id: text("id").primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
 );
 
 export const creditLedger = pgTable(
@@ -88,6 +104,26 @@ export const templates = pgTable("templates", {
   createdAt: createdAt(),
 });
 
+export const batches = pgTable(
+  "batches",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    name: text("name").notNull(),
+    tool: toolKind("tool").notNull(),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    aspectRatio: text("aspect_ratio").notNull(),
+    countPerItem: integer("count_per_item").notNull(),
+    userPrompt: text("user_prompt"),
+    /** 行（商品）与列（模板）的顺序，审核矩阵按这个顺序展示。 */
+    productIds: jsonb("product_ids").$type<string[]>().notNull(),
+    templateIds: jsonb("template_ids").$type<string[]>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("batches_user_idx").on(t.userId, t.createdAt)],
+);
+
 export type TaskInput = {
   prompt: string;
   /** 用户自己写的补充描述，用于界面展示。 */
@@ -109,6 +145,9 @@ export const tasks = pgTable(
     provider: text("provider").notNull(),
     model: text("model").notNull(),
     status: taskStatus("status").notNull().default("queued"),
+    batchId: uuid("batch_id").references(() => batches.id, { onDelete: "cascade" }),
+    /** 越小越先执行。工作台单次生成为 0，批量为 10，避免批量任务堵住交互。 */
+    priority: integer("priority").notNull().default(0),
     input: jsonb("input").$type<TaskInput>().notNull(),
     /** 提交时预扣的额度。失败会全额退回。 */
     cost: integer("cost").notNull(),
@@ -126,7 +165,8 @@ export const tasks = pgTable(
     finishedAt: timestamp("finished_at", { withTimezone: true }),
   },
   (t) => [
-    index("tasks_claim_idx").on(t.status, t.runAfter),
+    index("tasks_claim_idx").on(t.status, t.priority, t.runAfter),
+    index("tasks_batch_idx").on(t.batchId),
     index("tasks_user_idx").on(t.userId, t.createdAt),
   ],
 );
@@ -144,6 +184,8 @@ export const results = pgTable(
     height: integer("height"),
     text: text("text"),
     favorite: boolean("favorite").notNull().default(false),
+    /** 批量审核时是否勾选，打包下载只包含勾选的结果。 */
+    picked: boolean("picked").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [index("results_task_idx").on(t.taskId, t.index)],
@@ -153,6 +195,7 @@ export type User = typeof users.$inferSelect;
 export type Product = typeof products.$inferSelect;
 export type Template = typeof templates.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
+export type Batch = typeof batches.$inferSelect;
 export type Result = typeof results.$inferSelect;
 export type ToolKind = (typeof toolKind.enumValues)[number];
 export type TaskStatus = (typeof taskStatus.enumValues)[number];

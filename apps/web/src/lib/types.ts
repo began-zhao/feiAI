@@ -16,8 +16,17 @@ export interface TaskView {
   templateId: string | null;
   error: string | null;
   errorLabel: string | null;
+  batchId: string | null;
   createdAt: string;
-  results: { id: string; url: string; width: number | null; height: number | null }[];
+  results: ResultView[];
+}
+
+export interface ResultView {
+  id: string;
+  url: string;
+  width: number | null;
+  height: number | null;
+  picked: boolean;
 }
 
 export interface ProductView {
@@ -43,4 +52,43 @@ export interface ModelView {
   name: string;
   tools: string[];
   creditsPerImage: number;
+}
+
+export interface BatchSummaryView {
+  id: string;
+  name: string;
+  tool: string;
+  model: string;
+  aspectRatio: string;
+  countPerItem: number;
+  products: number;
+  templates: number;
+  cells: number;
+  succeeded: number;
+  failed: number;
+  active: number;
+  credits: number;
+  picked: number;
+  createdAt: string;
+}
+
+/** 审核矩阵的一格：最新的任务，以及更早任务里已经勾选的图（重跑后保留之前的选择）。 */
+export interface CellView {
+  task: TaskView | null;
+  kept: ResultView[];
+}
+
+export interface BatchDetailView {
+  id: string;
+  name: string;
+  tool: string;
+  model: string;
+  aspectRatio: string;
+  countPerItem: number;
+  userPrompt: string | null;
+  createdAt: string;
+  products: ProductView[];
+  templates: TemplateView[];
+  /** key 为 `${productId}|${templateId}` */
+  cells: Record<string, CellView>;
 }

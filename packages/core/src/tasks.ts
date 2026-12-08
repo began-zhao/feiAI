@@ -2,7 +2,7 @@
  * 任务队列 + 额度账本，全部基于 Postgres，不依赖 Redis。
  *
  * 生命周期：
- *   createTask   预扣额度 → queued
+ *   enqueueTasks 预扣额度 → queued（单次生成和批量共用）
  *   claimTask    worker 用 FOR UPDATE SKIP LOCKED 领取 → running（加锁）
  *   markPending  供应商还在生成，释放锁，run_after 之后再来轮询
  *   retryLater   可重试的错误，退避后重新提交
@@ -16,21 +16,28 @@ import {
   eq,
   getDb,
   inArray,
+  isNull,
   products,
   results,
   sql,
   tasks,
   templates,
   users,
+  type Db,
+  type Product,
   type Result,
   type Task,
+  type Template,
   type TaskInput,
   type ToolKind,
 } from "@feiai/db";
+import type { SQL } from "drizzle-orm";
 import { buildPrompt } from "./prompt";
 import { findModel } from "./providers/registry";
 import type { GeneratedFile } from "./providers/types";
 import { extForMime, getStorage } from "./storage";
+
+export type DbTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 export class AppError extends Error {
   constructor(
@@ -46,8 +53,7 @@ export class AppError extends Error {
 const LOCK_TIMEOUT = "5 minutes";
 export const MAX_ATTEMPTS = 3;
 
-export interface CreateTaskArgs {
-  userId: string;
+export interface TaskSpecArgs {
   tool: ToolKind;
   providerId: string;
   modelId: string;
@@ -56,49 +62,107 @@ export interface CreateTaskArgs {
   userPrompt?: string;
   aspectRatio: TaskInput["aspectRatio"];
   count: number;
+  seed?: number;
 }
 
-export async function createTask(args: CreateTaskArgs): Promise<Task> {
+export interface CreateTaskArgs extends TaskSpecArgs {
+  userId: string;
+}
+
+/** 准备好、但还没入库的任务。 */
+export interface TaskSpec {
+  tool: ToolKind;
+  provider: string;
+  model: string;
+  input: TaskInput;
+  cost: number;
+}
+
+type Lookup = { products: Map<string, Product>; templates: Map<string, Template> };
+
+async function loadLookup(productIds: string[], templateIds: string[]): Promise<Lookup> {
   const db = getDb();
+  const [ps, ts] = await Promise.all([
+    productIds.length ? db.select().from(products).where(inArray(products.id, productIds)) : [],
+    templateIds.length ? db.select().from(templates).where(inArray(templates.id, templateIds)) : [],
+  ]);
+  return { products: new Map(ps.map((p) => [p.id, p])), templates: new Map(ts.map((t) => [t.id, t])) };
+}
+
+function buildSpec(args: TaskSpecArgs, lookup: Lookup): TaskSpec {
   const found = findModel(args.providerId, args.modelId);
   if (!found) throw new AppError("invalid", "模型不可用，请检查供应商配置");
   if (!found.model.tools.includes(args.tool)) throw new AppError("invalid", "该模型不支持这个工具");
 
-  const [product] = args.productId ? await db.select().from(products).where(eq(products.id, args.productId)) : [];
+  const product = args.productId ? lookup.products.get(args.productId) : undefined;
   if (args.productId && !product) throw new AppError("not_found", "商品不存在");
-  const [template] = args.templateId ? await db.select().from(templates).where(eq(templates.id, args.templateId)) : [];
+  const template = args.templateId ? lookup.templates.get(args.templateId) : undefined;
   if (args.templateId && !template) throw new AppError("not_found", "模板不存在");
+  if (template && template.tool !== args.tool) throw new AppError("invalid", "模板和工具不匹配");
 
   const prompt = buildPrompt({ tool: args.tool, template, product, userPrompt: args.userPrompt });
   if (!prompt) throw new AppError("invalid", "请填写描述，或选择商品和模板");
 
   const refKey = product?.cutoutImageKey ?? product?.originalImageKey;
-  const input: TaskInput = {
-    prompt,
-    userPrompt: args.userPrompt?.trim() || undefined,
-    productId: product?.id,
-    templateId: template?.id,
-    aspectRatio: args.aspectRatio,
-    count: args.count,
-    referenceImageKeys: refKey && found.model.supportsReference ? [refKey] : [],
+  return {
+    tool: args.tool,
+    provider: args.providerId,
+    model: args.modelId,
+    cost: found.model.creditsPerImage * args.count,
+    input: {
+      prompt,
+      userPrompt: args.userPrompt?.trim() || undefined,
+      productId: product?.id,
+      templateId: template?.id,
+      aspectRatio: args.aspectRatio,
+      count: args.count,
+      seed: args.seed,
+      referenceImageKeys: refKey && found.model.supportsReference ? [refKey] : [],
+    },
   };
-  const cost = found.model.creditsPerImage * args.count;
+}
 
-  return db.transaction(async (tx) => {
-    const charged = await tx
-      .update(users)
-      .set({ creditBalance: sql`${users.creditBalance} - ${cost}` })
-      .where(and(eq(users.id, args.userId), sql`${users.creditBalance} >= ${cost}`))
-      .returning({ id: users.id });
-    if (charged.length === 0) throw new AppError("insufficient_credits", `额度不足，本次需要 ${cost} 点`);
+/** 校验参数并拼好提示词，返回待入库的任务。 */
+export async function prepareTasks(items: TaskSpecArgs[]): Promise<TaskSpec[]> {
+  const lookup = await loadLookup(
+    [...new Set(items.flatMap((i) => (i.productId ? [i.productId] : [])))],
+    [...new Set(items.flatMap((i) => (i.templateId ? [i.templateId] : [])))],
+  );
+  return items.map((i) => buildSpec(i, lookup));
+}
 
-    const [task] = await tx
-      .insert(tasks)
-      .values({ userId: args.userId, tool: args.tool, provider: args.providerId, model: args.modelId, input, cost })
-      .returning();
-    await tx.insert(creditLedger).values({ userId: args.userId, delta: -cost, reason: "reserve", taskId: task!.id });
-    return task!;
-  });
+/**
+ * 在一个事务里一次性预扣全部额度并写入任务。额度不够时一个都不会创建。
+ * 每个任务单独记一条账，失败退款时按任务退。
+ */
+export async function enqueueTasks(
+  tx: DbTx,
+  userId: string,
+  specs: TaskSpec[],
+  opts: { batchId?: string; priority?: number } = {},
+): Promise<Task[]> {
+  const total = specs.reduce((n, s) => n + s.cost, 0);
+  const charged = await tx
+    .update(users)
+    .set({ creditBalance: sql`${users.creditBalance} - ${total}` })
+    .where(and(eq(users.id, userId), sql`${users.creditBalance} >= ${total}`))
+    .returning({ id: users.id });
+  if (charged.length === 0) throw new AppError("insufficient_credits", `额度不足，本次需要 ${total} 点`);
+
+  const rows = await tx
+    .insert(tasks)
+    .values(specs.map((s) => ({ ...s, userId, batchId: opts.batchId, priority: opts.priority ?? 0 })))
+    .returning();
+  await tx
+    .insert(creditLedger)
+    .values(rows.map((t) => ({ userId, delta: -t.cost, reason: "reserve" as const, taskId: t.id })));
+  return rows;
+}
+
+export async function createTask(args: CreateTaskArgs): Promise<Task> {
+  const [spec] = await prepareTasks([args]);
+  const [task] = await getDb().transaction((tx) => enqueueTasks(tx, args.userId, [spec!]));
+  return task!;
 }
 
 /** 领取一个到期的任务。没有可做的任务时返回 null。 */
@@ -114,7 +178,7 @@ export async function claimTask(): Promise<Task | null> {
       WHERE status IN ('queued', 'running')
         AND run_after <= now()
         AND (locked_at IS NULL OR locked_at < now() - ${sql.raw(`interval '${LOCK_TIMEOUT}'`)})
-      ORDER BY run_after
+      ORDER BY priority, run_after
       LIMIT 1
       FOR UPDATE SKIP LOCKED
     )
@@ -195,9 +259,10 @@ export async function failTask(taskId: string, error: string, code: string): Pro
 
 export type TaskWithResults = Task & { results: Result[] };
 
-export async function listTasks(userId: string, limit = 30): Promise<TaskWithResults[]> {
+export async function listTasksWhere(where: SQL | undefined, limit?: number): Promise<TaskWithResults[]> {
   const db = getDb();
-  const rows = await db.select().from(tasks).where(eq(tasks.userId, userId)).orderBy(desc(tasks.createdAt)).limit(limit);
+  const q = db.select().from(tasks).where(where).orderBy(desc(tasks.createdAt));
+  const rows = limit ? await q.limit(limit) : await q;
   if (rows.length === 0) return [];
   const res = await db
     .select()
@@ -207,4 +272,12 @@ export async function listTasks(userId: string, limit = 30): Promise<TaskWithRes
   const byTask = new Map<string, Result[]>();
   for (const r of res) byTask.set(r.taskId, [...(byTask.get(r.taskId) ?? []), r]);
   return rows.map((t) => ({ ...t, results: byTask.get(t.id) ?? [] }));
+}
+
+/** 工作台的生成记录：只包含单次生成，不包含批量任务。 */
+export function listTasks(userId: string, limit = 30, opts: { includeBatch?: boolean } = {}) {
+  return listTasksWhere(
+    opts.includeBatch ? eq(tasks.userId, userId) : and(eq(tasks.userId, userId), isNull(tasks.batchId)),
+    limit,
+  );
 }

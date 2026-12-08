@@ -1,13 +1,42 @@
 import "server-only";
-import { eq, getDb, users, type User } from "@feiai/db";
+import { SESSION_COOKIE, validateSession } from "@feiai/core";
+import type { User } from "@feiai/db";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { cache } from "react";
+import { HttpError } from "./http";
 
-/**
- * v0.1 还没有登录系统：所有请求都以 DEFAULT_USER_EMAIL 对应的种子账号执行。
- * 接入登录后，只需要替换这个函数。
- */
-export async function getCurrentUser(): Promise<User> {
-  const email = process.env.DEFAULT_USER_EMAIL ?? "admin@feiai.local";
-  const [user] = await getDb().select().from(users).where(eq(users.email, email));
-  if (!user) throw new Error(`找不到用户 ${email}，请先运行 pnpm db:setup 初始化数据库`);
+/** 同一次请求内只查一次数据库。 */
+export const getSessionUser = cache(async (): Promise<User | null> => {
+  return validateSession((await cookies()).get(SESSION_COOKIE)?.value);
+});
+
+export async function getSessionToken(): Promise<string | undefined> {
+  return (await cookies()).get(SESSION_COOKIE)?.value;
+}
+
+/** 页面用：未登录跳转到登录页。 */
+export async function requireUser(): Promise<User> {
+  const user = await getSessionUser();
+  if (!user) redirect("/login");
+  return user;
+}
+
+export async function requireAdmin(): Promise<User> {
+  const user = await requireUser();
+  if (user.role !== "admin") redirect("/studio");
+  return user;
+}
+
+/** API 用：未登录返回 401，由 handleError 转成响应。 */
+export async function apiUser(): Promise<User> {
+  const user = await getSessionUser();
+  if (!user) throw new HttpError(401, "请先登录");
+  return user;
+}
+
+export async function apiAdmin(): Promise<User> {
+  const user = await apiUser();
+  if (user.role !== "admin") throw new HttpError(403, "需要管理员权限");
   return user;
 }

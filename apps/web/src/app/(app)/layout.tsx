@@ -1,12 +1,13 @@
 import { Icon } from "@/components/icon";
 import { Rail } from "@/components/rail";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { getCurrentUser } from "@/lib/session";
+import { UserMenu } from "@/components/user-menu";
+import { requireUser } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const user = await getCurrentUser();
+  const user = await requireUser();
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="flex min-h-13 flex-wrap items-center gap-3 border-b border-line px-4 py-2">
@@ -21,15 +22,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           {user.creditBalance.toLocaleString("zh-CN")} 点
         </span>
         <ThemeToggle />
-        <span
-          className="grid size-7 place-items-center rounded-full bg-selected text-[11px]"
-          title={`${user.name}（${user.email}）`}
-        >
-          {user.name.slice(0, 1)}
-        </span>
+        <UserMenu name={user.name} email={user.email} role={user.role} />
       </header>
       <div className="flex flex-1 max-md:flex-col">
-        <Rail />
+        <Rail isAdmin={user.role === "admin"} />
         <div className="flex min-w-0 flex-1">{children}</div>
       </div>
     </div>

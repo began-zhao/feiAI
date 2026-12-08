@@ -5,4 +5,7 @@ export { mockProvider } from "./providers/mock";
 export * from "./storage";
 export * from "./prompt";
 export * from "./tasks";
+export * from "./batches";
+export * from "./auth";
+export * from "./admin";
 export * from "./validation";
