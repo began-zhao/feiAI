@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client";
-import type { BatchDetailView, CellView, ResultView } from "@/lib/types";
+import type { BatchDetailView, CellView, ExportPresetView, ResultView } from "@/lib/types";
+import { ExportDialog } from "../export-dialog";
 import { Icon } from "../icon";
 import { ProductThumb } from "../product-thumb";
 import { ErrorNote, btnPrimary, btnSecondary } from "../ui";
@@ -27,13 +28,14 @@ function isActive(cell: CellView | undefined) {
   return cell?.task?.status === "queued" || cell?.task?.status === "running";
 }
 
-export function BatchReview({ initial }: { initial: BatchDetailView }) {
+export function BatchReview({ initial, presets }: { initial: BatchDetailView; presets: ExportPresetView[] }) {
   const router = useRouter();
   const [batch, setBatch] = useState(initial);
   const [pos, setPos] = useState<Pos>({ row: 0, col: 0, slot: 0 });
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const grid = useRef<HTMLDivElement>(null);
 
   const { products, templates } = batch;
@@ -294,18 +296,29 @@ export function BatchReview({ initial }: { initial: BatchDetailView }) {
         <button type="button" onClick={autoPick} disabled={busy === "auto" || stats.done === 0} className={`${btnSecondary} h-8 text-[12.5px]`}>
           每格自动选第一张
         </button>
-        {stats.picked > 0 ? (
-          <a href={`/api/batches/${batch.id}/download`} download className={`${btnPrimary} h-8 text-[12.5px]`}>
-            <Icon name="download" size={14} />
-            按 SKU 打包下载
-          </a>
-        ) : (
-          <button type="button" disabled className={`${btnPrimary} h-8 text-[12.5px]`}>
-            <Icon name="download" size={14} />
-            按 SKU 打包下载
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => setExporting(true)}
+          disabled={stats.picked === 0}
+          title={stats.picked === 0 ? "先勾选要导出的图" : undefined}
+          className={`${btnPrimary} h-8 text-[12.5px]`}
+        >
+          <Icon name="download" size={14} />
+          按 SKU 打包下载
+        </button>
       </div>
+
+      <ExportDialog
+        open={exporting}
+        onClose={() => setExporting(false)}
+        count={stats.picked}
+        presets={presets}
+        onExport={(c) => {
+          setExporting(false);
+          const q = new URLSearchParams({ presets: c.presets.join(","), fit: c.fit });
+          window.location.assign(`/api/batches/${batch.id}/download?${q}`);
+        }}
+      />
 
       {preview && focused && p && t && (
         <Preview

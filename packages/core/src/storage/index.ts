@@ -63,12 +63,75 @@ class LocalStorage implements Storage {
     assertSafeKey(key);
     try {
       const data = await readFile(join(this.baseDir, key));
-      return { data, mime: MIME_BY_EXT[extname(key).toLowerCase()] ?? "application/octet-stream" };
+      return { data, mime: mimeForKey(key) };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;
     }
   }
+}
+
+function mimeForKey(key: string): string {
+  return MIME_BY_EXT[extname(key).toLowerCase()] ?? "application/octet-stream";
+}
+
+/**
+ * S3 兼容存储：AWS S3、MinIO、阿里云 OSS、腾讯云 COS、Cloudflare R2 等。
+ * 文件仍然通过 /api/files 读取（需要登录），桶本身不需要也不应该公开。
+ */
+class S3Storage implements Storage {
+  private client: Promise<import("@aws-sdk/client-s3").S3Client>;
+
+  constructor(
+    private readonly bucket: string,
+    private readonly prefix: string,
+    config: { endpoint?: string; region: string; forcePathStyle: boolean; accessKeyId: string; secretAccessKey: string },
+  ) {
+    // 按需加载 SDK，用本地存储时不引入
+    this.client = import("@aws-sdk/client-s3").then(
+      ({ S3Client }) =>
+        new S3Client({
+          endpoint: config.endpoint,
+          region: config.region,
+          forcePathStyle: config.forcePathStyle,
+          credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
+        }),
+    );
+  }
+
+  async put(key: string, data: Buffer, mime: string): Promise<void> {
+    assertSafeKey(key);
+    const { PutObjectCommand } = await import("@aws-sdk/client-s3");
+    await (await this.client).send(
+      new PutObjectCommand({ Bucket: this.bucket, Key: this.prefix + key, Body: data, ContentType: mime }),
+    );
+  }
+
+  async get(key: string): Promise<StoredFile | null> {
+    assertSafeKey(key);
+    const { GetObjectCommand } = await import("@aws-sdk/client-s3");
+    try {
+      const res = await (await this.client).send(new GetObjectCommand({ Bucket: this.bucket, Key: this.prefix + key }));
+      const data = Buffer.from(await res.Body!.transformToByteArray());
+      return { data, mime: res.ContentType || mimeForKey(key) };
+    } catch (err) {
+      const e = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (e.name === "NoSuchKey" || e.$metadata?.httpStatusCode === 404) return null;
+      throw err;
+    }
+  }
+}
+
+function required(name: string): string {
+  const v = process.env[name]?.trim();
+  if (!v) throw new Error(`STORAGE_DRIVER=s3 时需要配置 ${name}`);
+  return v;
+}
+
+/** 本地目录存储。迁移脚本也用它读取旧文件。 */
+export function createLocalStorage(dir = process.env.STORAGE_DIR ?? "./data/storage"): Storage {
+  loadRootEnv();
+  return new LocalStorage(fromRoot(dir));
 }
 
 let instance: Storage | undefined;
@@ -77,8 +140,20 @@ export function getStorage(): Storage {
   if (!instance) {
     loadRootEnv();
     const driver = process.env.STORAGE_DRIVER ?? "local";
-    if (driver !== "local") throw new Error(`暂不支持的存储驱动：${driver}（v0.1 只支持 local）`);
-    instance = new LocalStorage(fromRoot(process.env.STORAGE_DIR ?? "./data/storage"));
+    if (driver === "local") {
+      instance = createLocalStorage();
+    } else if (driver === "s3") {
+      const prefix = (process.env.S3_PREFIX ?? "").replace(/^\/+|\/+$/g, "");
+      instance = new S3Storage(required("S3_BUCKET"), prefix ? `${prefix}/` : "", {
+        endpoint: process.env.S3_ENDPOINT?.trim() || undefined,
+        region: process.env.S3_REGION?.trim() || "us-east-1",
+        forcePathStyle: process.env.S3_FORCE_PATH_STYLE === "true",
+        accessKeyId: required("S3_ACCESS_KEY_ID"),
+        secretAccessKey: required("S3_SECRET_ACCESS_KEY"),
+      });
+    } else {
+      throw new Error(`不支持的存储驱动：${driver}（可选 local、s3）`);
+    }
   }
   return instance;
 }

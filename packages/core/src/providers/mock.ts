@@ -2,7 +2,7 @@ import { ProviderError } from "./errors";
 import type { AspectRatio, GenerateImageRequest, GeneratedFile, ImageProvider, SubmitOutcome } from "./types";
 
 /**
- * 不需要任何 Key 的演示供应商：模拟排队和异步生成，返回 SVG 示意图。
+ * 不需要任何 Key 的演示供应商：模拟排队和异步生成，返回 JPEG 示意图（先画 SVG 再栅格化，和真实供应商一样是位图）。
  * 提示词里包含「审核测试」时会模拟内容审核失败，方便演示失败与退额度流程。
  */
 export const mockProvider: ImageProvider = {
@@ -32,7 +32,7 @@ export const mockProvider: ImageProvider = {
     if (Date.now() - startedAt < duration) {
       return { kind: "pending", providerTaskId, pollAfterMs: 1000 };
     }
-    const files = Array.from({ length: req.count }, (_, i) => renderMockImage(req, i));
+    const files = await Promise.all(Array.from({ length: req.count }, (_, i) => rasterize(renderMockImage(req, i))));
     return { kind: "done", files };
   },
 };
@@ -101,4 +101,11 @@ export function renderMockImage(req: GenerateImageRequest, index: number): Gener
   </g>
 </svg>`;
   return { data: Buffer.from(svg, "utf8"), mime: "image/svg+xml", width: w, height: h };
+}
+
+/** 和真实供应商一样返回 JPEG，后续的隐式标识、尺寸导出都走同一条路径。 */
+async function rasterize(file: GeneratedFile): Promise<GeneratedFile> {
+  const { default: sharp } = await import("sharp");
+  const data = await sharp(file.data).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
+  return { ...file, data, mime: "image/jpeg" };
 }

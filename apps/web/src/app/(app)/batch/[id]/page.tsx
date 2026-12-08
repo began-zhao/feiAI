@@ -1,4 +1,4 @@
-import { AppError } from "@feiai/core";
+import { AppError, EXPORT_PRESETS } from "@feiai/core";
 import { notFound } from "next/navigation";
 import { BatchReview } from "@/components/batch/batch-review";
 import { requireUser } from "@/lib/session";
@@ -11,7 +11,7 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
   const { id } = await params;
   if (!UUID.test(id)) notFound();
   try {
-    return <BatchReview initial={await loadBatchView(user.id, id)} />;
+    return <BatchReview initial={await loadBatchView(user.id, id)} presets={EXPORT_PRESETS} />;
   } catch (err) {
     if (err instanceof AppError && err.code === "not_found") notFound();
     throw err;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EXPORT_PRESET_IDS } from "./export";
 
 export const createTaskSchema = z.object({
   tool: z.enum(["scene", "white_bg", "free"]),
@@ -74,4 +75,27 @@ export const adjustCreditsSchema = z.object({
     .max(1_000_000)
     .refine((n) => n !== 0, "调整数量不能为 0"),
   note: z.string().max(100).optional(),
+});
+
+/** 导出选项：至少选一个尺寸（original 表示原图）。 */
+export const exportOptionsSchema = z.object({
+  presets: z
+    .array(z.enum(EXPORT_PRESET_IDS, "未知的导出尺寸"))
+    .min(1, "请至少选择一个导出尺寸")
+    .max(EXPORT_PRESET_IDS.length)
+    .transform((a) => [...new Set(a)]),
+  fit: z.enum(["contain", "cover"]).default("contain"),
+});
+export type ExportOptions = z.infer<typeof exportOptionsSchema>;
+
+export const exportAssetsSchema = exportOptionsSchema.extend({
+  resultIds: z.array(z.uuid("id 无效")).min(1, "请至少选择一张图").max(500, "一次最多导出 500 张"),
+});
+
+export const assetQuerySchema = z.object({
+  scope: z.enum(["mine", "team"]).default("mine"),
+  tool: z.enum(["scene", "white_bg", "free"], "未知的类型").optional(),
+  q: z.string().trim().max(100).optional(),
+  picked: z.enum(["1"]).optional(),
+  cursor: z.string().max(100).optional(),
 });

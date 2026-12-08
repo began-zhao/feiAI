@@ -13,6 +13,7 @@
     "db:generate": "pnpm --filter @feiai/db generate",
     "db:migrate": "pnpm --filter @feiai/db migrate",
     "db:seed": "pnpm --filter @feiai/db seed",
-    "db:setup": "pnpm db:migrate && pnpm db:seed"
+    "db:setup": "pnpm db:migrate && pnpm db:seed",
+    "storage:migrate": "pnpm --filter @feiai/core storage:migrate"
   }
 }

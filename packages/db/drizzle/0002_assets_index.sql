@@ -1,0 +1,1 @@
+CREATE INDEX "results_created_idx" ON "results" USING btree ("created_at" DESC NULLS LAST,"id" DESC NULLS LAST);

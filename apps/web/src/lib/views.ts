@@ -1,7 +1,16 @@
 import "server-only";
-import { describeErrorCode, fileUrl, getBatch, latestPerCell, type BatchSummary, type TaskWithResults } from "@feiai/core";
+import {
+  describeErrorCode,
+  fileUrl,
+  getBatch,
+  latestPerCell,
+  type AssetRow,
+  type BatchSummary,
+  type TaskWithResults,
+} from "@feiai/core";
 import { getDb, inArray, products, templates, type Product, type Result, type Template } from "@feiai/db";
 import type {
+  AssetView,
   BatchDetailView,
   BatchSummaryView,
   CellView,
@@ -105,4 +114,23 @@ export function toProductView(p: Product): ProductView {
 export function toTemplateView(t: Template): TemplateView {
   const [a = "#888888", b = "#555555"] = (t.swatch ?? "").split("/");
   return { id: t.id, tool: t.tool, name: t.name, swatch: [a, b] };
+}
+
+export function toAssetView(a: AssetRow, viewerId: string): AssetView {
+  return {
+    id: a.id,
+    url: fileUrl(a.storageKey)!,
+    width: a.width,
+    height: a.height,
+    picked: a.picked,
+    createdAt: a.createdAt.toISOString(),
+    tool: a.tool,
+    model: a.model,
+    batchId: a.batchId,
+    mine: a.userId === viewerId,
+    userName: a.userName,
+    sku: a.sku,
+    productName: a.productName,
+    templateName: a.templateName,
+  };
 }

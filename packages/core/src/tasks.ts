@@ -31,7 +31,9 @@ import {
   type TaskInput,
   type ToolKind,
 } from "@feiai/db";
+import { randomUUID } from "node:crypto";
 import type { SQL } from "drizzle-orm";
+import { ensureAigcLabel } from "./aigc";
 import { buildPrompt } from "./prompt";
 import { findModel } from "./providers/registry";
 import type { GeneratedFile } from "./providers/types";
@@ -227,9 +229,12 @@ export async function completeTask(task: Task, files: GeneratedFile[]): Promise<
   const day = new Date().toISOString().slice(0, 10).replace(/-/g, "/");
   const rows: (typeof results.$inferInsert)[] = [];
   for (const [i, f] of files.entries()) {
+    const id = randomUUID();
     const key = `results/${day}/${task.id}/${i}.${extForMime(f.mime)}`;
-    await storage.put(key, f.data, f.mime);
-    rows.push({ taskId: task.id, index: i, type: "image", storageKey: key, mime: f.mime, width: f.width, height: f.height });
+    // 写入 AI 生成内容隐式标识；供应商已经写过的保留原样
+    const { data } = await ensureAigcLabel(f, id);
+    await storage.put(key, data, f.mime);
+    rows.push({ id, taskId: task.id, index: i, type: "image", storageKey: key, mime: f.mime, width: f.width, height: f.height });
   }
   await getDb().transaction(async (tx) => {
     if (rows.length) await tx.insert(results).values(rows);

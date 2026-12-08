@@ -92,3 +92,28 @@ export interface BatchDetailView {
   /** key 为 `${productId}|${templateId}` */
   cells: Record<string, CellView>;
 }
+
+export interface AssetView {
+  id: string;
+  url: string;
+  width: number | null;
+  height: number | null;
+  picked: boolean;
+  createdAt: string;
+  tool: string;
+  model: string;
+  batchId: string | null;
+  mine: boolean;
+  userName: string;
+  sku: string | null;
+  productName: string | null;
+  templateName: string | null;
+}
+
+export interface ExportPresetView {
+  id: string;
+  platform: string;
+  name: string;
+  width: number;
+  height: number;
+}

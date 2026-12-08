@@ -8,4 +8,7 @@ export * from "./tasks";
 export * from "./batches";
 export * from "./auth";
 export * from "./admin";
+export * from "./aigc";
+export * from "./assets";
+export * from "./export";
 export * from "./validation";

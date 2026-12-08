@@ -201,6 +201,7 @@ export async function autoPickFirst(userId: string, batchId: string): Promise<nu
 }
 
 export interface PickedFile {
+  id: string;
   sku: string;
   templateName: string;
   storageKey: string;
@@ -211,6 +212,7 @@ export async function pickedFiles(userId: string, batchId: string): Promise<{ ba
   const batch = await ownBatch(userId, batchId);
   const rows = await getDb()
     .select({
+      id: results.id,
       sku: products.sku,
       templateName: templates.name,
       storageKey: results.storageKey,

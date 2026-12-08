@@ -188,7 +188,11 @@ export const results = pgTable(
     picked: boolean("picked").notNull().default(false),
     createdAt: createdAt(),
   },
-  (t) => [index("results_task_idx").on(t.taskId, t.index)],
+  (t) => [
+    index("results_task_idx").on(t.taskId, t.index),
+    // 作品库按时间倒序翻页
+    index("results_created_idx").on(t.createdAt.desc(), t.id.desc()),
+  ],
 );
 
 export type User = typeof users.$inferSelect;
