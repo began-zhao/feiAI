@@ -4,6 +4,7 @@ import {
   fileUrl,
   getBatch,
   latestPerCell,
+  listModels,
   type AssetRow,
   type BatchSummary,
   type TaskWithResults,
@@ -14,6 +15,7 @@ import type {
   BatchDetailView,
   BatchSummaryView,
   CellView,
+  ModelView,
   ProductView,
   ResultView,
   TaskView,
@@ -36,6 +38,8 @@ export function toTaskView(t: TaskWithResults): TaskView {
     error: t.status === "failed" ? t.error : null,
     errorLabel: t.status === "failed" ? describeErrorCode(t.errorCode) : null,
     batchId: t.batchId,
+    canvasId: t.canvasId,
+    sig: t.input.sig ?? null,
     createdAt: t.createdAt.toISOString(),
     results: t.results.flatMap(toResultView),
   };
@@ -133,4 +137,19 @@ export function toAssetView(a: AssetRow, viewerId: string): AssetView {
     productName: a.productName,
     templateName: a.templateName,
   };
+}
+
+/** 可用模型；tools 指定时只保留支持其中至少一个工具的模型。 */
+export async function modelViews(tools?: string[]): Promise<ModelView[]> {
+  return (await listModels())
+    .filter((m) => !tools || m.tools.some((t) => tools.includes(t)))
+    .map((m) => ({
+      providerId: m.providerId,
+      providerName: m.providerName,
+      id: m.id,
+      name: m.name,
+      tools: m.tools,
+      creditsPerImage: m.creditsPerImage,
+      supportsReference: m.supportsReference,
+    }));
 }

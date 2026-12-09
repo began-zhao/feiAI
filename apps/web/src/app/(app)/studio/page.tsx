@@ -1,9 +1,8 @@
-import { listTasks, modelsForTool } from "@feiai/core";
+import { listTasks } from "@feiai/core";
 import { asc, desc, getDb, products, templates } from "@feiai/db";
 import { Studio } from "@/components/studio/studio";
 import { requireUser } from "@/lib/session";
-import type { ModelView } from "@/lib/types";
-import { toProductView, toTaskView, toTemplateView } from "@/lib/views";
+import { toProductView, toTaskView, toTemplateView, modelViews } from "@/lib/views";
 
 export default async function StudioPage() {
   const user = await requireUser();
@@ -14,27 +13,11 @@ export default async function StudioPage() {
     listTasks(user.id, 30),
   ]);
 
-  // 每个模型只出现一次，tools 字段记录它支持哪些工具
-  const models = new Map<string, ModelView>();
-  for (const tool of ["scene", "white_bg", "free"] as const) {
-    for (const m of modelsForTool(tool)) {
-      const key = `${m.providerId}::${m.id}`;
-      models.set(key, {
-        providerId: m.providerId,
-        providerName: m.providerName,
-        id: m.id,
-        name: m.name,
-        tools: m.tools,
-        creditsPerImage: m.creditsPerImage,
-      });
-    }
-  }
-
   return (
     <Studio
       products={productRows.map(toProductView)}
       templates={templateRows.map(toTemplateView)}
-      models={[...models.values()]}
+      models={await modelViews(["scene", "white_bg", "free"])}
       initialTasks={taskRows.map(toTaskView)}
     />
   );

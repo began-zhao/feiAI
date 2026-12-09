@@ -2,9 +2,11 @@
   "name": "@feiai/core",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./canvas-graph": "./src/canvas/graph.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

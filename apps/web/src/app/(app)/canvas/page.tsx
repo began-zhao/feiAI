@@ -1,9 +1,9 @@
-import { ComingSoon } from "@/components/coming-soon";
+import { listCanvases } from "@feiai/core";
+import { CanvasList } from "@/components/canvas/canvas-list";
+import { requireUser } from "@/lib/session";
 
-export default function CanvasPage() {
-  return (
-    <ComingSoon icon="nodes" title="创作画布" version="v0.3">
-      用节点和连线编排「商品 → 场景图 → 排版 → 导出」，调好后打组保存为工作流，直接交给批量生产。
-    </ComingSoon>
-  );
+export default async function CanvasListPage() {
+  const user = await requireUser();
+  const list = await listCanvases(user.id);
+  return <CanvasList canvases={list.map((c) => ({ ...c, updatedAt: c.updatedAt.toISOString() }))} />;
 }

@@ -44,12 +44,36 @@ export type SubmitOutcome =
   | { kind: "done"; files: GeneratedFile[] }
   | { kind: "pending"; providerTaskId: string; pollAfterMs: number };
 
+/** 一个可以调用的供应商（渠道），由注册表把协议和渠道配置绑在一起得到。 */
 export interface ImageProvider {
   id: string;
   name: string;
   models: ModelInfo[];
-  /** 是否已经填好 Key 等配置。没配置的供应商不会出现在界面里。 */
-  isConfigured(): boolean;
   submit(req: GenerateImageRequest): Promise<SubmitOutcome>;
   poll?(providerTaskId: string, req: GenerateImageRequest): Promise<SubmitOutcome>;
+}
+
+/** 渠道配置：服务地址和 Key。 */
+export interface ChannelConfig {
+  baseUrl: string;
+  apiKey: string;
+  /** 方舟：是否在图片上加「AI 生成」水印 */
+  watermark?: boolean;
+}
+
+/**
+ * 调用协议：同一个协议可以对应多个渠道（比如官方接口和公司内部网关）。
+ * 新增一种协议：实现这个接口，加到 protocols/index.ts，并在数据库枚举里加上它的 id。
+ */
+export interface Protocol {
+  id: "ark" | "openai-images" | "openai-chat-image";
+  name: string;
+  /** 新建渠道时预填的地址 */
+  defaultBaseUrl: string;
+  /** 后台表单里的说明 */
+  hint: string;
+  submit(cfg: ChannelConfig, req: GenerateImageRequest): Promise<SubmitOutcome>;
+  poll?(cfg: ChannelConfig, providerTaskId: string, req: GenerateImageRequest): Promise<SubmitOutcome>;
+  /** 拉取渠道上可用的模型名，同时用来测试连接 */
+  discover?(cfg: ChannelConfig): Promise<string[]>;
 }

@@ -1,5 +1,6 @@
-import { listMembers, usageOverview } from "@feiai/core";
+import { listChannels, listMembers, listProviders, mockProvider, protocolOptions, usageOverview } from "@feiai/core";
 import Link from "next/link";
+import { Channels } from "@/components/admin/channels";
 import { Members } from "@/components/admin/members";
 import { requireAdmin } from "@/lib/session";
 
@@ -7,8 +8,16 @@ const fmt = (n: number) => n.toLocaleString("zh-CN");
 
 export default async function AdminPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const admin = await requireAdmin();
-  const tab = (await searchParams).tab === "members" ? "members" : "overview";
-  const [usage, members] = await Promise.all([usageOverview(), listMembers()]);
+  const t = (await searchParams).tab;
+  const tab = t === "members" || t === "models" ? t : "overview";
+  const [usage, members, channels, providers] = await Promise.all([usageOverview(), listMembers(), listChannels(), listProviders()]);
+  // 用量表里显示渠道名称；已删除的渠道只能显示 id
+  const providerName = new Map<string, string>([
+    ["volcengine", "火山方舟"],
+    [mockProvider.id, mockProvider.name],
+    ...providers.map((p) => [p.id, p.name] as [string, string]),
+    ...channels.map((c) => [c.id, c.name] as [string, string]),
+  ]);
 
   const tabCls = (active: boolean) =>
     `inline-flex h-8 items-center rounded-lg px-3 text-[13px] transition-colors duration-150 ${
@@ -29,10 +38,39 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         <Link href="/admin?tab=members" className={tabCls(tab === "members")} aria-current={tab === "members" ? "page" : undefined}>
           成员与额度
         </Link>
+        <Link href="/admin?tab=models" className={tabCls(tab === "models")} aria-current={tab === "models" ? "page" : undefined}>
+          模型渠道
+        </Link>
       </nav>
 
       {tab === "overview" ? (
-        <Overview usage={usage} members={members} />
+        <Overview usage={usage} members={members} providerName={providerName} />
+      ) : tab === "models" ? (
+        <Channels
+          channels={channels.map((c) => ({
+            id: c.id,
+            name: c.name,
+            protocol: c.protocol,
+            baseUrl: c.baseUrl,
+            apiKeyHint: c.apiKeyHint,
+            hasKey: c.hasKey,
+            keyBroken: c.keyBroken,
+            enabled: c.enabled,
+            models: c.models.map((m) => ({
+              id: m.id,
+              model: m.model,
+              name: m.name,
+              tools: m.tools,
+              creditsPerImage: m.creditsPerImage,
+              supportsReference: m.supportsReference,
+              enabled: m.enabled,
+            })),
+          }))}
+          protocols={protocolOptions()}
+          secretReady={(process.env.FEIAI_SECRET ?? "").length >= 16}
+          envChannel={process.env.ARK_API_KEY ? { model: process.env.ARK_IMAGE_MODEL || "doubao-seedream-4-0-250828" } : null}
+          mockVisible={providers.some((p) => p.id === mockProvider.id)}
+        />
       ) : (
         <Members
           selfId={admin.id}
@@ -46,9 +84,11 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
 function Overview({
   usage,
   members,
+  providerName,
 }: {
   usage: Awaited<ReturnType<typeof usageOverview>>;
   members: Awaited<ReturnType<typeof listMembers>>;
+  providerName: Map<string, string>;
 }) {
   const failRate = usage.tasks ? Math.round((usage.failed / usage.tasks) * 1000) / 10 : 0;
   const top = members
@@ -97,7 +137,7 @@ function Overview({
                 {usage.byModel.map((r) => (
                   <tr key={`${r.provider}/${r.model}`} className="border-t border-line">
                     <td className="px-4 py-3">
-                      <span className="text-fg-3">{r.provider} / </span>
+                      <span className="text-fg-3">{providerName.get(r.provider) ?? r.provider.slice(0, 8)} / </span>
                       {r.model}
                     </td>
                     <td className="px-4 py-3 text-right">{fmt(r.tasks)}</td>

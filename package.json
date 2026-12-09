@@ -1,6 +1,7 @@
 {
   "name": "feiai",
   "private": true,
+  "license": "Apache-2.0",
   "description": "面向电商团队内部使用的开源 AI 创作平台",
   "packageManager": "pnpm@12.26.0",
   "engines": {

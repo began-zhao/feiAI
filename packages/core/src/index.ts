@@ -1,6 +1,9 @@
 export * from "./providers/types";
 export * from "./providers/errors";
 export * from "./providers/registry";
+export { PROTOCOLS } from "./providers/protocols";
+export * from "./secrets";
+export * from "./channels";
 export { mockProvider } from "./providers/mock";
 export * from "./storage";
 export * from "./prompt";
@@ -11,4 +14,7 @@ export * from "./admin";
 export * from "./aigc";
 export * from "./assets";
 export * from "./export";
+export * from "./canvases";
+export * from "./uploads";
 export * from "./validation";
+export * from "./canvas/run";

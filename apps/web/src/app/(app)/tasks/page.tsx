@@ -14,12 +14,12 @@ const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白�
 
 export default async function TasksPage() {
   const user = await requireUser();
-  const tasks = (await listTasks(user.id, 100, { includeBatch: true })).map(toTaskView);
+  const tasks = (await listTasks(user.id, 100, { includeAll: true })).map(toTaskView);
 
   return (
     <main className="min-w-0 flex-1 px-7 py-6 max-sm:px-4">
       <h1 className="text-[22px] font-semibold tracking-tight">任务中心</h1>
-      <p className="mt-1 mb-6 text-[13px] text-fg-3">最近 100 个任务，包括批量生产里的每一格。</p>
+      <p className="mt-1 mb-6 text-[13px] text-fg-3">最近 100 个任务，包括批量生产和画布里发起的。</p>
       <div className="overflow-x-auto rounded-2xl border border-line">
         <table className="w-full min-w-[800px] text-left text-[12.5px]">
           <thead className="bg-panel text-xs text-fg-2">
@@ -42,6 +42,10 @@ export default async function TasksPage() {
                   {t.batchId ? (
                     <Link href={`/batch/${t.batchId}`} className="text-accent-text underline-offset-2 hover:underline">
                       批量
+                    </Link>
+                  ) : t.canvasId ? (
+                    <Link href={`/canvas/${t.canvasId}`} className="text-accent-text underline-offset-2 hover:underline">
+                      画布
                     </Link>
                   ) : (
                     <span className="text-fg-3">工作台</span>

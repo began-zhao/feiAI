@@ -1,18 +1,48 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import type { ProductView, TaskView, TemplateView } from "@/lib/types";
 import { Icon } from "../icon";
 
 const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成" };
 type Filter = "all" | "scene" | "white_bg" | "free";
 
-function relativeTime(iso: string): string {
-  const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+function relativeTime(iso: string, now: number): string {
+  const s = Math.round((now - new Date(iso).getTime()) / 1000);
   if (s < 60) return "刚刚";
   if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
   if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
   return new Date(iso).toLocaleDateString("zh-CN");
+}
+
+// 每 30 秒走一次的时钟。服务端和水合时没有时间（显示空），挂载后才显示「几分钟前」，避免两边算出来不一样
+const listeners = new Set<() => void>();
+let tick = 0;
+let timer: ReturnType<typeof setInterval> | undefined;
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  timer ??= setInterval(() => {
+    tick = Date.now();
+    listeners.forEach((l) => l());
+  }, 30_000);
+  return () => {
+    listeners.delete(fn);
+    if (listeners.size === 0) {
+      clearInterval(timer);
+      timer = undefined;
+      tick = 0; // 下次挂载时重新取当前时间
+
+    }
+  };
+}
+
+function RelativeTime({ iso }: { iso: string }) {
+  const now = useSyncExternalStore(
+    subscribe,
+    () => tick || (tick = Date.now()),
+    () => 0,
+  );
+  return <time dateTime={iso}>{now ? relativeTime(iso, now) : ""}</time>;
 }
 
 export function TaskFeed({
@@ -87,7 +117,9 @@ function TaskGroup({ task, product, template }: { task: TaskView; product?: Prod
             {task.error ? `${task.error}，` : ""}已退回 {task.cost} 点
           </div>
         </div>
-        <span className="text-xs text-fg-3">{relativeTime(task.createdAt)}</span>
+        <span className="text-xs text-fg-3">
+          <RelativeTime iso={task.createdAt} />
+        </span>
       </article>
     );
   }
@@ -106,7 +138,7 @@ function TaskGroup({ task, product, template }: { task: TaskView; product?: Prod
         {product && <Chip>{product.sku}</Chip>}
         <span className="flex-1" />
         <span className="text-xs text-fg-3">
-          {running ? (task.status === "queued" ? "排队中" : "生成中") : relativeTime(task.createdAt)}
+          {running ? (task.status === "queued" ? "排队中" : "生成中") : <RelativeTime iso={task.createdAt} />}
         </span>
       </div>
       <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">

@@ -17,7 +17,6 @@ export const mockProvider: ImageProvider = {
       supportsReference: true,
     },
   ],
-  isConfigured: () => true,
 
   async submit(req) {
     if (req.prompt.includes("审核测试")) {

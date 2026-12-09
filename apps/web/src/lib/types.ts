@@ -1,6 +1,6 @@
 /** 前后端共用的接口数据结构（只包含可序列化的字段）。 */
 
-export type TaskStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
+export type TaskStatus = "blocked" | "queued" | "running" | "succeeded" | "failed" | "canceled";
 
 export interface TaskView {
   id: string;
@@ -17,6 +17,9 @@ export interface TaskView {
   error: string | null;
   errorLabel: string | null;
   batchId: string | null;
+  canvasId: string | null;
+  /** 画布任务的输入签名，用来判断结果是否过期 */
+  sig: string | null;
   createdAt: string;
   results: ResultView[];
 }
@@ -52,6 +55,7 @@ export interface ModelView {
   name: string;
   tools: string[];
   creditsPerImage: number;
+  supportsReference: boolean;
 }
 
 export interface BatchSummaryView {

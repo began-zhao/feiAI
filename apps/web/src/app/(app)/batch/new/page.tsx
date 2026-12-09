@@ -1,9 +1,8 @@
-import { MAX_BATCH_IMAGES, modelsForTool } from "@feiai/core";
+import { MAX_BATCH_IMAGES } from "@feiai/core";
 import { asc, desc, getDb, inArray, products, templates } from "@feiai/db";
 import { NewBatchForm } from "@/components/batch/new-batch-form";
 import { requireUser } from "@/lib/session";
-import type { ModelView } from "@/lib/types";
-import { toProductView, toTemplateView } from "@/lib/views";
+import { toProductView, toTemplateView, modelViews } from "@/lib/views";
 
 export default async function NewBatchPage() {
   const user = await requireUser();
@@ -17,25 +16,11 @@ export default async function NewBatchPage() {
       .orderBy(asc(templates.sortOrder)),
   ]);
 
-  const models = new Map<string, ModelView>();
-  for (const tool of ["scene", "white_bg"] as const) {
-    for (const m of modelsForTool(tool)) {
-      models.set(`${m.providerId}::${m.id}`, {
-        providerId: m.providerId,
-        providerName: m.providerName,
-        id: m.id,
-        name: m.name,
-        tools: m.tools,
-        creditsPerImage: m.creditsPerImage,
-      });
-    }
-  }
-
   return (
     <NewBatchForm
       products={productRows.map(toProductView)}
       templates={templateRows.map(toTemplateView)}
-      models={[...models.values()]}
+      models={await modelViews(["scene", "white_bg"])}
       balance={user.creditBalance}
       maxImages={MAX_BATCH_IMAGES}
     />

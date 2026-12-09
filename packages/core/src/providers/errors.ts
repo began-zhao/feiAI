@@ -37,6 +37,8 @@ export function describeErrorCode(code: string | null | undefined): string {
       return "供应商限流";
     case "upstream":
       return "供应商服务异常";
+    case "upstream_failed":
+      return "上游节点没有生成成功";
     default:
       return "生成失败";
   }

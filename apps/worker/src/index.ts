@@ -40,9 +40,9 @@ async function loadReferences(task: Task): Promise<ReferenceImage[]> {
 }
 
 async function handle(task: Task): Promise<void> {
-  const provider = getProvider(task.provider);
+  const provider = await getProvider(task.provider);
   if (!provider) {
-    await failTask(task.id, `供应商 ${task.provider} 未配置`, "invalid_request");
+    await failTask(task.id, "模型渠道已被删除或停用", "invalid_request");
     return;
   }
 

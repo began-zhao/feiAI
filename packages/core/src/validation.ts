@@ -99,3 +99,91 @@ export const assetQuerySchema = z.object({
   picked: z.enum(["1"]).optional(),
   cursor: z.string().max(100).optional(),
 });
+
+// ---------- 画布 ----------
+
+const uuid = z.uuid("id 无效");
+const pos = z.object({ x: z.number().finite(), y: z.number().finite() });
+const nodeBase = { id: z.string().min(1).max(64), position: pos };
+const promptText = z.string().max(2000, "提示词最多 2000 字");
+
+/** 按节点类型校验 data，保证存下来和拿去运行的图结构都是对的。多余字段会被丢掉。 */
+const graphNode = z.discriminatedUnion("type", [
+  z.object({ ...nodeBase, type: z.literal("product"), data: z.object({ productId: uuid.optional() }) }),
+  z.object({ ...nodeBase, type: z.literal("template"), data: z.object({ templateId: uuid.optional() }) }),
+  z.object({ ...nodeBase, type: z.literal("prompt"), data: z.object({ text: promptText }) }),
+  z.object({
+    ...nodeBase,
+    type: z.literal("image"),
+    data: z.object({
+      ref: z.object({ kind: z.enum(["result", "upload"]), id: uuid, url: z.string().max(500).optional() }).optional(),
+    }),
+  }),
+  z.object({
+    ...nodeBase,
+    type: z.literal("generate"),
+    data: z.object({
+      prompt: promptText.optional(),
+      modelKey: z.string().max(200).optional(),
+      ratio: z.enum(["1:1", "3:4", "9:16", "16:9"]),
+      count: z.number().int().min(1).max(4),
+      taskIds: z.array(uuid).max(20),
+      cursor: z.number().int().min(0).max(19).optional(),
+      selected: uuid.optional(),
+    }),
+  }),
+  z.object({ ...nodeBase, type: z.literal("export"), data: z.object({}) }),
+], { error: "未知的节点类型" });
+const graphEdge = z.object({
+  id: z.string().min(1).max(160),
+  source: z.string().min(1).max(64),
+  target: z.string().min(1).max(64),
+  sourceHandle: z.enum(["product", "template", "text", "image"]).nullish(),
+  targetHandle: z.enum(["product", "template", "text", "image"]).nullish(),
+});
+
+export const canvasGraphSchema = z.object({
+  nodes: z.array(graphNode).max(300, "一个画布最多 300 个节点"),
+  edges: z.array(graphEdge).max(600),
+  viewport: z.object({ x: z.number().finite(), y: z.number().finite(), zoom: z.number().positive() }).optional(),
+});
+
+/** 运行画布：mode 见 @feiai/core/canvas-graph 的 RunMode。 */
+export const runCanvasSchema = z.object({
+  graph: canvasGraphSchema,
+  mode: z.enum(["nodes", "changed", "all"]),
+  nodeIds: z.array(z.string().min(1).max(64)).max(300).default([]),
+});
+
+export const createCanvasSchema = z.object({ name: z.string().trim().min(1).max(60).default("未命名画布") });
+export const updateCanvasSchema = z
+  .object({ name: z.string().trim().min(1, "名称不能为空").max(60).optional(), graph: canvasGraphSchema.optional() })
+  .refine((v) => v.name !== undefined || v.graph !== undefined, "没有要更新的内容");
+
+// ---------- 模型渠道（后台） ----------
+
+const baseUrl = z
+  .string()
+  .trim()
+  .max(300)
+  .refine((v) => /^https?:\/\/[^\s/]+/i.test(v), "服务地址要以 http:// 或 https:// 开头");
+
+export const createChannelSchema = z.object({
+  name: z.string().trim().min(1, "请填写渠道名称").max(40),
+  protocol: z.enum(["ark", "openai-images", "openai-chat-image"], "未知的协议"),
+  baseUrl,
+  apiKey: z.string().max(500).optional(),
+  enabled: z.boolean().optional(),
+});
+export const updateChannelSchema = createChannelSchema.partial();
+
+const modelFields = {
+  model: z.string().trim().min(1, "请填写模型名").max(200),
+  name: z.string().trim().min(1, "请填写显示名称").max(40),
+  tools: z.array(z.enum(["scene", "white_bg", "free"])).min(1, "至少选一个可用的工具"),
+  creditsPerImage: z.number().int().min(0).max(10_000),
+  supportsReference: z.boolean(),
+  enabled: z.boolean().optional(),
+};
+export const addModelsSchema = z.object({ models: z.array(z.object(modelFields)).min(1).max(100) });
+export const updateModelSchema = z.object(modelFields).partial();

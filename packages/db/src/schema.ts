@@ -16,7 +16,8 @@ const id = () => uuid("id").primaryKey().defaultRandom();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 
 export const userRole = pgEnum("user_role", ["admin", "member"]);
-export const taskStatus = pgEnum("task_status", ["queued", "running", "succeeded", "failed", "canceled"]);
+/** blocked：画布里等上游节点出图，上游成功后转为 queued，失败则跟着失败并退额度。 */
+export const taskStatus = pgEnum("task_status", ["blocked", "queued", "running", "succeeded", "failed", "canceled"]);
 export const creditReason = pgEnum("credit_reason", ["grant", "reserve", "refund", "adjust"]);
 /** 工作台里的工具，对应左侧工具格。 */
 export const toolKind = pgEnum("tool_kind", ["scene", "white_bg", "model", "video", "copy", "free"]);
@@ -124,6 +125,80 @@ export const batches = pgTable(
   (t) => [index("batches_user_idx").on(t.userId, t.createdAt)],
 );
 
+/** 画布的图结构，由前端定义，后端只做大小和基本形状校验后原样保存。 */
+export type CanvasGraph = {
+  nodes: { id: string; type: string; position: { x: number; y: number }; data: Record<string, unknown> }[];
+  edges: { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }[];
+  viewport?: { x: number; y: number; zoom: number };
+};
+
+export const canvases = pgTable(
+  "canvases",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    name: text("name").notNull(),
+    graph: jsonb("graph").$type<CanvasGraph>().notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("canvases_user_idx").on(t.userId, t.updatedAt)],
+);
+
+/** 用户上传的参考图（画布里的图片节点等），和商品图分开存。 */
+export const uploads = pgTable("uploads", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  storageKey: text("storage_key").notNull(),
+  mime: text("mime").notNull(),
+  width: integer("width"),
+  height: integer("height"),
+  createdAt: createdAt(),
+});
+
+/** 模型渠道的调用协议，对应 packages/core/src/providers/protocols 里的实现。 */
+export const providerProtocol = pgEnum("provider_protocol", ["ark", "openai-images", "openai-chat-image"]);
+
+/**
+ * 模型渠道：管理员在后台配置的一个服务地址 + API Key（借鉴 infinite-canvas 的渠道设计）。
+ * 同一个协议可以配多个渠道，比如官方接口和公司内部的 new-api 网关。Key 用 FEIAI_SECRET 加密保存。
+ */
+export const channels = pgTable("channels", {
+  id: id(),
+  name: text("name").notNull(),
+  protocol: providerProtocol("protocol").notNull(),
+  baseUrl: text("base_url").notNull(),
+  apiKeyEnc: text("api_key_enc"),
+  /** Key 的末 4 位，界面上用来辨认 */
+  apiKeyHint: text("api_key_hint"),
+  enabled: boolean("enabled").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 渠道下的模型：价格、能用在哪些工具、是否支持参考图都由管理员设置。 */
+export const channelModels = pgTable(
+  "channel_models",
+  {
+    id: id(),
+    channelId: uuid("channel_id")
+      .notNull()
+      .references(() => channels.id, { onDelete: "cascade" }),
+    /** 调用时传给供应商的模型名 */
+    model: text("model").notNull(),
+    /** 界面上显示的名字 */
+    name: text("name").notNull(),
+    tools: toolKind("tools").array().notNull(),
+    creditsPerImage: integer("credits_per_image").notNull(),
+    supportsReference: boolean("supports_reference").notNull().default(true),
+    enabled: boolean("enabled").notNull().default(true),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("channel_models_unique").on(t.channelId, t.model)],
+);
+
 export type TaskInput = {
   prompt: string;
   /** 用户自己写的补充描述，用于界面展示。 */
@@ -134,7 +209,20 @@ export type TaskInput = {
   count: number;
   referenceImageKeys?: string[];
   seed?: number;
+  /** 画布任务：发起的节点 id */
+  nodeId?: string;
+  /**
+   * 画布任务的参考图，按顺序。{ task } 是还没出图的上游任务，出图后换成它的第一张结果，
+   * 然后写入 referenceImageKeys 并转为 queued。
+   */
+  refPlan?: TaskRefSlot[];
+  /** 画布任务的输入签名（见 @feiai/core/canvas-graph 的 taskSignature），用来判断结果是否过期 */
+  sig?: string;
 };
+
+export type TaskRefSlot =
+  | { key: string; resultId?: string; uploadId?: string; product?: true }
+  | { task: string };
 
 export const tasks = pgTable(
   "tasks",
@@ -146,6 +234,8 @@ export const tasks = pgTable(
     model: text("model").notNull(),
     status: taskStatus("status").notNull().default("queued"),
     batchId: uuid("batch_id").references(() => batches.id, { onDelete: "cascade" }),
+    /** 从画布发起的任务。删除画布时保留任务和结果（作品库里还能找到）。 */
+    canvasId: uuid("canvas_id").references(() => canvases.id, { onDelete: "set null" }),
     /** 越小越先执行。工作台单次生成为 0，批量为 10，避免批量任务堵住交互。 */
     priority: integer("priority").notNull().default(0),
     input: jsonb("input").$type<TaskInput>().notNull(),
@@ -167,6 +257,7 @@ export const tasks = pgTable(
   (t) => [
     index("tasks_claim_idx").on(t.status, t.priority, t.runAfter),
     index("tasks_batch_idx").on(t.batchId),
+    index("tasks_canvas_idx").on(t.canvasId, t.createdAt),
     index("tasks_user_idx").on(t.userId, t.createdAt),
   ],
 );
@@ -200,6 +291,11 @@ export type Product = typeof products.$inferSelect;
 export type Template = typeof templates.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type Batch = typeof batches.$inferSelect;
+export type Canvas = typeof canvases.$inferSelect;
+export type Upload = typeof uploads.$inferSelect;
 export type Result = typeof results.$inferSelect;
+export type Channel = typeof channels.$inferSelect;
+export type ChannelModel = typeof channelModels.$inferSelect;
+export type ProviderProtocol = (typeof providerProtocol.enumValues)[number];
 export type ToolKind = (typeof toolKind.enumValues)[number];
 export type TaskStatus = (typeof taskStatus.enumValues)[number];

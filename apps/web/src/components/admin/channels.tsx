@@ -1,0 +1,485 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { api } from "@/lib/client";
+import { Icon } from "../icon";
+import { Dialog, ErrorNote, Field, btnPrimary, btnSecondary, btnSmall, inputCls } from "../ui";
+
+export type Tool = "scene" | "white_bg" | "free";
+export interface ModelRow {
+  id: string;
+  model: string;
+  name: string;
+  tools: string[];
+  creditsPerImage: number;
+  supportsReference: boolean;
+  enabled: boolean;
+}
+export interface ChannelRow {
+  id: string;
+  name: string;
+  protocol: string;
+  baseUrl: string;
+  apiKeyHint: string | null;
+  hasKey: boolean;
+  keyBroken: boolean;
+  enabled: boolean;
+  models: ModelRow[];
+}
+export interface ProtocolOption {
+  id: string;
+  name: string;
+  defaultBaseUrl: string;
+  hint: string;
+  canDiscover: boolean;
+}
+
+const TOOLS: { id: Tool; label: string }[] = [
+  { id: "scene", label: "场景图" },
+  { id: "white_bg", label: "白底图" },
+  { id: "free", label: "自由生成" },
+];
+const toolLabel = (t: string) => TOOLS.find((x) => x.id === t)?.label ?? t;
+
+type Modal =
+  | { kind: "channel"; channel?: ChannelRow }
+  | { kind: "model"; channel: ChannelRow; model?: ModelRow }
+  | { kind: "discover"; channel: ChannelRow }
+  | null;
+
+export function Channels({
+  channels,
+  protocols,
+  secretReady,
+  envChannel,
+  mockVisible,
+}: {
+  channels: ChannelRow[];
+  protocols: ProtocolOption[];
+  secretReady: boolean;
+  envChannel: { model: string } | null;
+  mockVisible: boolean;
+}) {
+  const router = useRouter();
+  const [modal, setModal] = useState<Modal>(null);
+  const [error, setError] = useState<string | null>(null);
+  const protocolName = (id: string) => protocols.find((p) => p.id === id)?.name ?? id;
+
+  async function act(url: string, method: "PATCH" | "DELETE", body?: unknown, confirmText?: string) {
+    if (confirmText && !confirm(confirmText)) return;
+    setError(null);
+    const res = await api(url, { method, body });
+    if (!res.ok) return setError(res.error);
+    router.refresh();
+  }
+
+  return (
+    <>
+      <div className="mb-4 flex items-start gap-3">
+        <p className="flex-1 text-[12.5px] leading-relaxed text-fg-3">
+          每个渠道是一个服务地址 + API Key。可以直接接供应商官方接口，也可以接公司内部的 new-api / one-api 网关（选「OpenAI 兼容」协议）。
+          模型的价格、能用在哪些工具由这里决定，修改后几秒内生效。
+        </p>
+        <button type="button" onClick={() => setModal({ kind: "channel" })} className={`${btnPrimary} h-8 shrink-0 px-3 text-[12.5px]`}>
+          <Icon name="plus" size={14} strokeWidth={2.2} />
+          添加渠道
+        </button>
+      </div>
+
+      {!secretReady && (
+        <div role="alert" className="mb-4 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-[12.5px] text-danger">
+          还没有设置 <code className="font-mono">FEIAI_SECRET</code>。API Key 需要用它加密保存：在 .env 里填一个至少 16 位的随机字符串，然后重启服务。
+        </div>
+      )}
+      <ErrorNote>{error}</ErrorNote>
+
+      <div className="flex flex-col gap-4">
+        {envChannel && (
+          <section className="rounded-2xl border border-line bg-panel px-5 py-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[14px] font-semibold">火山方舟</h2>
+              <span className="rounded bg-chip px-1.5 py-0.5 text-[11px] text-fg-2">来自 .env</span>
+            </div>
+            <p className="mt-1.5 text-[12px] text-fg-3">
+              模型 {envChannel.model}，8 点/张。通过 ARK_API_KEY 等环境变量配置，这里只读；想在后台管理，可以去掉环境变量后在这里添加「火山方舟」渠道。
+            </p>
+          </section>
+        )}
+
+        {channels.map((ch) => {
+          const protocol = protocols.find((p) => p.id === ch.protocol);
+          return (
+            <section key={ch.id} className={`rounded-2xl border border-line bg-panel ${ch.enabled ? "" : "opacity-70"}`}>
+              <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-5 py-3.5">
+                <h2 className="text-[14px] font-semibold">{ch.name}</h2>
+                <span className="rounded bg-chip px-1.5 py-0.5 text-[11px] text-fg-2">{protocolName(ch.protocol)}</span>
+                {!ch.enabled && <span className="text-[11px] text-fg-3">已停用</span>}
+                <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg-3">{ch.baseUrl}</span>
+                <span className={`text-[11.5px] ${ch.keyBroken ? "text-danger" : "text-fg-3"}`}>
+                  {ch.keyBroken ? "Key 无法解密，请重新填写" : ch.hasKey ? `Key ${ch.apiKeyHint ?? ""}` : "未填写 Key"}
+                </span>
+                <div className="flex gap-1.5">
+                  <button type="button" className={btnSmall} onClick={() => setModal({ kind: "channel", channel: ch })}>
+                    编辑
+                  </button>
+                  <button type="button" className={btnSmall} onClick={() => act(`/api/admin/channels/${ch.id}`, "PATCH", { enabled: !ch.enabled })}>
+                    {ch.enabled ? "停用" : "启用"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`删除渠道 ${ch.name}`}
+                    className={`${btnSmall} text-danger`}
+                    onClick={() =>
+                      act(`/api/admin/channels/${ch.id}`, "DELETE", undefined, `删除渠道「${ch.name}」和它的 ${ch.models.length} 个模型？已经生成的作品不受影响。`)
+                    }
+                  >
+                    <Icon name="trash" size={12} />
+                  </button>
+                </div>
+              </header>
+
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-left text-[12.5px]">
+                  <thead className="text-xs text-fg-3">
+                    <tr>
+                      <th className="px-5 py-2.5 font-medium">显示名称</th>
+                      <th className="px-3 py-2.5 font-medium">模型名</th>
+                      <th className="px-3 py-2.5 font-medium">可用于</th>
+                      <th className="px-3 py-2.5 text-right font-medium">点 / 张</th>
+                      <th className="px-3 py-2.5 font-medium">参考图</th>
+                      <th className="px-5 py-2.5 text-right font-medium">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ch.models.map((m) => (
+                      <tr key={m.id} className={`border-t border-line ${m.enabled ? "" : "text-fg-3"}`}>
+                        <td className="px-5 py-2.5 font-medium">
+                          {m.name}
+                          {!m.enabled && <span className="ml-1.5 text-[11px] font-normal">已停用</span>}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-[11.5px] text-fg-2">{m.model}</td>
+                        <td className="px-3 py-2.5">
+                          <span className="flex flex-wrap gap-1">
+                            {m.tools.map((t) => (
+                              <span key={t} className="rounded bg-chip px-1.5 py-0.5 text-[11px] text-fg-2">
+                                {toolLabel(t)}
+                              </span>
+                            ))}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{m.creditsPerImage}</td>
+                        <td className="px-3 py-2.5 text-fg-2">{m.supportsReference ? "支持" : "不支持"}</td>
+                        <td className="px-5 py-2.5">
+                          <div className="flex justify-end gap-1.5">
+                            <button type="button" className={btnSmall} onClick={() => setModal({ kind: "model", channel: ch, model: m })}>
+                              编辑
+                            </button>
+                            <button
+                              type="button"
+                              className={btnSmall}
+                              onClick={() => act(`/api/admin/channels/${ch.id}/models/${m.id}`, "PATCH", { enabled: !m.enabled })}
+                            >
+                              {m.enabled ? "停用" : "启用"}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`删除模型 ${m.name}`}
+                              className={`${btnSmall} text-danger`}
+                              onClick={() => act(`/api/admin/channels/${ch.id}/models/${m.id}`, "DELETE", undefined, `删除模型「${m.name}」？`)}
+                            >
+                              <Icon name="trash" size={12} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {ch.models.length === 0 && (
+                      <tr className="border-t border-line">
+                        <td colSpan={6} className="px-5 py-6 text-center text-fg-3">
+                          还没有模型。{protocol?.canDiscover ? "可以从渠道拉取模型列表，或者手动添加。" : "请手动添加。"}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <footer className="flex gap-2 border-t border-line px-5 py-3">
+                <button type="button" className={btnSmall} onClick={() => setModal({ kind: "model", channel: ch })}>
+                  <Icon name="plus" size={12} />
+                  添加模型
+                </button>
+                {protocol?.canDiscover && (
+                  <button type="button" className={btnSmall} onClick={() => setModal({ kind: "discover", channel: ch })}>
+                    <Icon name="refresh" size={12} />
+                    拉取模型列表
+                  </button>
+                )}
+              </footer>
+            </section>
+          );
+        })}
+
+        {channels.length === 0 && !envChannel && (
+          <div className="rounded-2xl border border-dashed border-border px-6 py-12 text-center">
+            <p className="text-[13px] text-fg-2">还没有接入任何模型</p>
+            <p className="mt-1 text-[12px] text-fg-3">现在可以用 Mock 演示模型体验完整流程；接入真实模型后 Mock 会自动隐藏。</p>
+          </div>
+        )}
+
+        <p className="text-[12px] text-fg-3">
+          Mock 演示模型当前{mockVisible ? "显示" : "隐藏"}。默认在接入真实模型后自动隐藏，可以用环境变量 MOCK_PROVIDER=on / off 固定。
+        </p>
+      </div>
+
+      {modal?.kind === "channel" && <ChannelDialog protocols={protocols} channel={modal.channel} onClose={() => setModal(null)} />}
+      {modal?.kind === "model" && <ModelDialog channel={modal.channel} model={modal.model} onClose={() => setModal(null)} />}
+      {modal?.kind === "discover" && <DiscoverDialog channel={modal.channel} onClose={() => setModal(null)} />}
+    </>
+  );
+}
+
+function ChannelDialog({ protocols, channel, onClose }: { protocols: ProtocolOption[]; channel?: ChannelRow; onClose: () => void }) {
+  const router = useRouter();
+  const [protocol, setProtocol] = useState(channel?.protocol ?? protocols[0]!.id);
+  const [baseUrl, setBaseUrl] = useState(channel?.baseUrl ?? protocols[0]!.defaultBaseUrl);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const current = protocols.find((p) => p.id === protocol);
+
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const apiKey = String(f.get("apiKey") ?? "");
+    const body = { name: String(f.get("name")), protocol, baseUrl, ...(apiKey || !channel ? { apiKey } : {}) };
+    setBusy(true);
+    setError(null);
+    const res = channel
+      ? await api(`/api/admin/channels/${channel.id}`, { method: "PATCH", body })
+      : await api("/api/admin/channels", { body });
+    setBusy(false);
+    if (!res.ok) return setError(res.error);
+    router.refresh();
+    onClose();
+  }
+
+  return (
+    <Dialog open onClose={onClose} title={channel ? `编辑渠道 · ${channel.name}` : "添加渠道"} width={480}>
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <Field label="名称" hint="例如：官方 OpenAI、公司网关">
+          <input name="name" required maxLength={40} defaultValue={channel?.name} className={inputCls} />
+        </Field>
+        <Field label="调用协议">
+          <select
+            value={protocol}
+            onChange={(e) => {
+              const next = protocols.find((p) => p.id === e.target.value)!;
+              // 地址还是上一个协议的默认值时，跟着换成新协议的默认地址
+              if (!baseUrl || protocols.some((p) => p.defaultBaseUrl === baseUrl)) setBaseUrl(next.defaultBaseUrl);
+              setProtocol(next.id);
+            }}
+            className={inputCls}
+          >
+            {protocols.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {current && <p className="-mt-2 text-[11.5px] leading-relaxed text-fg-3">{current.hint}</p>}
+        <Field label="服务地址">
+          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} required maxLength={300} className={`${inputCls} font-mono text-[12px]`} />
+        </Field>
+        <Field label="API Key" hint={channel?.hasKey ? `已保存 ${channel.apiKeyHint ?? ""}，留空表示不修改` : "加密保存，不会再显示"}>
+          <input name="apiKey" type="password" autoComplete="off" maxLength={500} className={`${inputCls} font-mono text-[12px]`} />
+        </Field>
+        <ErrorNote>{error}</ErrorNote>
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className={btnSecondary}>
+            取消
+          </button>
+          <button type="submit" disabled={busy} className={btnPrimary}>
+            {busy ? "保存中…" : "保存"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function ToolChecks({ value, onChange }: { value: Tool[]; onChange: (v: Tool[]) => void }) {
+  return (
+    <div className="flex flex-wrap gap-3" role="group" aria-label="可用于">
+      {TOOLS.map((t) => (
+        <label key={t.id} className="inline-flex items-center gap-1.5 text-[13px] text-fg">
+          <input
+            type="checkbox"
+            checked={value.includes(t.id)}
+            onChange={(e) => onChange(e.target.checked ? [...value, t.id] : value.filter((x) => x !== t.id))}
+            className="size-4 accent-[var(--accent)]"
+          />
+          {t.label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function ModelDialog({ channel, model, onClose }: { channel: ChannelRow; model?: ModelRow; onClose: () => void }) {
+  const router = useRouter();
+  const [tools, setTools] = useState<Tool[]>((model?.tools as Tool[]) ?? ["scene", "white_bg", "free"]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const fields = {
+      name: String(f.get("name")),
+      tools,
+      creditsPerImage: Number(f.get("credits")),
+      supportsReference: f.get("ref") === "on",
+    };
+    setBusy(true);
+    setError(null);
+    const res = model
+      ? await api(`/api/admin/channels/${channel.id}/models/${model.id}`, { method: "PATCH", body: fields })
+      : await api(`/api/admin/channels/${channel.id}/models`, { body: { models: [{ ...fields, model: String(f.get("model")) }] } });
+    setBusy(false);
+    if (!res.ok) return setError(res.error);
+    router.refresh();
+    onClose();
+  }
+
+  return (
+    <Dialog open onClose={onClose} title={model ? `编辑模型 · ${model.name}` : `添加模型 · ${channel.name}`} width={460}>
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <Field label="模型名" hint="调用时传给供应商，例如 gpt-image-1">
+          <input name="model" required maxLength={200} defaultValue={model?.model} disabled={!!model} className={`${inputCls} font-mono text-[12px] disabled:opacity-60`} />
+        </Field>
+        <Field label="显示名称" hint="成员在模型下拉框里看到的名字">
+          <input name="name" required maxLength={40} defaultValue={model?.name} className={inputCls} />
+        </Field>
+        <Field label="可用于">
+          <ToolChecks value={tools} onChange={setTools} />
+        </Field>
+        <div className="grid grid-cols-2 items-end gap-3">
+          <Field label="每张消耗" hint="点">
+            <input name="credits" type="number" required min={0} max={10000} step={1} defaultValue={model?.creditsPerImage ?? 8} className={inputCls} />
+          </Field>
+          <label className="mb-2.5 inline-flex items-center gap-1.5 text-[13px]">
+            <input name="ref" type="checkbox" defaultChecked={model?.supportsReference ?? true} className="size-4 accent-[var(--accent)]" />
+            支持参考图（商品图）
+          </label>
+        </div>
+        <ErrorNote>{error}</ErrorNote>
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className={btnSecondary}>
+            取消
+          </button>
+          <button type="submit" disabled={busy || tools.length === 0} className={btnPrimary}>
+            {busy ? "保存中…" : "保存"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function DiscoverDialog({ channel, onClose }: { channel: ChannelRow; onClose: () => void }) {
+  const router = useRouter();
+  const [remote, setRemote] = useState<string[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [tools, setTools] = useState<Tool[]>(["scene", "white_bg", "free"]);
+  const [credits, setCredits] = useState(8);
+  const [busy, setBusy] = useState(false);
+  const existing = useMemo(() => new Set(channel.models.map((m) => m.model)), [channel.models]);
+
+  useEffect(() => {
+    let alive = true;
+    void api<{ models: string[] }>(`/api/admin/channels/${channel.id}/discover`, { body: {} }).then((r) => {
+      if (!alive) return;
+      if (r.ok) setRemote(r.data.models);
+      else setError(r.error);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [channel.id]);
+
+  // 图片模型排前面，其余的（聊天、嵌入模型）也能搜到
+  const list = (remote ?? [])
+    .filter((m) => !existing.has(m) && m.toLowerCase().includes(q.trim().toLowerCase()))
+    .sort((a, b) => Number(/image|seedream|flux|dall|banana|imagen/i.test(b)) - Number(/image|seedream|flux|dall|banana|imagen/i.test(a)));
+
+  async function add() {
+    setBusy(true);
+    setError(null);
+    const models = [...picked].map((model) => ({ model, name: model.slice(0, 40), tools, creditsPerImage: credits, supportsReference: true }));
+    const res = await api(`/api/admin/channels/${channel.id}/models`, { body: { models } });
+    setBusy(false);
+    if (!res.ok) return setError(res.error);
+    router.refresh();
+    onClose();
+  }
+
+  return (
+    <Dialog open onClose={onClose} title={`拉取模型 · ${channel.name}`} width={520}>
+      <div className="flex flex-col gap-3">
+        {remote === null && !error && <p className="py-8 text-center text-[13px] text-fg-3">正在连接渠道…</p>}
+        {remote && (
+          <>
+            <p className="text-[12px] text-fg-3">
+              连接成功，渠道上有 {remote.length} 个模型{existing.size ? `，其中 ${existing.size} 个已添加` : ""}。勾选要添加的图片模型：
+            </p>
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索模型名" aria-label="搜索模型名" className={inputCls} />
+            <ul className="max-h-64 overflow-y-auto rounded-xl border border-line">
+              {list.map((m) => (
+                <li key={m} className="border-b border-line last:border-0">
+                  <label className="flex cursor-pointer items-center gap-2.5 px-3 py-2 font-mono text-[12px] hover:bg-hover">
+                    <input
+                      type="checkbox"
+                      checked={picked.has(m)}
+                      onChange={(e) => {
+                        const next = new Set(picked);
+                        if (e.target.checked) next.add(m);
+                        else next.delete(m);
+                        setPicked(next);
+                      }}
+                      className="size-4 accent-[var(--accent)]"
+                    />
+                    {m}
+                  </label>
+                </li>
+              ))}
+              {list.length === 0 && <li className="px-3 py-6 text-center text-[12px] text-fg-3">没有可添加的模型</li>}
+            </ul>
+            <div className="grid grid-cols-[1fr_120px] items-end gap-3">
+              <Field label="可用于">
+                <ToolChecks value={tools} onChange={setTools} />
+              </Field>
+              <Field label="每张消耗" hint="点">
+                <input type="number" min={0} max={10000} value={credits} onChange={(e) => setCredits(Math.max(0, Math.floor(Number(e.target.value) || 0)))} className={inputCls} />
+              </Field>
+            </div>
+            <p className="text-[11.5px] text-fg-3">添加后可以逐个修改显示名称、价格和是否支持参考图。</p>
+          </>
+        )}
+        <ErrorNote>{error}</ErrorNote>
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className={btnSecondary}>
+            关闭
+          </button>
+          {remote && (
+            <button type="button" disabled={busy || picked.size === 0 || tools.length === 0} onClick={add} className={btnPrimary}>
+              {busy ? "添加中…" : `添加 ${picked.size || ""} 个`}
+            </button>
+          )}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
