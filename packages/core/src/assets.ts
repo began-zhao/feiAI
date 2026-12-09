@@ -1,5 +1,5 @@
 /**
- * 作品库：团队内所有生成结果（图片）。商品库是团队共享的，作品也对团队成员可见，
+ * 作品库：团队内所有生成结果（图片和视频）。商品库是团队共享的，作品也对团队成员可见，
  * 方便按 SKU 找图复用；勾选（审核）仍然只有批次的创建者能改。
  */
 import {
@@ -27,6 +27,9 @@ export interface AssetRow {
   mime: string | null;
   width: number | null;
   height: number | null;
+  type: "image" | "video";
+  posterKey: string | null;
+  durationMs: number | null;
   picked: boolean;
   createdAt: Date;
   taskId: string;
@@ -45,6 +48,8 @@ export interface AssetQuery {
   /** 只看某个成员的作品 */
   userId?: string;
   tool?: ToolKind;
+  /** 默认只要图片 */
+  media?: "image" | "video" | "all";
   /** 按 SKU 或商品名搜索 */
   q?: string;
   pickedOnly?: boolean;
@@ -63,6 +68,9 @@ function baseQuery(where: SQL | undefined) {
       mime: results.mime,
       width: results.width,
       height: results.height,
+      type: results.type,
+      posterKey: results.posterKey,
+      durationMs: results.durationMs,
       picked: results.picked,
       createdAt: results.createdAt,
       taskId: tasks.id,
@@ -83,7 +91,7 @@ function baseQuery(where: SQL | undefined) {
     .innerJoin(users, eq(users.id, tasks.userId))
     .leftJoin(products, productJoin)
     .leftJoin(templates, templateJoin)
-    .where(and(isNotNull(results.storageKey), eq(results.type, "image"), where));
+    .where(and(isNotNull(results.storageKey), inArray(results.type, ["image", "video"]), where));
 }
 
 /** 游标是「创建时间|id」，按时间倒序翻页，翻页过程中有新图也不会重复或漏掉。 */
@@ -96,6 +104,10 @@ function decodeCursor(cursor: string | undefined): SQL | undefined {
   return sql`(${results.createdAt}, ${results.id}) < (${time}::timestamptz, ${id}::uuid)`;
 }
 
+function mediaFilter(media: "image" | "video" | "all"): SQL | undefined {
+  return media === "all" ? undefined : eq(results.type, media);
+}
+
 export async function listAssets(query: AssetQuery): Promise<{ items: AssetRow[]; next: string | null }> {
   const limit = Math.min(Math.max(query.limit ?? 60, 1), 200);
   const q = query.q?.trim().replace(/[%_\\]/g, (c) => `\\${c}`);
@@ -103,6 +115,7 @@ export async function listAssets(query: AssetQuery): Promise<{ items: AssetRow[]
     and(
       query.userId ? eq(tasks.userId, query.userId) : undefined,
       query.tool ? eq(tasks.tool, query.tool) : undefined,
+      mediaFilter(query.media ?? "image"),
       query.pickedOnly ? eq(results.picked, true) : undefined,
       q ? or(ilike(products.sku, `%${q}%`), ilike(products.name, `%${q}%`)) : undefined,
       decodeCursor(query.cursor),

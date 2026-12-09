@@ -4,6 +4,7 @@
  * - 字段：Label、ContentProducer、ProduceID、ReservedCode1、ContentPropagator、PropagateID、ReservedCode2，
  *   整体序列化为 JSON 字符串，作为元数据里 AIGC 字段的值。
  * - 图片里写成 XMP 属性 TC260:AIGC，命名空间 http://www.tc260.org.cn/ns/AIGC/1.0/。
+ * - MP4 视频同样写 XMP（文件末尾的 uuid 盒子）；Mock 的 WebM 写在 Tags 的 AIGC 标签里。
  * - 一个文件只保留一份标识：供应商返回的图如果已经带了标识，原样保留，不再追加。
  *
  * 字段和命名空间参考了公开的实现资料，尚未逐字对照标准原文附录 E。
@@ -11,6 +12,8 @@
  */
 import { crc32 } from "node:zlib";
 import { loadRootEnv } from "@feiai/db";
+import { appendMp4Xmp, isMp4 } from "./video/mp4";
+import { appendWebmTags } from "./video/webm";
 
 export const AIGC_XMP_NS = "http://www.tc260.org.cn/ns/AIGC/1.0/";
 
@@ -122,7 +125,7 @@ function insertJpegXmp(jpg: Buffer, xmp: string): Buffer {
 export type LabelOutcome = "kept" | "added" | "unsupported";
 
 /**
- * 保证生成的图带有隐式标识：已有则原样保留，没有则写入一份新的。
+ * 保证生成的图 / 视频带有隐式标识：已有则原样保留，没有则写入一份新的。
  * WebP 需要重新封装，交给 sharp 处理；其他格式（如 SVG）不处理。
  */
 export async function ensureAigcLabel(
@@ -135,6 +138,11 @@ export async function ensureAigcLabel(
   const isJpeg = file.data[0] === 0xff && file.data[1] === 0xd8;
   if (file.mime === "image/png" && isPng) return { data: insertPngXmp(file.data, xmp), outcome: "added" };
   if (file.mime === "image/jpeg" && isJpeg) return { data: insertJpegXmp(file.data, xmp), outcome: "added" };
+  if (file.mime === "video/mp4" && isMp4(file.data)) return { data: appendMp4Xmp(file.data, xmp), outcome: "added" };
+  if (file.mime === "video/webm") {
+    const data = appendWebmTags(file.data, { AIGC: JSON.stringify(newAigcLabel(produceId)) });
+    return data ? { data, outcome: "added" } : { data: file.data, outcome: "unsupported" };
+  }
   if (file.mime === "image/webp") {
     const { default: sharp } = await import("sharp");
     const data = await sharp(file.data).webp({ quality: 95 }).withXmp(xmp).toBuffer();

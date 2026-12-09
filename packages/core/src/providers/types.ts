@@ -8,7 +8,7 @@ export interface ModelInfo {
   name: string;
   /** 这个模型可以用在哪些工具上。 */
   tools: ToolKind[];
-  /** 每张图消耗的额度（点）。 */
+  /** 每张图消耗的额度（点）；视频模型是每秒的额度。 */
   creditsPerImage: number;
   /** 是否支持传入参考图（商品图）。 */
   supportsReference: boolean;
@@ -25,8 +25,17 @@ export interface GenerateImageRequest {
   aspectRatio: AspectRatio;
   count: number;
   seed?: number;
-  /** 一般是商品的透明底图，要求模型保持商品外观不变。 */
+  /** 一般是商品的透明底图，要求模型保持商品外观不变。视频任务只有一张：已经按比例裁好的首帧。 */
   references: ReferenceImage[];
+  /** 有这个字段就是图生视频任务 */
+  video?: VideoOptions;
+}
+
+export interface VideoOptions {
+  /** 秒 */
+  duration: number;
+  /** 让模型生成配音 / 音效（模型支持时） */
+  audio: boolean;
 }
 
 export interface GeneratedFile {
@@ -34,6 +43,10 @@ export interface GeneratedFile {
   mime: string;
   width?: number;
   height?: number;
+  /** 视频时长；不填时从文件里读 */
+  durationMs?: number;
+  /** 视频封面（JPEG），由 worker 用首帧生成 */
+  poster?: Buffer;
 }
 
 /**
@@ -66,8 +79,10 @@ export interface ChannelConfig {
  * 新增一种协议：实现这个接口，加到 protocols/index.ts，并在数据库枚举里加上它的 id。
  */
 export interface Protocol {
-  id: "ark" | "openai-images" | "openai-chat-image";
+  id: "ark" | "openai-images" | "openai-chat-image" | "dashscope";
   name: string;
+  /** 能出图还是能出视频；后台据此限制模型可以勾选的工具 */
+  media: ("image" | "video")[];
   /** 新建渠道时预填的地址 */
   defaultBaseUrl: string;
   /** 后台表单里的说明 */

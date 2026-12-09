@@ -33,12 +33,15 @@ export function ExportDialog({
   open,
   onClose,
   count,
+  videoCount = 0,
   presets,
   onExport,
 }: {
   open: boolean;
   onClose: () => void;
   count: number;
+  /** 其中的视频条数：视频按原文件导出，不处理尺寸和排版 */
+  videoCount?: number;
   presets: ExportPresetView[];
   onExport: (choice: ExportChoice) => void;
 }) {
@@ -69,7 +72,8 @@ export function ExportDialog({
 
   const groups = new Map<string, ExportPresetView[]>();
   for (const p of presets) groups.set(p.platform, [...(groups.get(p.platform) ?? []), p]);
-  const files = count * choice.presets.length;
+  const images = count - videoCount;
+  const files = images * choice.presets.length + videoCount;
   const layout = layouts?.find((l) => l.id === choice.layoutId);
   const resizing = !layout && choice.presets.some((p) => p !== "original");
 
@@ -104,7 +108,7 @@ export function ExportDialog({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} title={`导出 ${count} 张图`} width={560}>
+    <Dialog open={open} onClose={onClose} title={videoCount ? `导出 ${count} 个作品` : `导出 ${count} 张图`} width={560}>
       <div className="flex flex-col gap-4">
         <section>
           <div className="mb-2 flex items-center text-xs font-medium text-fg-2">
@@ -194,12 +198,17 @@ export function ExportDialog({
             </div>
           </section>
         )}
+        {videoCount > 0 && (
+          <p className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-fg-2">
+            {images > 0 ? `其中 ${videoCount} 条视频` : "视频"}按原文件导出，放在 SKU 目录下，不处理尺寸，也不套用排版。
+          </p>
+        )}
         <p className="text-[11.5px] leading-relaxed text-fg-3">
           导出的文件都带有 AI 生成内容隐式标识（文件元数据），按规定不要删除。
         </p>
         <div className="flex items-center gap-2 border-t border-line pt-4">
           <span className="flex-1 text-xs text-fg-2 tabular-nums">
-            {count} 张 × {choice.presets.length} 种 = {files} 个文件
+            {videoCount ? `${images} 张 × ${choice.presets.length} 种 + ${videoCount} 条视频 = ${files} 个文件` : `${count} 张 × ${choice.presets.length} 种 = ${files} 个文件`}
           </span>
           <button type="button" onClick={onClose} className={btnSecondary}>
             取消

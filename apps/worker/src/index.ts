@@ -8,9 +8,11 @@ import {
   claimTask,
   completeTask,
   failTask,
+  finishVideoFiles,
   getProvider,
   getStorage,
   markPending,
+  prepareFirstFrame,
   recordAttempt,
   retryLater,
   type GenerateImageRequest,
@@ -36,8 +38,16 @@ async function loadReferences(task: Task): Promise<ReferenceImage[]> {
     const file = await storage.get(key);
     if (file) refs.push(file);
   }
+  // 图生视频：首帧按所选比例裁好、铺白底，各家模型出来的比例一致，封面也用它
+  if (task.tool === "video") {
+    if (!refs[0]) throw new ProviderError("invalid_request", "首帧图片已被删除");
+    return [await prepareFirstFrame(refs[0], task.input.aspectRatio)];
+  }
   return refs;
 }
+
+/** 轮询供应商时遇到网络问题，在这个时间内继续轮询（不重新提交，避免重复扣费）。 */
+const POLL_GRACE_MS = 6 * 60 * 60 * 1000;
 
 async function handle(task: Task): Promise<void> {
   const provider = await getProvider(task.provider);
@@ -54,6 +64,7 @@ async function handle(task: Task): Promise<void> {
       count: task.input.count,
       seed: task.input.seed,
       references: await loadReferences(task),
+      ...(task.tool === "video" ? { video: { duration: task.input.duration ?? 5, audio: task.input.audio ?? false } } : {}),
     };
     let outcome: SubmitOutcome;
     if (task.providerTaskId && provider.poll) {
@@ -68,10 +79,18 @@ async function handle(task: Task): Promise<void> {
       await markPending(task.id, outcome.providerTaskId, outcome.pollAfterMs);
       return;
     }
-    await completeTask(task, outcome.files);
+    const files = req.video ? await finishVideoFiles(outcome.files, req.references[0]) : outcome.files;
+    await completeTask(task, files);
     log(task, `完成，${outcome.files.length} 个文件`);
   } catch (err) {
     const pe = err instanceof ProviderError ? err : new ProviderError("upstream", (err as Error).message);
+    // 供应商那边的任务还在跑，只是这次查询失败：稍后接着查，而不是重新提交
+    const startedAt = task.startedAt?.getTime() ?? Date.now();
+    if (task.providerTaskId && pe.retryable && Date.now() - startedAt < POLL_GRACE_MS) {
+      log(task, `查询进度失败（${pe.code}）：${pe.message}，15 秒后再查`);
+      await markPending(task.id, task.providerTaskId, 15_000);
+      return;
+    }
     const attempts = task.attempts + (task.providerTaskId ? 0 : 1);
     if (pe.retryable && attempts < MAX_ATTEMPTS) {
       const delay = 2000 * 2 ** (attempts - 1);

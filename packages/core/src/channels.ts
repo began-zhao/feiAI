@@ -79,10 +79,28 @@ export interface ModelInput {
   enabled?: boolean;
 }
 
+/**
+ * 模型的工具要和协议能力一致；视频模型按秒计费，不能和图片工具混在一个模型上。
+ */
+function checkTools(protocol: ProviderProtocol, tools: ToolKind[] | undefined): void {
+  if (!tools) return;
+  const media = PROTOCOLS[protocol].media;
+  const video = tools.includes("video");
+  if (video && tools.length > 1) throw new AppError("invalid", "视频模型只能用于「商品视频」，不能同时勾选图片工具");
+  if (video && !media.includes("video")) throw new AppError("invalid", "这个协议不支持生成视频");
+  if (!video && !media.includes("image")) throw new AppError("invalid", "这个协议只能生成视频，请勾选「商品视频」");
+}
+
+async function channelProtocol(channelId: string): Promise<ProviderProtocol> {
+  const [ch] = await getDb().select({ protocol: channels.protocol }).from(channels).where(eq(channels.id, channelId));
+  if (!ch) throw new AppError("not_found", "渠道不存在");
+  return ch.protocol;
+}
+
 export async function addModels(channelId: string, models: ModelInput[]): Promise<void> {
   const db = getDb();
-  const [ch] = await db.select({ id: channels.id }).from(channels).where(eq(channels.id, channelId));
-  if (!ch) throw new AppError("not_found", "渠道不存在");
+  const protocol = await channelProtocol(channelId);
+  for (const m of models) checkTools(protocol, m.tools);
   if (models.length === 0) return;
   await db
     .insert(channelModels)
@@ -92,6 +110,7 @@ export async function addModels(channelId: string, models: ModelInput[]): Promis
 }
 
 export async function updateModel(channelId: string, id: string, input: Partial<ModelInput>): Promise<void> {
+  checkTools(await channelProtocol(channelId), input.tools);
   const rows = await getDb()
     .update(channelModels)
     .set(input)
@@ -123,5 +142,5 @@ export async function discoverModels(channelId: string): Promise<string[]> {
 
 /** 后台表单用的协议列表。 */
 export function protocolOptions() {
-  return Object.values(PROTOCOLS).map((p) => ({ id: p.id, name: p.name, defaultBaseUrl: p.defaultBaseUrl, hint: p.hint, canDiscover: !!p.discover }));
+  return Object.values(PROTOCOLS).map((p) => ({ id: p.id, name: p.name, defaultBaseUrl: p.defaultBaseUrl, hint: p.hint, canDiscover: !!p.discover, media: p.media }));
 }

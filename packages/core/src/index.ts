@@ -21,3 +21,4 @@ export * from "./canvas/run";
 export * from "./workflows";
 export * from "./layouts";
 export { fontData, isFontFile, serverFontStore } from "./layout-fonts";
+export * from "./video";

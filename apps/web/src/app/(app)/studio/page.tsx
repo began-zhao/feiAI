@@ -17,7 +17,7 @@ export default async function StudioPage() {
     <Studio
       products={productRows.map(toProductView)}
       templates={templateRows.map(toTemplateView)}
-      models={await modelViews(["scene", "white_bg", "free"])}
+      models={await modelViews(["scene", "white_bg", "free", "video"])}
       initialTasks={taskRows.map(toTaskView)}
     />
   );

@@ -11,6 +11,8 @@ export interface TaskView {
   cost: number;
   count: number;
   aspectRatio: string;
+  /** 视频任务的时长（秒） */
+  duration: number | null;
   userPrompt: string | null;
   productId: string | null;
   templateId: string | null;
@@ -27,6 +29,10 @@ export interface TaskView {
 export interface ResultView {
   id: string;
   url: string;
+  type: "image" | "video";
+  /** 视频封面 */
+  posterUrl: string | null;
+  durationMs: number | null;
   width: number | null;
   height: number | null;
   picked: boolean;
@@ -92,6 +98,8 @@ export interface ColumnView {
   swatch: [string, string] | null;
   ratio: string;
   count: number;
+  /** 视频列：每格出几条几秒的视频 */
+  duration: number | null;
 }
 
 export interface BatchDetailView {
@@ -111,7 +119,7 @@ export interface BatchDetailView {
 
 export interface WorkflowFieldView {
   node: string;
-  key: "text" | "templateId" | "prompt" | "modelKey" | "ratio" | "count";
+  key: "text" | "templateId" | "prompt" | "modelKey" | "ratio" | "count" | "duration";
   label: string;
 }
 
@@ -132,6 +140,9 @@ export interface WorkflowView {
 export interface AssetView {
   id: string;
   url: string;
+  type: "image" | "video";
+  posterUrl: string | null;
+  durationMs: number | null;
   width: number | null;
   height: number | null;
   picked: boolean;

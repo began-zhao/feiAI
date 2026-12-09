@@ -3,16 +3,17 @@
  * 浏览器（编辑器显示、预估消耗、判断哪些节点需要重跑）和服务端（把画布编译成任务）共用这一份，
  * 保证两边算出来的输入、签名和运行计划完全一致。
  *
- * 端口类型：product（商品）、template（模板）、text（提示词）、image（图片）。
- * 只有同类型端口可以相连；生成节点输出 image，可以接到下一个生成节点作为参考图。
+ * 端口类型：product（商品）、template（模板）、text（提示词）、image（图片）、video（视频）。
+ * 只有同类型端口可以相连；生成节点输出 image，可以接到下一个生成节点作为参考图，也可以接到视频节点当首帧。
+ * 视频节点（图生视频）和生成节点共用运行记录、签名、上游等待这一套，只是工具、端口和参数不同。
  *
  * 借鉴 ComfyUI 的执行缓存：每次运行记录一个输入签名，「运行全部」只重跑签名变了的节点和它们的下游。
  */
 
 export type Ratio = "1:1" | "3:4" | "9:16" | "16:9";
 export const RATIOS: Ratio[] = ["1:1", "3:4", "9:16", "16:9"];
-export type PortType = "product" | "template" | "text" | "image";
-export type Tool = "scene" | "white_bg" | "free";
+export type PortType = "product" | "template" | "text" | "image" | "video";
+export type Tool = "scene" | "white_bg" | "free" | "video";
 
 /** 已经有图的参考：作品库里的结果，或者上传的图。 */
 export type ImageRef = { kind: "result" | "upload"; id: string; url?: string };
@@ -41,6 +42,12 @@ export type GenerateNodeData = {
   /** 选中的输出图（传给下游），默认当前那次运行的第一张 */
   selected?: string;
 };
+/** 视频节点：首帧是连进来的那张图（没有时用商品图），模板是镜头模板。 */
+export type VideoNodeData = GenerateNodeData & {
+  /** 秒 */
+  duration: number;
+  audio?: boolean;
+};
 export type ExportNodeData = Record<string, never>;
 
 export interface NodeDataMap {
@@ -49,13 +56,19 @@ export interface NodeDataMap {
   prompt: PromptNodeData;
   image: ImageNodeData;
   generate: GenerateNodeData;
+  video: VideoNodeData;
   export: ExportNodeData;
 }
 export type NodeKind = keyof NodeDataMap;
-export const NODE_KINDS: NodeKind[] = ["product", "template", "prompt", "image", "generate", "export"];
+export const NODE_KINDS: NodeKind[] = ["product", "template", "prompt", "image", "generate", "video", "export"];
+/** 会产生任务的节点：生成（图片）和视频。 */
+export type GenKind = "generate" | "video";
+export const isGenKind = (kind: string | undefined): kind is GenKind => kind === "generate" || kind === "video";
 
 type NodeOf<K extends NodeKind> = { id: string; type: K; position: { x: number; y: number }; data: NodeDataMap[K] };
 export type GraphNode = { [K in NodeKind]: NodeOf<K> }[NodeKind];
+export type GenNode = NodeOf<"generate"> | NodeOf<"video">;
+export const isGen = (n: GraphNode | undefined): n is GenNode => isGenKind(n?.type);
 export interface GraphEdge {
   id: string;
   source: string;
@@ -88,6 +101,8 @@ export interface Lookups {
 export const MAX_HISTORY = 20;
 export const MAX_REFS = 4;
 export const MAX_COUNT = 4;
+export const MAX_VIDEO_COUNT = 2;
+export const VIDEO_DURATIONS = [5, 10] as const;
 
 export const NODE_META: Record<NodeKind, { label: string; hint: string }> = {
   product: { label: "商品", hint: "从商品库选一个 SKU，提供商品图和卖点" },
@@ -95,6 +110,7 @@ export const NODE_META: Record<NodeKind, { label: string; hint: string }> = {
   prompt: { label: "提示词", hint: "可以复用的描述，能连到多个生成节点" },
   image: { label: "图片", hint: "上传参考图，或从作品库选" },
   generate: { label: "生成", hint: "按连进来的商品、模板、提示词和参考图出图" },
+  video: { label: "视频", hint: "图生视频：连一张图当首帧，再连镜头模板或写画面里的运动" },
   export: { label: "导出", hint: "把连进来的图按平台尺寸打包下载" },
 };
 
@@ -105,7 +121,8 @@ export const NODE_PORTS: Record<NodeKind, { inputs: PortType[]; output?: PortTyp
   prompt: { inputs: [], output: "text" },
   image: { inputs: [], output: "image" },
   generate: { inputs: ["product", "template", "text", "image"], output: "image" },
-  export: { inputs: ["image"] },
+  video: { inputs: ["product", "template", "text", "image"], output: "video" },
+  export: { inputs: ["image", "video"] },
 };
 
 export function defaultData<K extends NodeKind>(kind: K): NodeDataMap[K] {
@@ -115,6 +132,7 @@ export function defaultData<K extends NodeKind>(kind: K): NodeDataMap[K] {
     prompt: { text: "" },
     image: {},
     generate: { prompt: "", ratio: "1:1", count: 2, taskIds: [] },
+    video: { prompt: "", ratio: "3:4", count: 1, duration: 5, audio: false, taskIds: [] },
     export: {},
   };
   return structuredClone(data[kind]);
@@ -122,12 +140,14 @@ export function defaultData<K extends NodeKind>(kind: K): NodeDataMap[K] {
 
 /** 端口 id 就是端口类型。 */
 export function portOf(handle: string | null | undefined): PortType | null {
-  return handle === "product" || handle === "template" || handle === "text" || handle === "image" ? handle : null;
+  return handle === "product" || handle === "template" || handle === "text" || handle === "image" || handle === "video" ? handle : null;
 }
 
-/** 目标端口里只有 text 和 image 允许多条连线；商品、模板新连线会替换旧的。 */
-export function isMultiInput(port: PortType) {
-  return port === "text" || port === "image";
+/** 目标端口里只有 text、image、video 允许多条连线；商品、模板新连线会替换旧的。 */
+/** 端口能不能连多条线；视频节点的首帧只要一张图。 */
+export function isMultiInput(port: PortType, kind?: NodeKind) {
+  if (kind === "video" && port === "image") return false;
+  return port === "text" || port === "image" || port === "video";
 }
 
 /** 新连线 source → target 是否会形成环。 */
@@ -202,7 +222,8 @@ export function resolveInputs(
 ): ResolvedInputs {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const self = byId.get(nodeId);
-  const data: GenerateNodeData = self?.type === "generate" ? self.data : defaultData("generate");
+  const video = self?.type === "video";
+  const data: GenerateNodeData = isGen(self) ? self.data : defaultData("generate");
   const incoming = edges.filter((e) => e.target === nodeId).sort(byPosition(byId));
   const problems: string[] = [];
 
@@ -235,6 +256,7 @@ export function resolveInputs(
       if (src.data.ref) refs.push(src.data.ref);
       else problems.push("有图片节点还没有选图");
     } else if (port === "image" && src.type === "generate") {
+      // 视频节点只能接图片输出（生成节点），视频不能再当参考图
       if (pending.has(src.id)) {
         refs.push({ node: src.id });
         unresolved = true;
@@ -251,18 +273,27 @@ export function resolveInputs(
   }
 
   const template = templateId ? lk.templates.get(templateId) : undefined;
-  const tool: Tool = template?.tool === "scene" || template?.tool === "white_bg" ? template.tool : "free";
+  const tool: Tool = video ? "video" : template?.tool === "scene" || template?.tool === "white_bg" ? template.tool : "free";
   const text = texts.join("，");
   const candidates = lk.models.filter((m) => m.tools.includes(tool));
   const model = candidates.find((m) => modelKey(m) === data.modelKey) ?? candidates[0];
+  const vd = self?.type === "video" ? self.data : undefined;
+
+  if (template && video && template.tool !== "video") problems.push("视频节点要连镜头模板");
+  if (template && !video && template.tool === "video") problems.push("镜头模板只能连到视频节点");
+  if (video) {
+    if (refs.length > 1) problems.push("视频节点只能连一张首帧图");
+    if (refs.length === 0 && !productId) problems.push("连一张图当首帧，或者连商品（用商品图）");
+    if (!template && !text) problems.push("连一个镜头模板，或者写画面里的运动");
+  }
 
   if (productLinked && !productId) problems.push("商品节点还没有选商品");
   if (templateLinked && !templateId) problems.push("模板节点还没有选模板");
   if (templateLinked && templateId && !template) problems.push("模板已被删除");
   if (tool === "free" && !text) problems.push("写提示词，或者连一个模板");
   if (refs.length > MAX_REFS) problems.push(`参考图最多 ${MAX_REFS} 张`);
-  if (!model) problems.push("没有支持这个工具的模型");
-  else if (refs.length > 0 && !model.supportsReference) problems.push("这个模型不支持参考图");
+  if (!model) problems.push(video ? "还没有可用的视频模型" : "没有支持这个工具的模型");
+  else if (!video && refs.length > 0 && !model.supportsReference) problems.push("这个模型不支持参考图");
 
   const sig =
     model && !unresolved
@@ -276,10 +307,17 @@ export function resolveInputs(
           templateId,
           text,
           refIds: refs.map((r) => ("id" in r ? r.id : "")),
+          extra: vd ? videoSigExtra(vd.duration, vd.audio) : undefined,
         })
       : null;
 
-  return { tool, productId, templateId, text, linkedTexts, refs, model, cost: (model?.creditsPerImage ?? 0) * data.count, sig, problems };
+  const cost = (model?.creditsPerImage ?? 0) * data.count * (vd ? vd.duration : 1);
+  return { tool, productId, templateId, text, linkedTexts, refs, model, cost, sig, problems };
+}
+
+/** 视频任务的签名里额外带上时长和声音。 */
+export function videoSigExtra(duration: number | undefined, audio: boolean | undefined): string {
+  return `${duration ?? 5}s${audio ? "+a" : ""}`;
 }
 
 /**
@@ -296,8 +334,11 @@ export function taskSignature(p: {
   templateId?: string | null;
   text: string;
   refIds: string[];
+  /** 工具特有的参数（视频的时长、声音）；图片任务没有，保持旧签名不变 */
+  extra?: string;
 }): string {
-  const s = JSON.stringify([p.tool, p.providerId, p.modelId, p.ratio, p.count, p.productId ?? "", p.templateId ?? "", p.text, p.refIds]);
+  const base = [p.tool, p.providerId, p.modelId, p.ratio, p.count, p.productId ?? "", p.templateId ?? "", p.text, p.refIds];
+  const s = JSON.stringify(p.extra ? [...base, p.extra] : base);
   // cyrb53：足够区分输入变化，不需要加密强度
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
@@ -311,13 +352,13 @@ export function taskSignature(p: {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
-/** 导出节点收到的图：上游生成节点当前那次运行的全部结果，加上作品库里选的图。 */
+/** 导出节点收到的图和视频：上游生成 / 视频节点当前那次运行的全部结果，加上作品库里选的图。 */
 export function exportInputs(nodeId: string, nodes: GraphNode[], edges: GraphEdge[], tasks: Map<string, TaskLike>) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const ids: string[] = [];
   for (const e of edges.filter((x) => x.target === nodeId).sort(byPosition(byId))) {
     const src = byId.get(e.source);
-    if (src?.type === "generate") {
+    if (isGen(src)) {
       const t = currentTask(src.data, tasks);
       if (t?.status === "succeeded") ids.push(...t.results.map((r) => r.id));
     } else if (src?.type === "image" && src.data.ref?.kind === "result") ids.push(src.data.ref.id);
@@ -325,9 +366,9 @@ export function exportInputs(nodeId: string, nodes: GraphNode[], edges: GraphEdg
   return [...new Set(ids)];
 }
 
-/** 生成节点之间的依赖：target → 它直接依赖的上游生成节点。 */
+/** 生成（含视频）节点之间的依赖：target → 它直接依赖的上游生成节点。 */
 function generateDeps(nodes: GraphNode[], edges: GraphEdge[]) {
-  const gen = new Set(nodes.filter((n) => n.type === "generate").map((n) => n.id));
+  const gen = new Set(nodes.filter(isGen).map((n) => n.id));
   const up = new Map<string, string[]>();
   const down = new Map<string, string[]>();
   for (const id of gen) {
@@ -371,7 +412,7 @@ export type NodeState = "fresh" | "stale" | "active" | "empty";
 /** 一个生成节点的结果是否还是最新的。 */
 export function nodeState(nodeId: string, nodes: GraphNode[], edges: GraphEdge[], lk: Lookups): NodeState {
   const node = nodes.find((n) => n.id === nodeId);
-  if (node?.type !== "generate") return "empty";
+  if (!isGen(node)) return "empty";
   const cur = currentTask(node.data, lk.tasks);
   if (cur && isActive(cur)) return "active";
   if (!cur || cur.status !== "succeeded") return "empty";

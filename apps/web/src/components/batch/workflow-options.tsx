@@ -1,6 +1,6 @@
 "use client";
 
-import { MAX_COUNT, RATIOS, resolveInputs, type GraphEdge, type GraphNode, type Lookups, type Ratio } from "@feiai/core/canvas-graph";
+import { MAX_COUNT, RATIOS, VIDEO_DURATIONS, resolveInputs, type GraphEdge, type GraphNode, type Lookups, type Ratio } from "@feiai/core/canvas-graph";
 import { fieldDefault, fieldId, planWorkflow, type FieldValues, type WorkflowForm, type WorkflowPlan } from "@feiai/core/canvas-workflow";
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -11,7 +11,7 @@ import { inputCls } from "../ui";
 
 type Graph = { nodes: GraphNode[]; edges: GraphEdge[] };
 const COUNTS = Array.from({ length: MAX_COUNT }, (_, i) => i + 1);
-const EMPTY_PLAN: WorkflowPlan = { nodes: [], edges: [], run: [], cost: 0, images: 0, outputs: new Map(), problems: [] };
+const EMPTY_PLAN: WorkflowPlan = { nodes: [], edges: [], run: [], cost: 0, images: 0, videos: 0, outputs: new Map(), problems: [] };
 
 export interface WorkflowState {
   workflows: WorkflowView[];
@@ -125,7 +125,7 @@ export function WorkflowOptions({ state, templates, models }: { state: WorkflowS
                     {o.label}
                     {meta && (
                       <span className="text-fg-3">
-                        {meta.ratio} · {meta.count} 张
+                        {meta.ratio} · {meta.duration ? `${meta.count} 条 ${meta.duration} 秒` : `${meta.count} 张`}
                       </span>
                     )}
                   </li>
@@ -137,7 +137,7 @@ export function WorkflowOptions({ state, templates, models }: { state: WorkflowS
             <FieldControl key={fieldId(f)} field={f} state={state} templates={templates} models={models} value={values[fieldId(f)]} />
           ))}
           <p className="text-[11.5px] text-fg-3">
-            每个商品 {plan.run.length} 步 · {plan.images} 张图（含中间步骤） · 约 {plan.cost} 点
+            每个商品 {plan.run.length} 步 · {[plan.images && `${plan.images} 张图（含中间步骤）`, plan.videos && `${plan.videos} 条视频`].filter(Boolean).join(" · ")} · 约 {plan.cost} 点
           </p>
           {plan.problems.length > 0 && (
             <ul role="alert" className="flex flex-col gap-1 rounded-lg border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger">
@@ -189,14 +189,21 @@ function FieldControl({
       return (
         <div>
           <div className={label}>{field.label}</div>
-          <Segmented options={RATIOS} value={(value as Ratio) ?? "1:1"} onChange={set} />
+          <Segmented options={RATIOS} value={(value as Ratio) ?? "1:1"} onChange={set} label={field.label} />
         </div>
       );
     case "count":
       return (
         <div>
           <div className={label}>{field.label}</div>
-          <Segmented options={COUNTS} value={Number(value ?? 1)} onChange={set} />
+          <Segmented options={COUNTS} value={Number(value ?? 1)} onChange={set} label={field.label} />
+        </div>
+      );
+    case "duration":
+      return (
+        <div>
+          <div className={label}>{field.label}</div>
+          <Segmented options={VIDEO_DURATIONS} value={Number(value ?? 5)} format={(v) => `${v} 秒`} onChange={set} label={field.label} />
         </div>
       );
     case "templateId": {
@@ -247,7 +254,7 @@ function FieldControl({
           >
             {options.map((m) => (
               <option key={`${m.providerId}::${m.id}`} value={`${m.providerId}::${m.id}`}>
-                {m.providerName} · {m.name}（{m.creditsPerImage} 点/张）
+                {m.providerName} · {m.name}（{m.creditsPerImage} 点/{m.tools.includes("video") ? "秒" : "张"}）
               </option>
             ))}
           </select>

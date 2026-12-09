@@ -1,0 +1,5 @@
+@import "../../web/src/app/globals.css";
+
+/* web 的组件在仓库的另一个目录，Tailwind 需要显式扫描 */
+@source "../../web/src";
+@source "./";

@@ -63,6 +63,7 @@ async function discover(cfg: { baseUrl: string; apiKey: string }): Promise<strin
 export const openaiImagesProtocol: Protocol = {
   id: "openai-images",
   name: "OpenAI 兼容 · Images",
+  media: ["image"],
   defaultBaseUrl: "https://api.openai.com/v1",
   hint: "调用 /images/generations，有参考图时调用 /images/edits。适用于 gpt-image，以及 new-api / one-api 等网关转发的图片模型。",
   async submit(cfg, req) {
@@ -105,6 +106,7 @@ function imagesInChat(body: ChatResponse): string[] {
 export const openaiChatImageProtocol: Protocol = {
   id: "openai-chat-image",
   name: "OpenAI 兼容 · Chat 出图",
+  media: ["image"],
   defaultBaseUrl: "https://openrouter.ai/api/v1",
   hint: "调用 /chat/completions 并要求返回图片（modalities: image），比例通过 image_config.aspect_ratio 传递。适用于 Gemini 图片模型等通过聊天接口出图的模型。",
   async submit(cfg, req) {

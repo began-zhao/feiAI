@@ -3,14 +3,18 @@
  *
  * 借鉴 InvokeAI 的「工作流 + 表单」：
  * - 画布里的商品节点就是输入：批量时每个选中的商品都会把整张图跑一遍
- * - 输出：哪些生成节点的结果进入审核矩阵（每个输出是矩阵的一列）
- * - 可调参数：批量时允许修改的字段（提示词、模板、模型、比例、张数），其余保持发布时的样子
+ * - 输出：哪些生成 / 视频节点的结果进入审核矩阵（每个输出是矩阵的一列）
+ * - 可调参数：批量时允许修改的字段（提示词、模板、模型、比例、张数、视频时长），其余保持发布时的样子
  */
 import {
   MAX_COUNT,
+  NODE_META,
   RATIOS,
+  VIDEO_DURATIONS,
   defaultData,
   generateOrder,
+  isGen,
+  isGenKind,
   planRun,
   resolveInputs,
   type GraphEdge,
@@ -20,9 +24,9 @@ import {
   type Ratio,
 } from "./graph";
 
-export type FieldKey = "text" | "templateId" | "prompt" | "modelKey" | "ratio" | "count";
+export type FieldKey = "text" | "templateId" | "prompt" | "modelKey" | "ratio" | "count" | "duration";
 
-/** 每种可调参数属于哪种节点、默认叫什么。 */
+/** 每种可调参数属于哪种节点、默认叫什么。kind 为 generate 的字段，视频节点也有。 */
 export const FIELD_META: Record<FieldKey, { kind: NodeKind; label: string }> = {
   text: { kind: "prompt", label: "提示词" },
   templateId: { kind: "template", label: "模板" },
@@ -30,8 +34,15 @@ export const FIELD_META: Record<FieldKey, { kind: NodeKind; label: string }> = {
   modelKey: { kind: "generate", label: "模型" },
   ratio: { kind: "generate", label: "比例" },
   count: { kind: "generate", label: "张数" },
+  duration: { kind: "video", label: "时长" },
 };
 const FIELD_KEYS = Object.keys(FIELD_META) as FieldKey[];
+
+/** 这个字段能不能用在这种节点上。 */
+export function fieldApplies(key: FieldKey, kind: string | undefined): boolean {
+  const k = FIELD_META[key]?.kind;
+  return k === "generate" ? isGenKind(kind) : k === kind;
+}
 
 export interface WorkflowField {
   node: string;
@@ -58,13 +69,18 @@ type Graph = { nodes: GraphNode[]; edges: GraphEdge[] };
 
 /** 去掉运行记录（任务、翻页、选中的图）。工作流只保存图本身。 */
 export function stripRuns(nodes: GraphNode[]): GraphNode[] {
-  return nodes.map((n) => (n.type === "generate" ? { ...n, data: { ...defaultData("generate"), ...n.data, taskIds: [], cursor: undefined, selected: undefined } } : n));
+  return nodes.map((n): GraphNode => {
+    if (n.type === "generate") return { ...n, data: { ...defaultData("generate"), ...n.data, taskIds: [], cursor: undefined, selected: undefined } };
+    if (n.type === "video") return { ...n, data: { ...defaultData("video"), ...n.data, taskIds: [], cursor: undefined, selected: undefined } };
+    return n;
+  });
 }
 
-/** 生成节点按执行顺序编号，用来在提示里称呼它们。 */
+/** 生成 / 视频节点按执行顺序编号，用来在提示里称呼它们。 */
 export function generateNames(graph: Graph, form?: WorkflowForm): Map<string, string> {
   const names = new Map<string, string>();
-  generateOrder(graph.nodes, graph.edges).forEach((id, i) => names.set(id, `生成 ${i + 1}`));
+  const kind = new Map(graph.nodes.map((n) => [n.id, n.type]));
+  generateOrder(graph.nodes, graph.edges).forEach((id, i) => names.set(id, `${NODE_META[kind.get(id) === "video" ? "video" : "generate"].label} ${i + 1}`));
   for (const o of form?.outputs ?? []) names.set(o.node, o.label);
   return names;
 }
@@ -73,20 +89,21 @@ export function generateNames(graph: Graph, form?: WorkflowForm): Map<string, st
 export function defaultOutputs(graph: Graph): string[] {
   const kind = new Map(graph.nodes.map((n) => [n.id, n.type]));
   const order = generateOrder(graph.nodes, graph.edges);
-  const exported = new Set(graph.edges.filter((e) => kind.get(e.target) === "export" && kind.get(e.source) === "generate").map((e) => e.source));
+  const exported = new Set(graph.edges.filter((e) => kind.get(e.target) === "export" && isGenKind(kind.get(e.source))).map((e) => e.source));
   if (exported.size) return order.filter((id) => exported.has(id));
-  const feeds = new Set(graph.edges.filter((e) => kind.get(e.target) === "generate" && kind.get(e.source) === "generate").map((e) => e.source));
+  const feeds = new Set(graph.edges.filter((e) => isGenKind(kind.get(e.target)) && isGenKind(kind.get(e.source))).map((e) => e.source));
   return order.filter((id) => !feeds.has(id));
 }
 
 /** 画布里可以开放给批量时修改的字段。 */
 export function exposableFields(graph: Graph): { node: string; key: FieldKey }[] {
   const order = new Map(generateOrder(graph.nodes, graph.edges).map((id, i) => [id, i]));
-  const rank = (n: GraphNode) => (n.type === "generate" ? 10 + (order.get(n.id) ?? 0) : n.type === "template" ? 0 : n.type === "prompt" ? 1 : 99);
+  const rank = (n: GraphNode) => (isGen(n) ? 10 + (order.get(n.id) ?? 0) : n.type === "template" ? 0 : n.type === "prompt" ? 1 : 99);
   return [...graph.nodes]
-    .filter((n) => n.type === "template" || n.type === "prompt" || n.type === "generate")
+    .filter((n) => n.type === "template" || n.type === "prompt" || isGen(n))
     .sort((a, b) => rank(a) - rank(b) || a.position.y - b.position.y)
-    .flatMap((n) => FIELD_KEYS.filter((k) => FIELD_META[k].kind === n.type).map((key) => ({ node: n.id, key })));
+    // 视频节点一次最多 2 条，「张数」不开放
+    .flatMap((n) => FIELD_KEYS.filter((k) => fieldApplies(k, n.type) && !(n.type === "video" && k === "count")).map((key) => ({ node: n.id, key })));
 }
 
 /** 工作流结构本身的问题（和商品、参数值无关）。为空表示可以发布。 */
@@ -99,7 +116,7 @@ export function checkForm(graph: Graph, form: WorkflowForm): string[] {
   if (form.fields.length > MAX_FIELDS) problems.push(`可调参数最多 ${MAX_FIELDS} 个`);
   const outs = new Set<string>();
   for (const o of form.outputs) {
-    if (byId.get(o.node)?.type !== "generate") problems.push("输出必须是生成节点");
+    if (!isGen(byId.get(o.node))) problems.push("输出必须是生成或视频节点");
     if (outs.has(o.node)) problems.push("同一个节点不能重复作为输出");
     if (!o.label.trim()) problems.push("每个输出都要有名称");
     outs.add(o.node);
@@ -110,7 +127,7 @@ export function checkForm(graph: Graph, form: WorkflowForm): string[] {
   for (const f of form.fields) {
     const n = byId.get(f.node);
     if (!n) problems.push("可调参数对应的节点不存在");
-    else if (FIELD_META[f.key]?.kind !== n.type) problems.push(`「${f.label}」不能用在${n.type === "product" ? "商品" : "这个"}节点上`);
+    else if (!fieldApplies(f.key, n.type)) problems.push(`「${f.label}」不能用在${n.type === "product" ? "商品" : "这个"}节点上`);
     if (!f.label.trim()) problems.push("每个可调参数都要有名称");
     if (seen.has(fieldId(f))) problems.push("同一个参数不能开放两次");
     seen.add(fieldId(f));
@@ -124,11 +141,12 @@ export function fieldDefault(graph: Graph, f: { node: string; key: FieldKey }): 
   if (!n) return undefined;
   if (n.type === "prompt" && f.key === "text") return n.data.text;
   if (n.type === "template" && f.key === "templateId") return n.data.templateId;
-  if (n.type === "generate") {
+  if (isGen(n)) {
     if (f.key === "prompt") return n.data.prompt ?? "";
     if (f.key === "modelKey") return n.data.modelKey;
     if (f.key === "ratio") return n.data.ratio;
     if (f.key === "count") return n.data.count;
+    if (f.key === "duration" && n.type === "video") return n.data.duration;
   }
   return undefined;
 }
@@ -160,6 +178,10 @@ export function cleanValues(form: WorkflowForm, raw: FieldValues): FieldValues {
         if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > MAX_COUNT) throw bad();
         out[id] = v;
         break;
+      case "duration":
+        if (!(VIDEO_DURATIONS as readonly unknown[]).includes(v)) throw bad();
+        out[id] = v;
+        break;
     }
   }
   return out;
@@ -177,13 +199,15 @@ export function instantiate(graph: Graph, form: WorkflowForm, productId: string,
         return v("text") !== undefined ? { ...n, data: { text: String(v("text")) } } : n;
       case "template":
         return v("templateId") !== undefined ? { ...n, data: { templateId: String(v("templateId")) || undefined } } : n;
-      case "generate": {
+      case "generate":
+      case "video": {
         const d = { ...n.data };
         if (v("prompt") !== undefined) d.prompt = String(v("prompt"));
         if (v("modelKey") !== undefined) d.modelKey = String(v("modelKey"));
         if (v("ratio") !== undefined) d.ratio = v("ratio") as Ratio;
         if (v("count") !== undefined) d.count = Number(v("count"));
-        return { ...n, data: d };
+        if (n.type === "video" && v("duration") !== undefined) (d as typeof n.data).duration = Number(v("duration"));
+        return { ...n, data: d } as GraphNode;
       }
       default:
         return n;
@@ -202,8 +226,10 @@ export interface WorkflowPlan extends Graph {
   cost: number;
   /** 每个商品生成的图片数（含中间步骤） */
   images: number;
-  /** 每个输出节点的比例和张数 */
-  outputs: Map<string, { ratio: Ratio; count: number; model?: string }>;
+  /** 每个商品生成的视频数 */
+  videos: number;
+  /** 每个输出节点的比例和张数；视频输出带时长 */
+  outputs: Map<string, { ratio: Ratio; count: number; model?: string; duration?: number }>;
   /** 不能运行的原因，带上节点名 */
   problems: { node?: string; message: string }[];
 }
@@ -224,17 +250,25 @@ export function planWorkflow(graph: Graph, form: WorkflowForm, values: FieldValu
   }
   let cost = 0;
   let images = 0;
+  let videos = 0;
   const outputs: WorkflowPlan["outputs"] = new Map();
   const outIds = new Set(form.outputs.map((o) => o.node));
   for (const id of run) {
     const inp = resolveInputs(id, g.nodes, g.edges, lk, pending);
     const n = g.nodes.find((x) => x.id === id);
-    const count = n?.type === "generate" ? n.data.count : 1;
+    const count = isGen(n) ? n.data.count : 1;
     cost += inp.cost;
-    images += count;
-    if (outIds.has(id) && n?.type === "generate") outputs.set(id, { ratio: n.data.ratio, count, model: inp.model ? `${inp.model.providerId}::${inp.model.id}` : undefined });
+    if (n?.type === "video") videos += count;
+    else images += count;
+    if (outIds.has(id) && isGen(n))
+      outputs.set(id, {
+        ratio: n.data.ratio,
+        count,
+        model: inp.model ? `${inp.model.providerId}::${inp.model.id}` : undefined,
+        duration: n.type === "video" ? n.data.duration : undefined,
+      });
   }
-  return { ...g, run, cost, images, outputs, problems };
+  return { ...g, run, cost, images, videos, outputs, problems };
 }
 
 // ---------- 发布面板用 ----------
@@ -279,7 +313,7 @@ export function suggestOutputLabel(graph: Graph, nodeId: string, templateName: (
     if (name) return short(name, 20);
   }
   const self = byId.get(nodeId);
-  const prompt = self?.type === "generate" ? self.data.prompt?.trim() : "";
+  const prompt = isGen(self) ? self.data.prompt?.trim() : "";
   if (prompt) return short(prompt.replace(/[，,。.\s]+.*$/, ""), 12) || short(prompt, 12);
   return generateNames(graph).get(nodeId) ?? "输出";
 }
@@ -287,14 +321,14 @@ export function suggestOutputLabel(graph: Graph, nodeId: string, templateName: (
 /** 可调参数的默认名称：只有一个生成节点时直接叫「比例」，多个时带上节点名。 */
 export function suggestFieldLabel(graph: Graph, form: WorkflowForm, f: { node: string; key: FieldKey }): string {
   const base = FIELD_META[f.key].label;
-  if (FIELD_META[f.key].kind !== "generate") {
+  if (!isGenKind(FIELD_META[f.key].kind)) {
     const same = graph.nodes.filter((n) => n.type === FIELD_META[f.key].kind).length;
     if (same <= 1) return base;
     const n = graph.nodes.find((x) => x.id === f.node);
     const hint = n?.type === "prompt" ? short(n.data.text.trim(), 6) : "";
     return short(hint ? `${base}（${hint}）` : `${base} ${graph.nodes.filter((x) => x.type === n?.type).indexOf(n!) + 1}`, 20);
   }
-  if (graph.nodes.filter((n) => n.type === "generate").length <= 1) return base;
+  if (graph.nodes.filter(isGen).length <= 1) return base;
   return short(`${generateNames(graph, form).get(f.node) ?? "生成"} · ${base}`, 20);
 }
 

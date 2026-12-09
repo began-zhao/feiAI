@@ -4,11 +4,13 @@
   --port-template: #a78bfa;
   --port-text: #60a5fa;
   --port-image: #34d399;
+  --port-video: #f472b6;
 }
 [data-theme="light"] .feiai-flow {
   --port-template: #7c5cf0;
   --port-text: #2f7fe0;
   --port-image: #1fa874;
+  --port-video: #d6337f;
 }
 
 .feiai-flow .react-flow {
@@ -76,12 +78,14 @@
 .feiai-flow .feiai-port-template { background: var(--port-template); }
 .feiai-flow .feiai-port-text { background: var(--port-text); }
 .feiai-flow .feiai-port-image { background: var(--port-image); }
+.feiai-flow .feiai-port-video { background: var(--port-video); }
 
 /* 连线颜色和端口类型一致，选中时用强调色 */
 .feiai-flow .feiai-edge-product path { stroke: var(--port-product); }
 .feiai-flow .feiai-edge-template path { stroke: var(--port-template); }
 .feiai-flow .feiai-edge-text path { stroke: var(--port-text); }
 .feiai-flow .feiai-edge-image path { stroke: var(--port-image); }
+.feiai-flow .feiai-edge-video path { stroke: var(--port-video); }
 .feiai-flow .react-flow__edge path { stroke-opacity: 0.75; }
 .feiai-flow .react-flow__edge.selected path,
 .feiai-flow .react-flow__edge:hover path {

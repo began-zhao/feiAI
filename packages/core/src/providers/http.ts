@@ -37,7 +37,7 @@ function errorOf(body: unknown, status: number): { message: string; code: string
 /** 发请求并解析 JSON；失败时抛出已分类的 ProviderError。 */
 export async function requestJson<T>(
   url: string,
-  init: { method?: "GET" | "POST"; apiKey?: string; json?: unknown; form?: FormData; timeoutMs?: number },
+  init: { method?: "GET" | "POST"; apiKey?: string; json?: unknown; form?: FormData; timeoutMs?: number; headers?: Record<string, string> },
 ): Promise<T> {
   let res: Response;
   try {
@@ -46,6 +46,7 @@ export async function requestJson<T>(
       headers: {
         ...(init.apiKey ? { Authorization: `Bearer ${init.apiKey}` } : {}),
         ...(init.json !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...init.headers,
       },
       body: init.form ?? (init.json !== undefined ? JSON.stringify(init.json) : undefined),
       signal: AbortSignal.timeout(init.timeoutMs ?? 180_000),
@@ -104,6 +105,25 @@ export async function loadImage(source: { b64?: string; url?: string }): Promise
   const data = Buffer.from(await res.arrayBuffer());
   if (data.length > MAX_IMAGE_BYTES) throw new ProviderError("upstream", "生成结果太大");
   return toFile(data);
+}
+
+const MAX_VIDEO_BYTES = 300 * 1024 * 1024;
+
+/** 下载供应商生成的视频（链接一般 24 小时内有效，要马上转存）。 */
+export async function loadVideo(url: string | undefined): Promise<GeneratedFile> {
+  if (!url || !/^https?:\/\//i.test(url)) throw new ProviderError("upstream", "供应商没有返回视频");
+  let res: Response;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(300_000), redirect: "follow" });
+  } catch (err) {
+    throw new ProviderError("upstream", `下载生成的视频失败：${(err as Error).message}`);
+  }
+  if (!res.ok) throw new ProviderError("upstream", `下载生成的视频失败：HTTP ${res.status}`);
+  if (Number(res.headers.get("content-length") ?? 0) > MAX_VIDEO_BYTES) throw new ProviderError("upstream", "生成的视频太大");
+  const data = Buffer.from(await res.arrayBuffer());
+  if (data.length > MAX_VIDEO_BYTES) throw new ProviderError("upstream", "生成的视频太大");
+  if (data.length > 12 && data.toString("latin1", 4, 8) === "ftyp") return { data, mime: "video/mp4" };
+  throw new ProviderError("upstream", "供应商返回的不是 MP4 视频");
 }
 
 export const toDataUrl = (r: { data: Buffer; mime: string }) => `data:${r.mime};base64,${r.data.toString("base64")}`;

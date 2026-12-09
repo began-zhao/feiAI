@@ -16,7 +16,7 @@ import { useMemo } from "react";
 import type { TemplateView } from "@/lib/types";
 import { Icon } from "../icon";
 import { ErrorNote, btnPrimary, inputCls } from "../ui";
-import { NODE_META, generateOrder, type GraphEdge, type GraphNode, type Lookups } from "./graph";
+import { NODE_META, generateOrder, isGen, type GraphEdge, type GraphNode, type Lookups } from "./graph";
 
 export interface WorkflowDraft {
   name: string;
@@ -106,7 +106,7 @@ export function WorkflowPanel({
   const nodeTitle = (id: string) => {
     const n = byId.get(id);
     if (!n) return "";
-    if (n.type === "generate") return names.get(id) ?? NODE_META.generate.label;
+    if (isGen(n)) return names.get(id) ?? NODE_META[n.type].label;
     if (n.type === "template") return `${NODE_META.template.label}${n.data.templateId ? ` · ${templateById.get(n.data.templateId)?.name ?? "已删除"}` : ""}`;
     if (n.type === "prompt") return `${NODE_META.prompt.label}${n.data.text.trim() ? ` · ${n.data.text.trim().slice(0, 10)}` : ""}`;
     return NODE_META[n.type].label;
@@ -183,13 +183,13 @@ export function WorkflowPanel({
             输出 <span className="font-normal text-fg-3">每个输出是审核矩阵的一列</span>
           </h3>
           {generates.length === 0 ? (
-            <p className="text-[12px] text-fg-3">还没有生成节点</p>
+            <p className="text-[12px] text-fg-3">还没有生成或视频节点</p>
           ) : (
             <ul className="mt-2 flex flex-col gap-1">
               {generates.map((id) => {
                 const out = form.outputs.find((o) => o.node === id);
                 const n = byId.get(id);
-                const meta = n?.type === "generate" ? `${n.data.ratio} · ${n.data.count} 张` : "";
+                const meta = !n || !isGen(n) ? "" : n.type === "video" ? `${n.data.ratio} · ${n.data.count} 条 ${n.data.duration} 秒视频` : `${n.data.ratio} · ${n.data.count} 张`;
                 return (
                   <li key={id} className="flex items-center gap-2 rounded-lg px-1 py-1 hover:bg-hover">
                     <input
@@ -289,7 +289,7 @@ export function WorkflowPanel({
           </ul>
         ) : (
           <p className="mb-3 text-[12px] text-fg-2">
-            每个商品：{plan.run.length} 步 · {plan.images} 张图 · 约 <b className="font-semibold text-fg tabular-nums">{plan.cost}</b> 点
+            每个商品：{plan.run.length} 步 · {[plan.images && `${plan.images} 张图`, plan.videos && `${plan.videos} 条视频`].filter(Boolean).join(" · ")} · 约 <b className="font-semibold text-fg tabular-nums">{plan.cost}</b> 点
           </p>
         )}
         <ErrorNote>{error}</ErrorNote>

@@ -1,8 +1,10 @@
+import { muxWebm, vp8FromWebp } from "../video/webm";
 import { ProviderError } from "./errors";
 import type { AspectRatio, GenerateImageRequest, GeneratedFile, ImageProvider, SubmitOutcome } from "./types";
 
 /**
  * 不需要任何 Key 的演示供应商：模拟排队和异步生成，返回 JPEG 示意图（先画 SVG 再栅格化，和真实供应商一样是位图）。
+ * 图生视频返回 WebM：首帧缓慢推近，叠一道扫光和进度条（同样不需要 ffmpeg）。
  * 提示词里包含「审核测试」时会模拟内容审核失败，方便演示失败与退额度流程。
  */
 export const mockProvider: ImageProvider = {
@@ -16,6 +18,13 @@ export const mockProvider: ImageProvider = {
       creditsPerImage: 8,
       supportsReference: true,
     },
+    {
+      id: "mock-video",
+      name: "Mock 示意视频",
+      tools: ["video"],
+      creditsPerImage: 2,
+      supportsReference: true,
+    },
   ],
 
   async submit(req) {
@@ -27,9 +36,14 @@ export const mockProvider: ImageProvider = {
 
   async poll(providerTaskId, req): Promise<SubmitOutcome> {
     const startedAt = Number(providerTaskId.split(":")[1]);
-    const duration = 2500 + req.count * 500;
+    const duration = req.video ? 5000 + req.count * 1000 : 2500 + req.count * 500;
     if (Date.now() - startedAt < duration) {
       return { kind: "pending", providerTaskId, pollAfterMs: 1000 };
+    }
+    if (req.video) {
+      const files: GeneratedFile[] = [];
+      for (let i = 0; i < req.count; i++) files.push(await renderMockVideo(req, i));
+      return { kind: "done", files };
     }
     const files = await Promise.all(Array.from({ length: req.count }, (_, i) => rasterize(renderMockImage(req, i))));
     return { kind: "done", files };
@@ -107,4 +121,59 @@ async function rasterize(file: GeneratedFile): Promise<GeneratedFile> {
   const { default: sharp } = await import("sharp");
   const data = await sharp(file.data).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
   return { ...file, data, mime: "image/jpeg" };
+}
+
+const VIDEO_SIZES: Record<AspectRatio, [number, number]> = {
+  "1:1": [480, 480],
+  "3:4": [480, 640],
+  "9:16": [480, 848],
+  "16:9": [848, 480],
+};
+const FPS = 12;
+const ZOOM = 1.12;
+
+/** 首帧缓慢推近（Ken Burns），叠一道扫光、角标和进度条。每帧编码成有损 WebP，再封装成 WebM。 */
+export async function renderMockVideo(req: GenerateImageRequest, index: number): Promise<GeneratedFile> {
+  const { default: sharp } = await import("sharp");
+  const [w, h] = VIDEO_SIZES[req.aspectRatio];
+  const bw = Math.round(w * ZOOM);
+  const bh = Math.round(h * ZOOM);
+  const ref = req.references[0];
+  const source = ref
+    ? sharp(ref.data).flatten({ background: "#ffffff" })
+    : sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${bw}" height="${bh}"><defs><linearGradient id="g" x2="1" y2="1"><stop offset="0" stop-color="#2B3550"/><stop offset="1" stop-color="#B88B5F"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/></svg>`));
+  const big = await source.resize(bw, bh, { fit: "cover" }).removeAlpha().raw().toBuffer();
+
+  const total = Math.max(1, Math.round((req.video?.duration ?? 5) * FPS));
+  const frames: Buffer[] = new Array(total);
+  const one = async (f: number) => {
+    const t = total === 1 ? 1 : f / (total - 1);
+    const ease = t * t * (3 - 2 * t);
+    // 裁切窗口从整张大图缩到正好 w×h，看起来就是镜头在推近
+    const cw = Math.round(bw - (bw - w) * ease);
+    const ch = Math.round(bh - (bh - h) * ease);
+    const left = Math.round((bw - cw) / 2);
+    const top = Math.round((bh - ch) / 2);
+    const sweep = -0.4 + 1.8 * t;
+    const overlay = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
+  <defs><linearGradient id="s" x1="${sweep - 0.25}" y1="0" x2="${sweep + 0.25}" y2="1">
+    <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+  </linearGradient></defs>
+  <rect width="${w}" height="${h}" fill="url(#s)"/>
+  <rect x="16" y="16" width="${124 + String(index + 1).length * 9}" height="26" rx="6" fill="#000" fill-opacity=".55"/>
+  <text x="26" y="34" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="600" fill="#fff">MOCK VIDEO ${index + 1}/${req.count}</text>
+  <rect x="16" y="${h - 22}" width="${w - 32}" height="4" rx="2" fill="#fff" fill-opacity=".3"/>
+  <rect x="16" y="${h - 22}" width="${Math.max(4, (w - 32) * t)}" height="4" rx="2" fill="#fff"/>
+</svg>`;
+    const webp = await sharp(big, { raw: { width: bw, height: bh, channels: 3 } })
+      .extract({ left, top, width: cw, height: ch })
+      .resize(w, h)
+      .composite([{ input: Buffer.from(overlay) }])
+      .removeAlpha()
+      .webp({ quality: 70 })
+      .toBuffer();
+    frames[f] = vp8FromWebp(webp);
+  };
+  for (let f = 0; f < total; f += 8) await Promise.all(Array.from({ length: Math.min(8, total - f) }, (_, k) => one(f + k)));
+  return { data: muxWebm(frames, { width: w, height: h, fps: FPS }), mime: "video/webm", width: w, height: h, durationMs: Math.round((total / FPS) * 1000) };
 }

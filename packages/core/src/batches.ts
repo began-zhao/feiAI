@@ -22,10 +22,11 @@ import {
   type BatchWorkflow,
   type TaskInput,
 } from "@feiai/db";
-import { planRun, type GraphEdge, type GraphNode } from "./canvas/graph";
+import { isGen, planRun, type GraphEdge, type GraphNode } from "./canvas/graph";
 import { CanvasRunError, compileJobs, enqueueAndRelease, graphLookups } from "./canvas/run";
 import { cleanValues, generateNames, instantiate, planWorkflow, type FieldValues, type WorkflowForm } from "./canvas/workflow";
 import { AppError, enqueueTasks, listTasksWhere, prepareTasks, type TaskWithResults } from "./tasks";
+import { batchColumns, cellKeyOf, latestPerCell } from "./shared";
 import { getWorkflow } from "./workflows";
 
 /** 批量任务排在单次生成之后执行。 */
@@ -35,29 +36,7 @@ export const MAX_BATCH_IMAGES = 400;
 
 // ---------- 列与格 ----------
 
-/** 审核矩阵的列 id：模板 id，或工作流的输出节点 id。 */
-export function batchColumns(batch: Pick<Batch, "kind" | "templateIds" | "workflow">): string[] {
-  return batch.kind === "workflow" ? (batch.workflow?.form.outputs.map((o) => o.node) ?? []) : batch.templateIds;
-}
-
-/** 任务属于矩阵的哪一格；工作流的中间步骤返回 null。 */
-export function cellKeyOf(batch: Pick<Batch, "kind" | "templateIds" | "workflow">, input: TaskInput): string | null {
-  const col = batch.kind === "workflow" ? input.nodeId : input.templateId;
-  if (!input.productId || !col || !batchColumns(batch).includes(col)) return null;
-  return `${input.productId}|${col}`;
-}
-
-/** 每格最新的任务。 */
-export function latestPerCell(batch: Batch, list: TaskWithResults[]): Map<string, TaskWithResults> {
-  const map = new Map<string, TaskWithResults>();
-  for (const t of list) {
-    const key = cellKeyOf(batch, t.input);
-    if (!key) continue;
-    const prev = map.get(key);
-    if (!prev || prev.createdAt < t.createdAt) map.set(key, t);
-  }
-  return map;
-}
+export { batchColumns, cellKeyOf, latestPerCell } from "./shared";
 
 // ---------- 创建 ----------
 
@@ -151,9 +130,9 @@ export async function createWorkflowBatch(args: CreateWorkflowBatchArgs): Promis
   const lk = await graphLookups([instantiate(graph, form, productIds[0]!, values)]);
   const plan = planWorkflow(graph, form, values, lk);
   if (plan.problems[0]) throw new AppError("invalid", plan.problems[0].message);
-  const images = plan.images * productIds.length;
+  const images = (plan.images + plan.videos) * productIds.length;
   if (images > MAX_BATCH_IMAGES) {
-    throw new AppError("invalid", `单个批次最多 ${MAX_BATCH_IMAGES} 张（含中间步骤），当前选择会生成 ${images} 张`);
+    throw new AppError("invalid", `单个批次最多 ${MAX_BATCH_IMAGES} 个结果（含中间步骤），当前选择会生成 ${images} 个`);
   }
 
   const names = generateNames(graph, form);
@@ -317,7 +296,7 @@ async function rerunWorkflowCell(userId: string, batch: Batch, productId: string
   }
   const nodes = g.nodes.map((n): GraphNode => {
     const t = latest.get(n.id);
-    return n.type === "generate" && t ? { ...n, data: { ...n.data, taskIds: [t.id] } } : n;
+    return isGen(n) && t ? ({ ...n, data: { ...n.data, taskIds: [t.id] } } as GraphNode) : n;
   });
   const lk = await graphLookups([{ nodes }], [...latest.values()]);
 

@@ -1,0 +1,208 @@
+/**
+ * 页面数据，逐个对应 apps/web/src/app/(app) 下的服务端页面（查出来的数据一样，映射用同一份 view-model）。
+ */
+import { assetQuerySchema } from "@feiai/core/validation";
+import { docFonts, type LayoutDoc } from "@feiai/core/layout";
+import { EXPORT_PRESETS, fileUrl } from "@feiai/core/shared";
+import { MAX_HISTORY } from "@feiai/core/canvas-graph";
+import type { WorkflowForm } from "@feiai/core/canvas-workflow";
+import type { AssetFilters } from "@/components/assets/asset-library";
+import {
+  batchTemplateIds,
+  buildBatchView,
+  toAssetView,
+  toBatchSummaryView,
+  toLayoutSummaryView,
+  toModelView,
+  toProductView,
+  toTemplateView,
+  toWorkflowView,
+} from "@/lib/view-model";
+import type { PageData, PageName } from "../protocol";
+import { HttpError } from "./http";
+import {
+  MAX_BATCH_IMAGES,
+  canEditLayout,
+  canvasTaskIds,
+  getLayout,
+  listAssets,
+  listBatches,
+  listCanvases,
+  listLayouts,
+  listMembers,
+  listWorkflows,
+  ownBatch,
+  ownCanvas,
+  usageOverview,
+} from "./logic";
+import { me, tasksWhere } from "./sim";
+import type { DemoState } from "./store";
+import { taskView } from "./views";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const byCreatedDesc = <T extends { createdAt: Date }>(a: T, b: T) => b.createdAt.getTime() - a.createdAt.getTime();
+const products = (s: DemoState) => [...s.data.products].sort(byCreatedDesc).map(toProductView);
+const templates = (s: DemoState) => [...s.data.templates].sort((a, b) => a.sortOrder - b.sortOrder).map(toTemplateView);
+const modelViews = (s: DemoState, tools: string[]) => s.data.models.filter((m) => m.tools.some((t) => tools.includes(t))).map(toModelView);
+const ALL_TOOLS = ["scene", "white_bg", "free", "video"];
+
+function needId(q: URLSearchParams, message: string): string {
+  const id = q.get("id") ?? "";
+  if (!UUID.test(id)) throw new HttpError(404, message);
+  return id;
+}
+
+type Loader<N extends PageName> = (s: DemoState, q: URLSearchParams) => PageData[N];
+
+const loaders: { [N in PageName]: Loader<N> } = {
+  me: (s) => {
+    const u = me(s);
+    return {
+      user: { id: u.id, name: u.name, email: u.email, role: u.role, creditBalance: u.creditBalance },
+      dataset: { title: "feiAI 演示", builtAt: s.data.builtAt },
+    };
+  },
+
+  studio: (s) => {
+    const meId = s.data.meId;
+    return {
+      products: products(s),
+      templates: templates(s),
+      models: modelViews(s, ALL_TOOLS),
+      initialTasks: tasksWhere(s, (t) => t.userId === meId && !t.batchId && !t.canvasId, 30).map(taskView),
+    };
+  },
+
+  products: (s) => ({ products: products(s) }),
+
+  assets: (s, q) => {
+    const raw = Object.fromEntries(q);
+    const schema = assetQuerySchema.omit({ cursor: true });
+    const parsed = schema.safeParse(raw);
+    const p = parsed.success ? parsed.data : schema.parse({});
+    const { items, next } = listAssets(s, {
+      userId: p.scope === "mine" ? s.data.meId : undefined,
+      tool: p.tool,
+      media: "all",
+      q: p.q,
+      pickedOnly: p.picked === "1",
+    });
+    const filters: AssetFilters = { scope: p.scope, tool: p.tool ?? "", q: p.q ?? "", picked: p.picked === "1" };
+    return { filters, initialItems: items.map((a) => toAssetView(a, s.data.meId)), initialNext: next, presets: EXPORT_PRESETS };
+  },
+
+  tasks: (s) => {
+    const meId = s.data.meId;
+    return { tasks: tasksWhere(s, (t) => t.userId === meId, 100).map(taskView) };
+  },
+
+  batches: (s) => ({ batches: listBatches(s).map(toBatchSummaryView) }),
+
+  "batch-new": (s, q) => ({
+    products: products(s),
+    templates: templates(s),
+    models: modelViews(s, ALL_TOOLS),
+    workflows: listWorkflows(s).map(toWorkflowView),
+    initialWorkflowId: q.get("workflow") ?? undefined,
+    balance: me(s).creditBalance,
+    maxImages: MAX_BATCH_IMAGES,
+  }),
+
+  batch: (s, q) => {
+    const batch = ownBatch(s, needId(q, "批次不存在"));
+    const list = tasksWhere(s, (t) => t.batchId === batch.id);
+    const ids = new Set(batchTemplateIds(batch));
+    const view = buildBatchView(
+      batch,
+      list,
+      s.data.products.filter((p) => batch.productIds.includes(p.id)),
+      s.data.templates.filter((t) => ids.has(t.id)),
+      batch.workflow ? s.data.models : [],
+    );
+    // 演示站特有的失败原因说明
+    for (const c of Object.values(view.cells)) {
+      const t = c.task && list.find((x) => x.id === c.task!.id);
+      if (t) c.task = taskView(t);
+    }
+    return { initial: view, presets: EXPORT_PRESETS };
+  },
+
+  canvases: (s, q) => ({
+    canvases: listCanvases(s).map((c) => ({ ...c, updatedAt: c.updatedAt.toISOString() })),
+    workflows: listWorkflows(s).map(toWorkflowView),
+    tab: q.get("tab") === "workflows" ? "workflows" : "mine",
+    isAdmin: me(s).role === "admin",
+  }),
+
+  canvas: (s, q) => {
+    const canvas = ownCanvas(s, needId(q, "画布不存在"));
+    const history = canvasTaskIds(s, canvas.id);
+    const nodes = canvas.graph.nodes.map((n) => {
+      const ran = history.get(n.id);
+      if ((n.type !== "generate" && n.type !== "video") || !ran) return n;
+      const own = Array.isArray(n.data.taskIds) ? (n.data.taskIds as string[]) : [];
+      const missing = ran.filter((t) => !own.includes(t));
+      if (missing.length === 0) return n;
+      return { ...n, data: { ...n.data, taskIds: [...own, ...missing].slice(-MAX_HISTORY), cursor: undefined } };
+    });
+    const wf = s.data.workflows.find((w) => w.canvasId === canvas.id && w.userId === s.data.meId);
+    return {
+      canvas: { id: canvas.id, name: canvas.name, graph: { ...canvas.graph, nodes } },
+      products: products(s),
+      templates: templates(s),
+      models: modelViews(s, ALL_TOOLS),
+      presets: EXPORT_PRESETS,
+      workflow: wf
+        ? { id: wf.id, name: wf.name, description: wf.description, version: wf.version, form: wf.form as WorkflowForm, graph: wf.graph }
+        : null,
+    };
+  },
+
+  layouts: (s) => ({ layouts: listLayouts(s).map(toLayoutSummaryView) }),
+
+  layout: (s, q) => {
+    const layout = getLayout(s, needId(q, "排版不存在或已被删除"));
+    const author = s.data.users.find((u) => u.id === layout.userId);
+    const sampleKey = layout.sample.resultId ? s.data.results.find((r) => r.id === layout.sample.resultId)?.storageKey : undefined;
+    return {
+      layout: {
+        id: layout.id,
+        name: layout.name,
+        doc: layout.doc,
+        sample: layout.sample,
+        sampleMainUrl: fileUrl(sampleKey),
+        canEdit: canEditLayout(s, layout),
+        author: author?.name ?? "",
+      },
+      products: products(s),
+      fonts: docFonts(layout.doc as LayoutDoc),
+    };
+  },
+
+  admin: (s, q) => {
+    const user = me(s);
+    if (user.role !== "admin") throw new HttpError(403, "需要管理员权限");
+    const t = q.get("tab");
+    const usage = usageOverview(s);
+    return {
+      tab: t === "members" || t === "models" ? t : "overview",
+      selfId: user.id,
+      usage: { ...usage, since: usage.since.toISOString() },
+      members: listMembers(s).map((m) => ({ ...m, lastLoginAt: m.lastLoginAt?.toISOString() ?? null })),
+      providerName: s.data.admin.providerName,
+      channels: s.data.admin.channels,
+      protocols: s.data.admin.protocols,
+      // 演示站不保存 Key，「加密密钥」视为已配置，不显示配置提示
+      secretReady: true,
+      envChannel: s.data.admin.envChannel,
+      mockVisible: s.data.admin.mockVisible,
+    };
+  },
+};
+
+export function loadPage(s: DemoState, name: string, q: URLSearchParams): unknown {
+  const loader = (loaders as Record<string, Loader<PageName> | undefined>)[name];
+  if (!loader) throw new HttpError(404, "页面不存在");
+  return loader(s, q);
+}

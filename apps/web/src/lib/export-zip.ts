@@ -42,6 +42,7 @@ export function safeName(s: string): string {
  * 把一组图片按所选尺寸打包成 zip，边处理边输出：
  * 只选原图时是 `目录/名称-序号.ext`；选了平台尺寸时是 `目录/尺寸/名称-序号.jpg`。
  * 套用排版时，「原图」换成排版原尺寸的 PNG，平台尺寸按排版的图层约束重排，而不是缩放裁切。
+ * 视频总是原样放在 `目录/名称-序号.mp4`。
  * pull 模式：下载方读完一块才处理下一张，内存里同时只有一张图。
  */
 export async function exportZipResponse(filename: string, items: ExportItem[], opts: ExportOptions): Promise<Response> {
@@ -92,6 +93,11 @@ export async function exportZipResponse(filename: string, items: ExportItem[], o
           const it = named[next++]!;
           const file = await storage.get(it.storageKey);
           if (!file) continue;
+          // 视频按原文件放在 SKU 目录下（生成时已经写好隐式标识），不处理尺寸和排版
+          if (file.mime.startsWith("video/")) {
+            add(`${it.folder}/${it.name}.${it.storageKey.split(".").pop()}`, file.data);
+            return;
+          }
           const product = (it.productId && layout?.products.get(it.productId)) || null;
           if (original) {
             const out = layout ? await exportWithLayout(layout.composer, file, product, null, it.id) : await exportOriginal(file, it.id);

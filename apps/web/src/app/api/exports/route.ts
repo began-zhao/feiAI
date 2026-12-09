@@ -3,7 +3,7 @@ import { exportZipResponse } from "@/lib/export-zip";
 import { HttpError, route } from "@/lib/http";
 import { apiUser } from "@/lib/session";
 
-const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成" };
+const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", video: "商品视频" };
 
 /**
  * 作品库导出。用普通表单 POST 提交（字段：resultIds、presets 用逗号分隔，fit，layoutId 可选），
@@ -20,7 +20,7 @@ export const POST = route(async (req: Request) => {
     layoutId: form.get("layoutId") || undefined,
   });
   const rows = await assetsByIds(opts.resultIds);
-  if (rows.length === 0) throw new HttpError(404, "没有找到要导出的图片");
+  if (rows.length === 0) throw new HttpError(404, "没有找到要导出的作品");
   const stamp = new Date().toISOString().slice(0, 10);
   return exportZipResponse(
     `作品导出-${stamp}`,

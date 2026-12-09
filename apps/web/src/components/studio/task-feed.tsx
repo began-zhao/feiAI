@@ -3,9 +3,10 @@
 import { useMemo, useState, useSyncExternalStore } from "react";
 import type { ProductView, TaskView, TemplateView } from "@/lib/types";
 import { Icon } from "../icon";
+import { VideoTile } from "../video-tile";
 
-const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成" };
-type Filter = "all" | "scene" | "white_bg" | "free";
+const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", video: "商品视频" };
+type Filter = "all" | "scene" | "white_bg" | "free" | "video";
 
 function relativeTime(iso: string, now: number): string {
   const s = Math.round((now - new Date(iso).getTime()) / 1000);
@@ -63,7 +64,7 @@ export function TaskFeed({
     <main className="flex min-w-0 flex-1 flex-col gap-6 px-7 py-5 max-sm:px-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-2 text-lg font-semibold">生成记录</h1>
-        {(["all", "scene", "white_bg", "free"] as const).map((f) => (
+        {(["all", "scene", "white_bg", "free", "video"] as const).map((f) => (
           <button
             key={f}
             type="button"
@@ -135,24 +136,29 @@ function TaskGroup({ task, product, template }: { task: TaskView; product?: Prod
         <span className="text-[13px] font-medium">{title}</span>
         <Chip>{task.model}</Chip>
         <Chip>{task.aspectRatio}</Chip>
+        {task.duration && <Chip>{task.duration} 秒</Chip>}
         {product && <Chip>{product.sku}</Chip>}
         <span className="flex-1" />
         <span className="text-xs text-fg-3">
-          {running ? (task.status === "queued" ? "排队中" : "生成中") : <RelativeTime iso={task.createdAt} />}
+          {running ? (task.status === "queued" ? "排队中" : task.tool === "video" ? "生成中，视频一般要 1～5 分钟" : "生成中") : <RelativeTime iso={task.createdAt} />}
         </span>
       </div>
       <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
         {task.results.map((r, i) => (
-          <figure key={r.id} className="fade-in group relative overflow-hidden rounded-[10px] bg-card" style={{ aspectRatio: aspect }}>
-            {/* eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files */}
-            <img src={r.url} alt={`${title} 第 ${i + 1} 张`} className="size-full object-cover" />
-            <div className="absolute inset-0 flex items-end justify-end gap-1 bg-gradient-to-b from-transparent from-55% to-black/50 p-2.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+          <figure key={r.id} data-video-hover className="fade-in group relative overflow-hidden rounded-[10px] bg-card" style={{ aspectRatio: aspect }}>
+            {r.type === "video" ? (
+              <VideoTile url={r.url} posterUrl={r.posterUrl} durationMs={r.durationMs} label={`${title} 第 ${i + 1} 条`} className="size-full" />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files
+              <img src={r.url} alt={`${title} 第 ${i + 1} 张`} className="size-full object-cover" />
+            )}
+            <div className="pointer-events-none absolute inset-0 flex items-end justify-end gap-1 bg-gradient-to-b from-transparent from-55% to-black/50 p-2.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
               <a
                 href={r.url}
                 target="_blank"
                 rel="noreferrer"
                 aria-label="在新标签页打开"
-                className="grid size-[30px] place-items-center rounded-lg bg-black/60 text-white hover:bg-black/80"
+                className="pointer-events-auto grid size-[30px] place-items-center rounded-lg bg-black/60 text-white hover:bg-black/80"
               >
                 <Icon name="external" size={14} />
               </a>
@@ -160,7 +166,7 @@ function TaskGroup({ task, product, template }: { task: TaskView; product?: Prod
                 href={r.url}
                 download
                 aria-label="下载"
-                className="grid size-[30px] place-items-center rounded-lg bg-black/60 text-white hover:bg-black/80"
+                className="pointer-events-auto grid size-[30px] place-items-center rounded-lg bg-black/60 text-white hover:bg-black/80"
               >
                 <Icon name="download" size={14} />
               </a>

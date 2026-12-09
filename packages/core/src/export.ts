@@ -4,36 +4,10 @@
  */
 import { aigcXmp, ensureAigcLabel, findAigcLabel, newAigcLabel } from "./aigc";
 import type { ComposeProduct, LayoutComposer } from "./layouts";
+import { ORIGINAL_PRESET, presetFolder, type ExportFit, type ExportPreset } from "./shared";
 import { extForMime, type StoredFile } from "./storage";
 
-export interface ExportPreset {
-  id: string;
-  platform: string;
-  name: string;
-  width: number;
-  height: number;
-}
-
-export const EXPORT_PRESETS: ExportPreset[] = [
-  { id: "taobao-1x1", platform: "淘宝/天猫", name: "主图 1:1", width: 800, height: 800 },
-  { id: "taobao-3x4", platform: "淘宝/天猫", name: "主图 3:4", width: 750, height: 1000 },
-  { id: "jd-1x1", platform: "京东", name: "主图 1:1", width: 800, height: 800 },
-  { id: "pdd-1x1", platform: "拼多多", name: "主图 1:1", width: 750, height: 750 },
-  { id: "douyin-1x1", platform: "抖店", name: "主图 1:1", width: 800, height: 800 },
-  { id: "douyin-3x4", platform: "抖店", name: "主图 3:4", width: 750, height: 1000 },
-  { id: "xhs-3x4", platform: "小红书", name: "笔记 3:4", width: 1080, height: 1440 },
-  { id: "amazon-1x1", platform: "Amazon", name: "Main 1:1", width: 2000, height: 2000 },
-];
-
-export const ORIGINAL_PRESET = "original";
-export const EXPORT_PRESET_IDS = [ORIGINAL_PRESET, ...EXPORT_PRESETS.map((p) => p.id)] as const;
-
-/** contain：完整保留画面，空白处补白；cover：铺满画面，超出部分居中裁掉。 */
-export type ExportFit = "contain" | "cover";
-
-export function presetFolder(p: ExportPreset): string {
-  return `${p.platform.replace("/", "-")} ${p.name} ${p.width}x${p.height}`;
-}
+export { EXPORT_PRESETS, EXPORT_PRESET_IDS, ORIGINAL_PRESET, presetFolder, type ExportFit, type ExportPreset } from "./shared";
 
 /** 原图导出：保持原文件，只在缺少隐式标识时补上（早期生成的图可能没有）。 */
 export async function exportOriginal(file: StoredFile, produceId: string): Promise<{ data: Buffer; ext: string }> {

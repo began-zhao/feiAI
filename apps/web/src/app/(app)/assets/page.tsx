@@ -12,6 +12,7 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
   const { items, next } = await listAssets({
     userId: p.scope === "mine" ? user.id : undefined,
     tool: p.tool,
+    media: "all",
     q: p.q,
     pickedOnly: p.picked === "1",
   });

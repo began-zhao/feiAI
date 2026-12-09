@@ -164,7 +164,7 @@ export const canvases = pgTable(
 
 /** 工作流的表单：见 @feiai/core/canvas-workflow。 */
 export type WorkflowFormData = {
-  fields: { node: string; key: "text" | "templateId" | "prompt" | "modelKey" | "ratio" | "count"; label: string }[];
+  fields: { node: string; key: "text" | "templateId" | "prompt" | "modelKey" | "ratio" | "count" | "duration"; label: string }[];
   outputs: { node: string; label: string }[];
 };
 
@@ -225,7 +225,7 @@ export const uploads = pgTable("uploads", {
 });
 
 /** 模型渠道的调用协议，对应 packages/core/src/providers/protocols 里的实现。 */
-export const providerProtocol = pgEnum("provider_protocol", ["ark", "openai-images", "openai-chat-image"]);
+export const providerProtocol = pgEnum("provider_protocol", ["ark", "openai-images", "openai-chat-image", "dashscope"]);
 
 /**
  * 模型渠道：管理员在后台配置的一个服务地址 + API Key（借鉴 infinite-canvas 的渠道设计）。
@@ -258,6 +258,7 @@ export const channelModels = pgTable(
     /** 界面上显示的名字 */
     name: text("name").notNull(),
     tools: toolKind("tools").array().notNull(),
+    /** 每张图的额度；视频模型是每秒的额度 */
     creditsPerImage: integer("credits_per_image").notNull(),
     supportsReference: boolean("supports_reference").notNull().default(true),
     enabled: boolean("enabled").notNull().default(true),
@@ -276,6 +277,9 @@ export type TaskInput = {
   templateId?: string;
   aspectRatio: "1:1" | "3:4" | "9:16" | "16:9";
   count: number;
+  /** 视频：时长（秒），以及是否让模型配上声音。首帧是 referenceImageKeys 的第一张 */
+  duration?: number;
+  audio?: boolean;
   referenceImageKeys?: string[];
   seed?: number;
   /** 画布 / 工作流任务：发起的节点 id */
@@ -342,6 +346,9 @@ export const results = pgTable(
     mime: text("mime"),
     width: integer("width"),
     height: integer("height"),
+    /** 视频：封面图（首帧）和时长 */
+    posterKey: text("poster_key"),
+    durationMs: integer("duration_ms"),
     text: text("text"),
     favorite: boolean("favorite").notNull().default(false),
     /** 批量审核时是否勾选，打包下载只包含勾选的结果。 */

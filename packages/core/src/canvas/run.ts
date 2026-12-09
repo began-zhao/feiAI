@@ -23,6 +23,7 @@ import {
 import {
   MAX_HISTORY,
   NODE_META,
+  isGen,
   planRun,
   resolveInputs,
   type GraphEdge,
@@ -72,7 +73,7 @@ export async function graphLookups(graphs: { nodes: GraphNode[] }[], known: Task
     : [];
   const need = new Map<string, { providerId: string; modelId: string }>();
   for (const n of all) {
-    if (n.type !== "generate" || !n.data.modelKey) continue;
+    if (!isGen(n) || !n.data.modelKey) continue;
     const [providerId, modelId] = n.data.modelKey.split("::");
     if (providerId && modelId) need.set(n.data.modelKey, { providerId, modelId });
   }
@@ -108,7 +109,7 @@ export interface CompiledJob {
  * trustedRefs：图来自服务端保存的工作流快照，里面的上传图已在发布时校验过权限。
  */
 export async function compileJobs(userId: string, jobs: CompileJob[], opts: { trustedRefs?: boolean } = {}): Promise<CompiledJob[]> {
-  const label = (job: CompileJob, nodeId: string) => job.names?.get(nodeId) ?? `${NODE_META.generate.label}节点`;
+  const label = (job: CompileJob, nodeId: string) => job.names?.get(nodeId) ?? nodeLabel(job.nodes, nodeId);
   const resolved = jobs.map((job) => {
     const pending = new Set(job.plan);
     return job.plan.map((nodeId) => {
@@ -132,7 +133,8 @@ export async function compileJobs(userId: string, jobs: CompileJob[], opts: { tr
     const byId = new Map(job.nodes.map((n) => [n.id, n]));
     const specs = resolved[j]!.map(({ nodeId, inp, model }): TaskSpec => {
       const node = byId.get(nodeId);
-      const data = node?.type === "generate" ? node.data : undefined;
+      const data = isGen(node) ? node.data : undefined;
+      const video = node?.type === "video" ? node.data : undefined;
       let spec: TaskSpec;
       try {
         spec = buildSpec(
@@ -145,6 +147,7 @@ export async function compileJobs(userId: string, jobs: CompileJob[], opts: { tr
             userPrompt: inp.text || undefined,
             aspectRatio: data?.ratio ?? "1:1",
             count: data?.count ?? 1,
+            ...(video ? { duration: video.duration, audio: video.audio ?? false, linkedFrame: inp.refs.length > 0 } : {}),
           },
           lookup,
         );
@@ -153,14 +156,13 @@ export async function compileJobs(userId: string, jobs: CompileJob[], opts: { tr
         throw err;
       }
       const product: TaskRefSlot[] = (spec.input.referenceImageKeys ?? []).map((key) => ({ key, product: true }));
-      const refPlan: TaskRefSlot[] = [
-        ...product,
-        ...inp.refs.map((r): TaskRefSlot => {
-          if ("node" in r) return { task: ids.get(r.node)! };
-          if ("task" in r) return { task: r.task };
-          return r.kind === "result" ? { key: keys.get(r.id)!, resultId: r.id } : { key: keys.get(r.id)!, uploadId: r.id };
-        }),
-      ].slice(0, MAX_REFERENCES);
+      const linked = inp.refs.map((r): TaskRefSlot => {
+        if ("node" in r) return { task: ids.get(r.node)! };
+        if ("task" in r) return { task: r.task };
+        return r.kind === "result" ? { key: keys.get(r.id)!, resultId: r.id } : { key: keys.get(r.id)!, uploadId: r.id };
+      });
+      // 视频只有一张首帧：连进来的图，没有时才用商品图
+      const refPlan: TaskRefSlot[] = video ? (linked.length ? linked.slice(0, 1) : product) : [...product, ...linked].slice(0, MAX_REFERENCES);
       const blocked = refPlan.some((s) => "task" in s);
       return {
         ...spec,
@@ -191,7 +193,7 @@ export async function runCanvas(
   const { nodes, edges } = graph;
 
   // 只认自己的任务：别人的任务 id 混进来会被当成没跑过
-  const taskIds = [...new Set(nodes.flatMap((n) => (n.type === "generate" ? n.data.taskIds : [])))];
+  const taskIds = [...new Set(nodes.flatMap((n) => (isGen(n) ? n.data.taskIds : [])))];
   const known = taskIds.length ? await listTasksWhere(and(eq(tasks.userId, userId), inArray(tasks.id, taskIds))) : [];
   const lk = await graphLookups([graph], known);
 
@@ -199,13 +201,18 @@ export async function runCanvas(
   if (plan.length === 0) {
     if (skipped.length) {
       const first = resolveInputs(skipped[0]!, nodes, edges, lk).problems[0] ?? "无法运行";
-      throw new CanvasRunError(`${NODE_META.generate.label}节点：${first}`, skipped[0]!);
+      throw new CanvasRunError(`${nodeLabel(nodes, skipped[0]!)}：${first}`, skipped[0]!);
     }
     throw new AppError("invalid", mode === "changed" ? "所有生成节点都是最新的" : "没有可以运行的生成节点");
   }
   const [{ specs, ids }] = (await compileJobs(userId, [{ nodes, edges, lk, plan }])) as [CompiledJob];
   const rows = await enqueueAndRelease(userId, specs, { canvasId });
   return { runs: plan.map((nodeId) => ({ nodeId, taskId: ids.get(nodeId)! })), skipped, tasks: rows };
+}
+
+function nodeLabel(nodes: GraphNode[], nodeId: string): string {
+  const kind = nodes.find((n) => n.id === nodeId)?.type;
+  return `${NODE_META[kind === "video" ? "video" : "generate"].label}节点`;
 }
 
 /** 一次性入库（预扣额度），再补查一次 blocked 任务：上游可能恰好在提交过程中完成。 */

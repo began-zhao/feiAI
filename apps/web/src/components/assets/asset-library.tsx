@@ -8,19 +8,21 @@ import type { AssetView, ExportPresetView } from "@/lib/types";
 import { ExportDialog, type ExportChoice } from "../export-dialog";
 import { Icon } from "../icon";
 import { btnPrimary, btnSecondary, inputCls } from "../ui";
+import { VideoTile, formatDuration } from "../video-tile";
 
 export interface AssetFilters {
   scope: "mine" | "team";
-  tool: "" | "scene" | "white_bg" | "free";
+  tool: "" | "scene" | "white_bg" | "free" | "video";
   q: string;
   picked: boolean;
 }
 
-const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成" };
+const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", video: "商品视频" };
 const MAX_EXPORT = 500;
 
-function toQuery(f: AssetFilters, cursor?: string | null) {
+function toQuery(f: AssetFilters, cursor?: string | null, api = false) {
   const q = new URLSearchParams();
+  if (api) q.set("media", "all");
   if (f.scope !== "mine") q.set("scope", f.scope);
   if (f.tool) q.set("tool", f.tool);
   if (f.q.trim()) q.set("q", f.q.trim());
@@ -63,7 +65,7 @@ export function AssetLibrary({
   const loadMore = useCallback(async () => {
     if (!next || loading) return;
     setLoading(true);
-    const res = await api<{ items: AssetView[]; next: string | null }>(`/api/assets?${toQuery(filters, next)}`);
+    const res = await api<{ items: AssetView[]; next: string | null }>(`/api/assets?${toQuery(filters, next, true)}`);
     setLoading(false);
     if (!res.ok) return;
     setItems((list) => [...list, ...res.data.items]);
@@ -106,6 +108,7 @@ export function AssetLibrary({
 
   const selecting = selected.size > 0;
   const selectedIds = items.filter((a) => selected.has(a.id)).map((a) => a.id);
+  const exportVideos = exportIds ? items.filter((a) => a.type === "video" && exportIds.includes(a.id)).length : 0;
   const tooMany = selectedIds.length > MAX_EXPORT;
   const filtered = filters.tool || filters.q || filters.picked;
 
@@ -115,7 +118,7 @@ export function AssetLibrary({
         <div className="min-w-[200px] flex-1">
           <h1 className="text-[22px] font-semibold tracking-tight">作品库</h1>
           <p className="mt-1 text-[13px] text-fg-3">
-            {filters.scope === "team" ? "团队所有成员生成的图片" : "你生成的所有图片"}，可以按 SKU 找图，导出各平台尺寸。
+            {filters.scope === "team" ? "团队所有成员生成的图片和视频" : "你生成的所有图片和视频"}，可以按 SKU 找图，导出各平台尺寸。
           </p>
         </div>
       </div>
@@ -153,6 +156,7 @@ export function AssetLibrary({
           <option value="white_bg">白底图</option>
           <option value="scene">场景图</option>
           <option value="free">自由生成</option>
+          <option value="video">商品视频</option>
         </select>
         <form
           role="search"
@@ -199,7 +203,7 @@ export function AssetLibrary({
         <div className="grid place-items-center gap-3 rounded-2xl border border-dashed border-border py-24 text-center text-[13px] text-fg-2">
           <Icon name="image" size={22} className="text-fg-3" />
           {filtered ? (
-            "没有符合条件的图片"
+            "没有符合条件的作品"
           ) : (
             <span>
               还没有作品，去<Link href="/studio" className="text-accent-text underline-offset-2 hover:underline">工作台</Link>
@@ -212,7 +216,7 @@ export function AssetLibrary({
           {items.map((a, i) => {
             const on = selected.has(a.id);
             return (
-              <li key={a.id} className="group relative">
+              <li key={a.id} data-video-hover className="group relative">
                 <button
                   type="button"
                   onClick={(e) => (selecting || e.shiftKey ? toggleAt(i, e.shiftKey) : setViewing(i))}
@@ -221,8 +225,19 @@ export function AssetLibrary({
                     on ? "ring-2 ring-accent ring-offset-2 ring-offset-bg" : ""
                   }`}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files */}
-                  <img src={a.url} alt="" loading="lazy" className={`size-full object-contain transition-transform duration-200 ${on ? "scale-[0.94]" : ""}`} />
+                  {a.type === "video" ? (
+                    <VideoTile
+                      url={a.url}
+                      posterUrl={a.posterUrl}
+                      durationMs={a.durationMs}
+                      label=""
+                      fit="contain"
+                      className={`size-full transition-transform duration-200 ${on ? "scale-[0.94]" : ""}`}
+                    />
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files
+                    <img src={a.url} alt="" loading="lazy" className={`size-full object-contain transition-transform duration-200 ${on ? "scale-[0.94]" : ""}`} />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -259,18 +274,18 @@ export function AssetLibrary({
       )}
       <div ref={sentinel} className="h-1" />
       {loading && <p className="py-6 text-center text-xs text-fg-3">加载中…</p>}
-      {!next && items.length > 0 && <p className="py-8 text-center text-xs text-fg-3">共 {items.length} 张，已经到底了</p>}
+      {!next && items.length > 0 && <p className="py-8 text-center text-xs text-fg-3">共 {items.length} 个，已经到底了</p>}
 
       {/* 选择操作栏 */}
       {selecting && (
         <div className="fade-in fixed inset-x-0 bottom-5 z-30 flex justify-center px-4">
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-panel px-4 py-2.5 shadow-float">
             <span className="mr-2 text-[13px]">
-              已选 <span className="font-semibold tabular-nums">{selected.size}</span> 张
+              已选 <span className="font-semibold tabular-nums">{selected.size}</span> 个
             </span>
-            {tooMany && <span className="text-xs text-danger">一次最多导出 {MAX_EXPORT} 张</span>}
+            {tooMany && <span className="text-xs text-danger">一次最多导出 {MAX_EXPORT} 个</span>}
             <button type="button" onClick={() => setSelected(new Set(items.map((a) => a.id)))} className={`${btnSecondary} h-8 px-3 text-xs`}>
-              全选已加载的 {items.length} 张
+              全选已加载的 {items.length} 个
             </button>
             <button type="button" onClick={() => setSelected(new Set())} className={`${btnSecondary} h-8 px-3 text-xs`}>
               取消选择
@@ -301,6 +316,7 @@ export function AssetLibrary({
         open={exportIds !== null}
         onClose={() => setExportIds(null)}
         count={exportIds?.length ?? 0}
+        videoCount={exportVideos}
         presets={presets}
         onExport={(c) => exportIds && doExport(exportIds, c)}
       />
@@ -355,8 +371,21 @@ function Lightbox({
         <Icon name="chevronLeft" />
       </button>
       <div className="checker flex max-h-[calc(100dvh-48px)] min-w-0 items-center overflow-hidden rounded-xl max-lg:max-h-[60dvh]">
-        {/* eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files */}
-        <img src={asset.url} alt="" className="block max-h-[calc(100dvh-48px)] max-w-[min(1000px,calc(100vw-420px))] object-contain max-lg:max-h-[60dvh] max-lg:max-w-full" />
+        {asset.type === "video" ? (
+          <video
+            key={asset.id}
+            src={asset.url}
+            poster={asset.posterUrl ?? undefined}
+            controls
+            autoPlay
+            loop
+            playsInline
+            className="block max-h-[calc(100dvh-48px)] max-w-[min(1000px,calc(100vw-420px))] bg-black max-lg:max-h-[60dvh] max-lg:max-w-full"
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files
+          <img src={asset.url} alt="" className="block max-h-[calc(100dvh-48px)] max-w-[min(1000px,calc(100vw-420px))] object-contain max-lg:max-h-[60dvh] max-lg:max-w-full" />
+        )}
       </div>
       <aside className="w-64 shrink-0 text-[12.5px] text-white/85 max-lg:w-full max-lg:max-w-md">
         <div className="text-[15px] font-semibold text-white">{asset.sku ?? "未关联商品"}</div>
@@ -370,6 +399,12 @@ function Lightbox({
           <dd className="truncate">{asset.model}</dd>
           <dt className="text-white/50">尺寸</dt>
           <dd className="tabular-nums">{asset.width && asset.height ? `${asset.width}×${asset.height}` : "—"}</dd>
+          {asset.type === "video" && (
+            <>
+              <dt className="text-white/50">时长</dt>
+              <dd className="tabular-nums">{formatDuration(asset.durationMs) || "—"}</dd>
+            </>
+          )}
           <dt className="text-white/50">作者</dt>
           <dd>{asset.mine ? "我" : asset.userName}</dd>
           <dt className="text-white/50">时间</dt>
@@ -378,15 +413,17 @@ function Lightbox({
         <div className="mt-5 flex flex-wrap gap-2">
           <a
             href={asset.url}
-            download={`${asset.sku ?? "image"}-${title(asset)}.${ext}`}
+            download={`${asset.sku ?? (asset.type === "video" ? "video" : "image")}-${title(asset)}.${ext}`}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/15 px-3 text-xs text-white hover:bg-white/25"
           >
             <Icon name="download" size={14} />
-            原图
+            {asset.type === "video" ? "下载视频" : "原图"}
           </a>
-          <button type="button" onClick={onExport} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-fg hover:opacity-90">
-            导出平台尺寸
-          </button>
+          {asset.type !== "video" && (
+            <button type="button" onClick={onExport} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-fg hover:opacity-90">
+              导出平台尺寸
+            </button>
+          )}
           {asset.batchId && asset.mine && (
             <Link href={`/batch/${asset.batchId}`} className="inline-flex h-8 items-center rounded-lg bg-white/15 px-3 text-xs text-white hover:bg-white/25">
               所在批次

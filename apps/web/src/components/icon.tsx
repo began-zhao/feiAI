@@ -106,6 +106,7 @@ const PATHS = {
   type: <path d="M5 7V5h14v2M12 5v14M9 19h6" />,
   trash: <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />,
   play: <path d="M7 5v14l11-7z" />,
+  video: <path d="M3.5 6.5h11a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM15.5 10.5l5-3v9l-5-3" />,
   fit: <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />,
   chevronRight: <path d="M9 6l6 6-6 6" />,
   copy: (

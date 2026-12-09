@@ -38,68 +38,28 @@ import {
 import { randomUUID } from "node:crypto";
 import type { SQL } from "drizzle-orm";
 import { ensureAigcLabel } from "./aigc";
-import { taskSignature } from "./canvas/graph";
-import { buildPrompt } from "./prompt";
+import { taskSignature, videoSigExtra } from "./canvas/graph";
 import { listModels, type ModelOption } from "./providers/registry";
 import type { GeneratedFile } from "./providers/types";
 import { extForMime, getStorage } from "./storage";
+import {
+  AppError,
+  MAX_REFERENCES,
+  buildSpec,
+  type Lookup,
+  type CreateTaskArgs,
+  type ReferenceRef,
+  type TaskSpec,
+  type TaskSpecArgs,
+} from "./task-spec";
+export * from "./task-spec";
+export { taskCost } from "./shared";
 
 export type DbTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
-
-export class AppError extends Error {
-  constructor(
-    readonly code: "insufficient_credits" | "not_found" | "invalid",
-    message: string,
-  ) {
-    super(message);
-    this.name = "AppError";
-  }
-}
 
 /** worker 崩溃后，锁超过这个时间会被视为失效，任务可以被重新领取。 */
 const LOCK_TIMEOUT = "5 minutes";
 export const MAX_ATTEMPTS = 3;
-
-export interface TaskSpecArgs {
-  tool: ToolKind;
-  providerId: string;
-  modelId: string;
-  productId?: string;
-  templateId?: string;
-  userPrompt?: string;
-  aspectRatio: TaskInput["aspectRatio"];
-  count: number;
-  seed?: number;
-  /** 额外的参考图存储 key（已校验过权限），排在商品图后面。 */
-  referenceKeys?: string[];
-}
-
-/** 画布里连到生成节点的图片：作品库里的结果，或者用户上传的图。 */
-export interface ReferenceRef {
-  kind: "result" | "upload";
-  id: string;
-}
-
-/** 商品图 + 最多 4 张连进来的参考图。 */
-export const MAX_REFERENCES = 5;
-
-export interface CreateTaskArgs extends TaskSpecArgs {
-  userId: string;
-}
-
-/** 准备好、但还没入库的任务。 */
-export interface TaskSpec {
-  /** 画布需要提前知道 id（下游任务要引用它） */
-  id?: string;
-  status?: Extract<TaskStatus, "queued" | "blocked">;
-  tool: ToolKind;
-  provider: string;
-  model: string;
-  input: TaskInput;
-  cost: number;
-}
-
-export type Lookup = { products: Map<string, Product>; templates: Map<string, Template>; models: ModelOption[] };
 
 export async function loadLookup(
   productIds: string[],
@@ -113,42 +73,6 @@ export async function loadLookup(
     listModels(need),
   ]);
   return { products: new Map(ps.map((p) => [p.id, p])), templates: new Map(ts.map((t) => [t.id, t])), models };
-}
-
-export function buildSpec(args: TaskSpecArgs, lookup: Lookup): TaskSpec {
-  const model = lookup.models.find((m) => m.providerId === args.providerId && m.id === args.modelId);
-  if (!model) throw new AppError("invalid", "模型不可用，请检查供应商配置");
-  if (!model.tools.includes(args.tool)) throw new AppError("invalid", "该模型不支持这个工具");
-
-  const product = args.productId ? lookup.products.get(args.productId) : undefined;
-  if (args.productId && !product) throw new AppError("not_found", "商品不存在");
-  const template = args.templateId ? lookup.templates.get(args.templateId) : undefined;
-  if (args.templateId && !template) throw new AppError("not_found", "模板不存在");
-  if (template && template.tool !== args.tool) throw new AppError("invalid", "模板和工具不匹配");
-
-  const prompt = buildPrompt({ tool: args.tool, template, product, userPrompt: args.userPrompt });
-  if (!prompt) throw new AppError("invalid", "请填写描述，或选择商品和模板");
-
-  const productKey = product?.cutoutImageKey ?? product?.originalImageKey;
-  const extra = args.referenceKeys ?? [];
-  if (extra.length && !model.supportsReference) throw new AppError("invalid", "该模型不支持参考图");
-  const refKeys = [...(productKey && model.supportsReference ? [productKey] : []), ...extra].slice(0, MAX_REFERENCES);
-  return {
-    tool: args.tool,
-    provider: args.providerId,
-    model: args.modelId,
-    cost: model.creditsPerImage * args.count,
-    input: {
-      prompt,
-      userPrompt: args.userPrompt?.trim() || undefined,
-      productId: product?.id,
-      templateId: template?.id,
-      aspectRatio: args.aspectRatio,
-      count: args.count,
-      seed: args.seed,
-      referenceImageKeys: refKeys,
-    },
-  };
 }
 
 /** 校验参数并拼好提示词，返回待入库的任务。 */
@@ -220,7 +144,11 @@ export async function resolveReferences(
   return keys;
 }
 
-export async function createTask(args: CreateTaskArgs): Promise<Task> {
+export async function createTask(args: CreateTaskArgs & { firstFrame?: ReferenceRef }): Promise<Task> {
+  if (args.firstFrame) {
+    const keys = await resolveReferences(args.userId, [args.firstFrame]);
+    args = { ...args, referenceKeys: [keys.get(args.firstFrame.id)!] };
+  }
   const [spec] = await prepareTasks([args]);
   const [task] = await getDb().transaction((tx) => enqueueTasks(tx, args.userId, [spec!]));
   return task!;
@@ -293,7 +221,24 @@ export async function completeTask(task: Task, files: GeneratedFile[]): Promise<
     // 写入 AI 生成内容隐式标识；供应商已经写过的保留原样
     const { data } = await ensureAigcLabel(f, id);
     await storage.put(key, data, f.mime);
-    rows.push({ id, taskId: task.id, index: i, type: "image", storageKey: key, mime: f.mime, width: f.width, height: f.height });
+    const video = f.mime.startsWith("video/");
+    let posterKey: string | undefined;
+    if (video && f.poster) {
+      posterKey = `results/${day}/${task.id}/${i}.poster.jpg`;
+      await storage.put(posterKey, f.poster, "image/jpeg");
+    }
+    rows.push({
+      id,
+      taskId: task.id,
+      index: i,
+      type: video ? "video" : "image",
+      storageKey: key,
+      mime: f.mime,
+      width: f.width,
+      height: f.height,
+      posterKey,
+      durationMs: video ? f.durationMs : undefined,
+    });
   }
   await getDb().transaction(async (tx) => {
     if (rows.length) await tx.insert(results).values(rows);
@@ -386,6 +331,7 @@ export async function releaseBlocked(filter: { dependsOn: string } | { ids: stri
         templateId: t.input.templateId,
         text: t.input.userPrompt ?? "",
         refIds: resolved.flatMap((s) => ("key" in s && !s.product ? [s.resultId ?? s.uploadId ?? ""] : [])),
+        extra: t.tool === "video" ? videoSigExtra(t.input.duration, t.input.audio) : undefined,
       }),
     };
     await db

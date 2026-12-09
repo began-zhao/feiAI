@@ -20,6 +20,7 @@ const MIME_BY_EXT: Record<string, string> = {
   ".gif": "image/gif",
   ".svg": "image/svg+xml",
   ".mp4": "video/mp4",
+  ".webm": "video/webm",
 };
 
 const EXT_BY_MIME: Record<string, string> = {
@@ -29,6 +30,7 @@ const EXT_BY_MIME: Record<string, string> = {
   "image/gif": "gif",
   "image/svg+xml": "svg",
   "video/mp4": "mp4",
+  "video/webm": "webm",
 };
 
 export function extForMime(mime: string): string {
@@ -158,7 +160,4 @@ export function getStorage(): Storage {
   return instance;
 }
 
-/** 浏览器访问存储文件的地址，由 web 的 /api/files 路由提供。 */
-export function fileUrl(key: string | null | undefined): string | null {
-  return key ? `/api/files/${key}` : null;
-}
+export { fileUrl } from "../shared";

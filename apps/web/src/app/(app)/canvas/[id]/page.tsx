@@ -32,7 +32,7 @@ export default async function CanvasPage({ params }: { params: Promise<{ id: str
   // 运行后没来得及保存就关掉页面时，节点会漏掉最近的任务；以任务表为准补回来
   const nodes = canvas.graph.nodes.map((n) => {
     const ran = history.get(n.id);
-    if (n.type !== "generate" || !ran) return n;
+    if ((n.type !== "generate" && n.type !== "video") || !ran) return n;
     const own = Array.isArray(n.data.taskIds) ? (n.data.taskIds as string[]) : [];
     const missing = ran.filter((t) => !own.includes(t));
     if (missing.length === 0) return n;
@@ -44,7 +44,7 @@ export default async function CanvasPage({ params }: { params: Promise<{ id: str
       canvas={{ id: canvas.id, name: canvas.name, graph: { ...canvas.graph, nodes } }}
       products={productRows.map(toProductView)}
       templates={templateRows.map(toTemplateView)}
-      models={await modelViews(["scene", "white_bg", "free"])}
+      models={await modelViews(["scene", "white_bg", "free", "video"])}
       presets={EXPORT_PRESETS}
       workflow={
         workflow && {

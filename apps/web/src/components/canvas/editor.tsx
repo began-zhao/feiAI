@@ -69,6 +69,7 @@ const ICONS: Record<NodeKind, IconName> = {
   prompt: "type",
   image: "image",
   generate: "sparkle",
+  video: "video",
   export: "download",
 };
 
@@ -97,7 +98,7 @@ function toGraph(nodes: FlowNode[], edges: Edge[]) {
 
 /** 运行记录不参与撤销：撤销改的是图，不是把已经跑过的任务藏起来。 */
 function stripRun(n: FlowNode): FlowNode {
-  if (n.type !== "generate") return n;
+  if (n.type !== "generate" && n.type !== "video") return n;
   const { taskIds: _t, cursor: _c, selected: _s, ...rest } = n.data;
   return { ...n, data: { ...rest, taskIds: [] } } as FlowNode;
 }
@@ -225,7 +226,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
 
   useEffect(() => {
     const ids = [
-      ...new Set(nodesRef.current.flatMap((n) => (n.type === "generate" ? [...n.data.taskIds].reverse() : []))),
+      ...new Set(nodesRef.current.flatMap((n) => (n.type === "generate" || n.type === "video" ? [...n.data.taskIds].reverse() : []))),
     ].slice(0, 100);
     if (ids.length === 0) return;
     void api<{ tasks: TaskView[] }>(`/api/tasks?ids=${ids.join(",")}`).then((r) => r.ok && mergeTasks(r.data.tasks));
@@ -311,7 +312,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
       setNodes(
         snap.nodes.map((n) => {
           const cur = current.get(n.id);
-          if (n.type === "generate" && cur?.type === "generate") {
+          if ((n.type === "generate" || n.type === "video") && cur?.type === n.type) {
             const { taskIds, cursor, selected } = cur.data;
             return { ...n, data: { ...n.data, taskIds, cursor, selected } } as FlowNode;
           }
@@ -377,8 +378,9 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
       setEdges((eds) => {
         const port = portOf(c.targetHandle);
         if (!port || wouldCycle(eds, c.source, c.target)) return eds;
-        // 单输入端口（商品、模板）新连线替换旧连线
-        const kept = isMultiInput(port) ? eds : eds.filter((e) => !(e.target === c.target && e.targetHandle === c.targetHandle));
+        // 单输入端口（商品、模板、视频首帧）新连线替换旧连线
+        const kind = nodesRef.current.find((n) => n.id === c.target)?.type;
+        const kept = isMultiInput(port, kind) ? eds : eds.filter((e) => !(e.target === c.target && e.targetHandle === c.targetHandle));
         return addEdge(withClass({ ...c, id: `e-${c.source}-${c.target}-${port}` }), kept);
       }),
     [setEdges],
@@ -537,14 +539,14 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
       setNodes((cur) =>
         cur.map((n) => {
           const taskId = ran.get(n.id);
-          if (!taskId || n.type !== "generate") return n;
-          const data: GenerateNodeData = {
+          if (!taskId || (n.type !== "generate" && n.type !== "video")) return n;
+          const data = {
             ...n.data,
             taskIds: [...n.data.taskIds, taskId].slice(-MAX_HISTORY),
             cursor: undefined,
             selected: undefined,
           };
-          return { ...n, data };
+          return { ...n, data } as FlowNode;
         }),
       );
       router.refresh();
@@ -619,7 +621,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
       else if (key === "d") {
         if (copy()) paste();
       } else if (key === "enter") {
-        const sel = nodesRef.current.filter((n) => n.selected && n.type === "generate").map((n) => n.id);
+        const sel = nodesRef.current.filter((n) => n.selected && (n.type === "generate" || n.type === "video")).map((n) => n.id);
         if (sel.length === 0) return;
         void submit("nodes", sel);
       } else return;
@@ -933,7 +935,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
             ) : (
               menuNode && (
                 <>
-                  {menuNode.type === "generate" && (
+                  {(menuNode.type === "generate" || menuNode.type === "video") && (
                     <MenuItem icon="sparkle" onClick={() => (setMenu(null), void submit("nodes", [menuNode.id]))}>
                       运行这个节点
                     </MenuItem>
@@ -1017,6 +1019,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
         open={exporting !== null}
         onClose={() => setExporting(null)}
         count={exporting?.length ?? 0}
+        videoCount={exporting ? [...tasks.values()].flatMap((t) => t.results).filter((r) => r.type === "video" && exporting.includes(r.id)).length : 0}
         presets={presets}
         onExport={(c) => {
           const f = exportForm.current;

@@ -198,7 +198,7 @@ function WorkflowGrid({
   return (
     <ul className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
       {workflows.map((w) => {
-        const steps = (w.graph.nodes as { type: string }[]).filter((n) => n.type === "generate").length;
+        const steps = (w.graph.nodes as { type: string }[]).filter((n) => n.type === "generate" || n.type === "video").length;
         return (
           <li key={w.id} className="flex flex-col rounded-xl border border-line bg-card p-4 transition-colors hover:border-border">
             {/* 流程示意：商品 → N 步 → 输出 */}

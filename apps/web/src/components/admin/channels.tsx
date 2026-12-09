@@ -6,7 +6,8 @@ import { api } from "@/lib/client";
 import { Icon } from "../icon";
 import { Dialog, ErrorNote, Field, btnPrimary, btnSecondary, btnSmall, inputCls } from "../ui";
 
-export type Tool = "scene" | "white_bg" | "free";
+export type Tool = "scene" | "white_bg" | "free" | "video";
+type Media = "image" | "video";
 export interface ModelRow {
   id: string;
   model: string;
@@ -33,13 +34,19 @@ export interface ProtocolOption {
   defaultBaseUrl: string;
   hint: string;
   canDiscover: boolean;
+  media: Media[];
 }
 
 const TOOLS: { id: Tool; label: string }[] = [
   { id: "scene", label: "场景图" },
   { id: "white_bg", label: "白底图" },
   { id: "free", label: "自由生成" },
+  { id: "video", label: "商品视频" },
 ];
+const IMAGE_TOOLS: Tool[] = ["scene", "white_bg", "free"];
+/** 新模型默认勾选的工具：能出图的协议默认图片工具，只能出视频的默认「商品视频」 */
+const defaultTools = (media: Media[]): Tool[] => (media.includes("image") ? IMAGE_TOOLS : ["video"]);
+const isVideoModel = (tools: string[]) => tools.includes("video");
 const toolLabel = (t: string) => TOOLS.find((x) => x.id === t)?.label ?? t;
 
 type Modal =
@@ -65,6 +72,7 @@ export function Channels({
   const [modal, setModal] = useState<Modal>(null);
   const [error, setError] = useState<string | null>(null);
   const protocolName = (id: string) => protocols.find((p) => p.id === id)?.name ?? id;
+  const mediaOf = (ch: ChannelRow): Media[] => protocols.find((p) => p.id === ch.protocol)?.media ?? ["image"];
 
   async function act(url: string, method: "PATCH" | "DELETE", body?: unknown, confirmText?: string) {
     if (confirmText && !confirm(confirmText)) return;
@@ -146,7 +154,7 @@ export function Channels({
                       <th className="px-5 py-2.5 font-medium">显示名称</th>
                       <th className="px-3 py-2.5 font-medium">模型名</th>
                       <th className="px-3 py-2.5 font-medium">可用于</th>
-                      <th className="px-3 py-2.5 text-right font-medium">点 / 张</th>
+                      <th className="px-3 py-2.5 text-right font-medium">价格（点）</th>
                       <th className="px-3 py-2.5 font-medium">参考图</th>
                       <th className="px-5 py-2.5 text-right font-medium">操作</th>
                     </tr>
@@ -168,7 +176,10 @@ export function Channels({
                             ))}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{m.creditsPerImage}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">
+                          {m.creditsPerImage}
+                          <span className="text-fg-3"> / {isVideoModel(m.tools) ? "秒" : "张"}</span>
+                        </td>
                         <td className="px-3 py-2.5 text-fg-2">{m.supportsReference ? "支持" : "不支持"}</td>
                         <td className="px-5 py-2.5">
                           <div className="flex justify-end gap-1.5">
@@ -233,8 +244,10 @@ export function Channels({
       </div>
 
       {modal?.kind === "channel" && <ChannelDialog protocols={protocols} channel={modal.channel} onClose={() => setModal(null)} />}
-      {modal?.kind === "model" && <ModelDialog channel={modal.channel} model={modal.model} onClose={() => setModal(null)} />}
-      {modal?.kind === "discover" && <DiscoverDialog channel={modal.channel} onClose={() => setModal(null)} />}
+      {modal?.kind === "model" && (
+        <ModelDialog channel={modal.channel} model={modal.model} media={mediaOf(modal.channel)} onClose={() => setModal(null)} />
+      )}
+      {modal?.kind === "discover" && <DiscoverDialog channel={modal.channel} media={mediaOf(modal.channel)} onClose={() => setModal(null)} />}
     </>
   );
 }
@@ -308,15 +321,22 @@ function ChannelDialog({ protocols, channel, onClose }: { protocols: ProtocolOpt
   );
 }
 
-function ToolChecks({ value, onChange }: { value: Tool[]; onChange: (v: Tool[]) => void }) {
+/** 视频和图片工具互斥：视频模型按秒计费。只显示协议支持的工具。 */
+function ToolChecks({ value, onChange, media }: { value: Tool[]; onChange: (v: Tool[]) => void; media: Media[] }) {
+  const shown = TOOLS.filter((t) => media.includes(t.id === "video" ? "video" : "image"));
+  const toggle = (t: Tool, on: boolean) => {
+    if (!on) return onChange(value.filter((x) => x !== t));
+    if (t === "video") return onChange(["video"]);
+    return onChange([...value.filter((x) => x !== "video"), t]);
+  };
   return (
     <div className="flex flex-wrap gap-3" role="group" aria-label="可用于">
-      {TOOLS.map((t) => (
+      {shown.map((t) => (
         <label key={t.id} className="inline-flex items-center gap-1.5 text-[13px] text-fg">
           <input
             type="checkbox"
             checked={value.includes(t.id)}
-            onChange={(e) => onChange(e.target.checked ? [...value, t.id] : value.filter((x) => x !== t.id))}
+            onChange={(e) => toggle(t.id, e.target.checked)}
             className="size-4 accent-[var(--accent)]"
           />
           {t.label}
@@ -326,9 +346,10 @@ function ToolChecks({ value, onChange }: { value: Tool[]; onChange: (v: Tool[]) 
   );
 }
 
-function ModelDialog({ channel, model, onClose }: { channel: ChannelRow; model?: ModelRow; onClose: () => void }) {
+function ModelDialog({ channel, model, media, onClose }: { channel: ChannelRow; model?: ModelRow; media: Media[]; onClose: () => void }) {
   const router = useRouter();
-  const [tools, setTools] = useState<Tool[]>((model?.tools as Tool[]) ?? ["scene", "white_bg", "free"]);
+  const [tools, setTools] = useState<Tool[]>((model?.tools as Tool[]) ?? defaultTools(media));
+  const video = isVideoModel(tools);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -355,23 +376,27 @@ function ModelDialog({ channel, model, onClose }: { channel: ChannelRow; model?:
   return (
     <Dialog open onClose={onClose} title={model ? `编辑模型 · ${model.name}` : `添加模型 · ${channel.name}`} width={460}>
       <form onSubmit={submit} className="flex flex-col gap-4">
-        <Field label="模型名" hint="调用时传给供应商，例如 gpt-image-1">
+        <Field label="模型名" hint={media.includes("image") ? "调用时传给供应商，例如 gpt-image-1" : "调用时传给供应商，例如 wan2.6-i2v"}>
           <input name="model" required maxLength={200} defaultValue={model?.model} disabled={!!model} className={`${inputCls} font-mono text-[12px] disabled:opacity-60`} />
         </Field>
         <Field label="显示名称" hint="成员在模型下拉框里看到的名字">
           <input name="name" required maxLength={40} defaultValue={model?.name} className={inputCls} />
         </Field>
         <Field label="可用于">
-          <ToolChecks value={tools} onChange={setTools} />
+          <ToolChecks value={tools} onChange={setTools} media={media} />
         </Field>
         <div className="grid grid-cols-2 items-end gap-3">
-          <Field label="每张消耗" hint="点">
+          <Field label={video ? "每秒消耗" : "每张消耗"} hint={video ? "点，5 秒视频按 5 倍扣" : "点"}>
             <input name="credits" type="number" required min={0} max={10000} step={1} defaultValue={model?.creditsPerImage ?? 8} className={inputCls} />
           </Field>
-          <label className="mb-2.5 inline-flex items-center gap-1.5 text-[13px]">
-            <input name="ref" type="checkbox" defaultChecked={model?.supportsReference ?? true} className="size-4 accent-[var(--accent)]" />
-            支持参考图（商品图）
-          </label>
+          {video ? (
+            <input type="hidden" name="ref" value="on" />
+          ) : (
+            <label className="mb-2.5 inline-flex items-center gap-1.5 text-[13px]">
+              <input name="ref" type="checkbox" defaultChecked={model?.supportsReference ?? true} className="size-4 accent-[var(--accent)]" />
+              支持参考图（商品图）
+            </label>
+          )}
         </div>
         <ErrorNote>{error}</ErrorNote>
         <div className="flex justify-end gap-2 pt-1">
@@ -387,13 +412,15 @@ function ModelDialog({ channel, model, onClose }: { channel: ChannelRow; model?:
   );
 }
 
-function DiscoverDialog({ channel, onClose }: { channel: ChannelRow; onClose: () => void }) {
+const MEDIA_MODEL = /image|seedream|seedance|flux|dall|banana|imagen|video|veo|kling|wan2|hailuo|vidu/i;
+
+function DiscoverDialog({ channel, media, onClose }: { channel: ChannelRow; media: Media[]; onClose: () => void }) {
   const router = useRouter();
   const [remote, setRemote] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [tools, setTools] = useState<Tool[]>(["scene", "white_bg", "free"]);
+  const [tools, setTools] = useState<Tool[]>(defaultTools(media));
   const [credits, setCredits] = useState(8);
   const [busy, setBusy] = useState(false);
   const existing = useMemo(() => new Set(channel.models.map((m) => m.model)), [channel.models]);
@@ -413,7 +440,7 @@ function DiscoverDialog({ channel, onClose }: { channel: ChannelRow; onClose: ()
   // 图片模型排前面，其余的（聊天、嵌入模型）也能搜到
   const list = (remote ?? [])
     .filter((m) => !existing.has(m) && m.toLowerCase().includes(q.trim().toLowerCase()))
-    .sort((a, b) => Number(/image|seedream|flux|dall|banana|imagen/i.test(b)) - Number(/image|seedream|flux|dall|banana|imagen/i.test(a)));
+    .sort((a, b) => Number(MEDIA_MODEL.test(b)) - Number(MEDIA_MODEL.test(a)));
 
   async function add() {
     setBusy(true);
@@ -433,7 +460,7 @@ function DiscoverDialog({ channel, onClose }: { channel: ChannelRow; onClose: ()
         {remote && (
           <>
             <p className="text-[12px] text-fg-3">
-              连接成功，渠道上有 {remote.length} 个模型{existing.size ? `，其中 ${existing.size} 个已添加` : ""}。勾选要添加的图片模型：
+              连接成功，渠道上有 {remote.length} 个模型{existing.size ? `，其中 ${existing.size} 个已添加` : ""}。勾选要添加的图片或视频模型：
             </p>
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索模型名" aria-label="搜索模型名" className={inputCls} />
             <ul className="max-h-64 overflow-y-auto rounded-xl border border-line">
@@ -459,9 +486,9 @@ function DiscoverDialog({ channel, onClose }: { channel: ChannelRow; onClose: ()
             </ul>
             <div className="grid grid-cols-[1fr_120px] items-end gap-3">
               <Field label="可用于">
-                <ToolChecks value={tools} onChange={setTools} />
+                <ToolChecks value={tools} onChange={setTools} media={media} />
               </Field>
-              <Field label="每张消耗" hint="点">
+              <Field label={isVideoModel(tools) ? "每秒消耗" : "每张消耗"} hint="点">
                 <input type="number" min={0} max={10000} value={credits} onChange={(e) => setCredits(Math.max(0, Math.floor(Number(e.target.value) || 0)))} className={inputCls} />
               </Field>
             </div>

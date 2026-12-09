@@ -3,11 +3,14 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { memo, useRef, useState } from "react";
 import { Icon, type IconName } from "../icon";
+import { VideoTile } from "../video-tile";
 import { useCanvas } from "./context";
 import {
   MAX_COUNT,
+  MAX_VIDEO_COUNT,
   NODE_META,
   RATIOS,
+  VIDEO_DURATIONS,
   currentTask,
   isActive,
   type FlowNode,
@@ -18,6 +21,7 @@ import {
   type ProductNodeData,
   type PromptNodeData,
   type TemplateNodeData,
+  type VideoNodeData,
 } from "./graph";
 
 const ICONS: Record<NodeKind, IconName> = {
@@ -26,10 +30,11 @@ const ICONS: Record<NodeKind, IconName> = {
   prompt: "type",
   image: "image",
   generate: "sparkle",
+  video: "video",
   export: "download",
 };
-const TOOL_LABEL = { scene: "场景图", white_bg: "白底图", free: "自由生成" } as const;
-const PORT_LABEL: Record<PortType, string> = { product: "商品", template: "模板", text: "提示词", image: "参考图" };
+const TOOL_LABEL = { scene: "场景图", white_bg: "白底图", free: "自由生成", video: "商品视频" } as const;
+const PORT_LABEL: Record<PortType, string> = { product: "商品", template: "模板", text: "提示词", image: "参考图", video: "视频" };
 
 const textareaCls =
   "nodrag nowheel w-full resize-none rounded-lg border border-border bg-card px-2.5 py-2 text-xs leading-relaxed text-fg outline-none placeholder:text-fg-3 focus:border-accent";
@@ -89,11 +94,11 @@ function Out({ port }: { port: PortType }) {
 }
 
 /** 带文字标签的输入端口，一行一个。 */
-function In({ port, filled, children }: { port: PortType; filled?: boolean; children?: React.ReactNode }) {
+function In({ port, filled, label, children }: { port: PortType; filled?: boolean; label?: string; children?: React.ReactNode }) {
   return (
     <div className="relative -mx-3 flex min-h-6 items-center gap-2 px-3 text-[11.5px]">
       <Handle type="target" position={Position.Left} id={port} className={`feiai-handle feiai-port-${port}`} />
-      <span className={filled ? "text-fg-2" : "text-fg-3"}>{PORT_LABEL[port]}</span>
+      <span className={filled ? "text-fg-2" : "text-fg-3"}>{label ?? PORT_LABEL[port]}</span>
       <span className="min-w-0 flex-1 truncate text-right text-fg-3">{children}</span>
     </div>
   );
@@ -165,8 +170,8 @@ export const TemplateNode = memo(function TemplateNode({ id, data, selected }: N
           className={fieldCls}
         >
           <option value="">选择模板…</option>
-          {(["white_bg", "scene"] as const).map((tool) => (
-            <optgroup key={tool} label={TOOL_LABEL[tool]}>
+          {(["white_bg", "scene", "video"] as const).map((tool) => (
+            <optgroup key={tool} label={tool === "video" ? "镜头（连到视频节点）" : TOOL_LABEL[tool]}>
               {templates
                 .filter((x) => x.tool === tool)
                 .map((x) => (
@@ -293,7 +298,19 @@ export const ImageNode = memo(function ImageNode({ id, data, selected }: NodePro
 
 const COUNTS = [1, 2, MAX_COUNT];
 
-function Mini<T extends string | number>({ options, value, onChange, label }: { options: T[]; value: T; onChange: (v: T) => void; label: string }) {
+function Mini<T extends string | number>({
+  options,
+  value,
+  onChange,
+  label,
+  format,
+}: {
+  options: readonly T[];
+  value: T;
+  onChange: (v: T) => void;
+  label: string;
+  format?: (v: T) => string;
+}) {
   return (
     <div role="radiogroup" aria-label={label} className="nodrag grid gap-0.5 rounded-lg border border-border bg-card p-0.5" style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
       {options.map((o) => (
@@ -305,7 +322,7 @@ function Mini<T extends string | number>({ options, value, onChange, label }: { 
           onClick={() => onChange(o)}
           className={`h-6 rounded-md text-[11px] transition-colors ${o === value ? "bg-selected text-fg" : "text-fg-2 hover:text-fg"}`}
         >
-          {o}
+          {format ? format(o) : o}
         </button>
       ))}
     </div>
@@ -313,8 +330,20 @@ function Mini<T extends string | number>({ options, value, onChange, label }: { 
 }
 
 export const GenerateNode = memo(function GenerateNode({ id, data, selected }: NodeProps<FlowNode & { type: "generate" }>) {
+  return <GenNode id={id} kind="generate" data={data as GenerateNodeData} selected={selected} />;
+});
+
+export const VideoNode = memo(function VideoNode({ id, data, selected }: NodeProps<FlowNode & { type: "video" }>) {
+  return <GenNode id={id} kind="video" data={data as VideoNodeData} selected={selected} />;
+});
+
+const VIDEO_COUNTS = Array.from({ length: MAX_VIDEO_COUNT }, (_, i) => i + 1);
+const AUDIO = ["无声", "配音"] as const;
+
+/** 生成节点和视频节点：同一套运行记录、结果翻页和运行按钮，视频多了时长和声音。 */
+function GenNode({ id, kind, data: d, selected }: { id: string; kind: "generate" | "video"; data: GenerateNodeData | VideoNodeData; selected: boolean }) {
   const { models, tasks, update, inputsOf, stateOf, run, submitting, preview, productById, templateById, detachResult } = useCanvas();
-  const d = data as GenerateNodeData;
+  const video = kind === "video" ? (d as VideoNodeData) : null;
   const info = inputsOf(id);
   const state = stateOf(id);
   const task = currentTask(d, tasks);
@@ -342,19 +371,19 @@ export const GenerateNode = memo(function GenerateNode({ id, data, selected }: N
     ) : null;
 
   return (
-    <Shell id={id} kind="generate" selected={selected} status={status} width={288}>
+    <Shell id={id} kind={kind} selected={selected} status={status} width={288}>
       <div className="-mt-0.5 flex flex-col">
         <In port="product" filled={!!info.productId}>
           {info.productId ? productById.get(info.productId)?.sku : ""}
         </In>
-        <In port="template" filled={!!info.templateId}>
+        <In port="template" label={video ? "镜头" : undefined} filled={!!info.templateId}>
           {info.templateId ? templateById.get(info.templateId)?.name : ""}
         </In>
         <In port="text" filled={info.linkedTexts > 0}>
           {info.linkedTexts > 0 ? `${info.linkedTexts} 段` : ""}
         </In>
-        <In port="image" filled={info.refs.length > 0}>
-          {info.refs.length ? `${info.refs.length} 张` : ""}
+        <In port="image" label={video ? "首帧" : undefined} filled={info.refs.length > 0}>
+          {video ? (info.refs.length ? "已连接" : info.productId ? "用商品图" : "") : info.refs.length ? `${info.refs.length} 张` : ""}
         </In>
       </div>
 
@@ -363,7 +392,13 @@ export const GenerateNode = memo(function GenerateNode({ id, data, selected }: N
         value={d.prompt ?? ""}
         maxLength={2000}
         rows={3}
-        placeholder={info.tool === "free" ? "描述想要的画面，或者连一个模板" : "补充描述（可选），例如：画面右侧留出文字区域"}
+        placeholder={
+          video
+            ? "描述画面里的运动（可选），例如：杯口冒出热气，镜头慢慢推近"
+            : info.tool === "free"
+              ? "描述想要的画面，或者连一个模板"
+              : "补充描述（可选），例如：画面右侧留出文字区域"
+        }
         onChange={(e) => update(id, { prompt: e.target.value })}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -384,15 +419,26 @@ export const GenerateNode = memo(function GenerateNode({ id, data, selected }: N
         >
           {toolModels.map((m) => (
             <option key={`${m.providerId}::${m.id}`} value={`${m.providerId}::${m.id}`}>
-              {m.name}（{m.creditsPerImage} 点/张）
+              {m.name}（{m.creditsPerImage} 点/{video ? "秒" : "张"}）
             </option>
           ))}
         </select>
       </div>
-      <div className="grid grid-cols-[1fr_auto] gap-1.5">
-        <Mini label="比例" options={RATIOS} value={d.ratio} onChange={(v) => update(id, { ratio: v })} />
-        <Mini label="张数" options={COUNTS} value={d.count} onChange={(v) => update(id, { count: v })} />
-      </div>
+      {video ? (
+        <>
+          <Mini label="比例" options={RATIOS} value={d.ratio} onChange={(v) => update(id, { ratio: v })} />
+          <div className="grid grid-cols-[5fr_3fr_4fr] gap-1.5">
+            <Mini label="时长" options={VIDEO_DURATIONS} value={video.duration as 5 | 10} format={(v) => `${v} 秒`} onChange={(v) => update(id, { duration: v })} />
+            <Mini label="条数" options={VIDEO_COUNTS} value={d.count} onChange={(v) => update(id, { count: v })} />
+            <Mini label="声音" options={AUDIO} value={video.audio ? "配音" : "无声"} onChange={(v) => update(id, { audio: v === "配音" })} />
+          </div>
+        </>
+      ) : (
+        <div className="grid grid-cols-[1fr_auto] gap-1.5">
+          <Mini label="比例" options={RATIOS} value={d.ratio} onChange={(v) => update(id, { ratio: v })} />
+          <Mini label="张数" options={COUNTS} value={d.count} onChange={(v) => update(id, { count: v })} />
+        </div>
+      )}
 
       {/* 结果 */}
       {view && (
@@ -409,7 +455,21 @@ export const GenerateNode = memo(function GenerateNode({ id, data, selected }: N
             </p>
           ) : (
             <div className="grid grid-cols-2 gap-1.5">
-              {view.results.map((r, i) => (
+              {view.results.map((r, i) =>
+                r.type === "video" ? (
+                  <div key={r.id} data-video-hover className="nodrag fade-in relative overflow-hidden rounded-lg bg-card" style={{ aspectRatio: `${w} / ${h}` }}>
+                    <VideoTile url={r.url} posterUrl={r.posterUrl} durationMs={r.durationMs} label={`视频 ${i + 1}`} className="size-full" />
+                    <a
+                      href={r.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`在新标签页打开视频 ${i + 1}`}
+                      className="absolute top-1 right-1 grid size-6 place-items-center rounded-md bg-black/55 text-white"
+                    >
+                      <Icon name="external" size={12} />
+                    </a>
+                  </div>
+                ) : (
                 <div key={r.id} className="group relative">
                   <button
                     type="button"
@@ -435,7 +495,8 @@ export const GenerateNode = memo(function GenerateNode({ id, data, selected }: N
                     <Icon name="detach" size={12} />
                   </button>
                 </div>
-              ))}
+                ),
+              )}
             </div>
           )}
           {d.taskIds.length > 1 && (
@@ -479,10 +540,10 @@ export const GenerateNode = memo(function GenerateNode({ id, data, selected }: N
           ? "提交中…"
           : `${view ? "再来一次" : "运行"}${info.upstream ? `（含上游 ${info.upstream} 个）` : ""} · ${info.total} 点`}
       </button>
-      <Out port="image" />
+      <Out port={video ? "video" : "image"} />
     </Shell>
   );
-});
+}
 
 // ---------- 导出 ----------
 
@@ -492,9 +553,10 @@ export const ExportNode = memo(function ExportNode({ id, selected }: NodeProps<F
   return (
     <Shell id={id} kind="export" selected={selected} width={220}>
       <In port="image" filled={n > 0}>
-        {n ? `${n} 张` : ""}
+        {n ? `${n} 个` : ""}
       </In>
-      <p className="text-[11px] leading-relaxed text-fg-3">连接生成节点，导出它当前那次运行的全部图片；按平台尺寸打包，按 SKU 分目录。</p>
+      <In port="video" />
+      <p className="text-[11px] leading-relaxed text-fg-3">连接生成或视频节点，导出它当前那次运行的全部结果；图片按平台尺寸打包，视频原样导出，按 SKU 分目录。</p>
       <button
         type="button"
         disabled={n === 0}
@@ -502,7 +564,7 @@ export const ExportNode = memo(function ExportNode({ id, selected }: NodeProps<F
         className="nodrag inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border text-xs text-fg-btn hover:bg-hover disabled:opacity-40"
       >
         <Icon name="download" size={13} />
-        导出 {n || ""} 张
+        {n ? `导出 ${n} 个` : "导出"}
       </button>
     </Shell>
   );
@@ -514,5 +576,6 @@ export const nodeTypes = {
   prompt: PromptNode,
   image: ImageNode,
   generate: GenerateNode,
+  video: VideoNode,
   export: ExportNode,
 };

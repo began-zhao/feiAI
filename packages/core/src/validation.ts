@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { EXPORT_PRESET_IDS } from "./export";
+import { EXPORT_PRESET_IDS } from "./shared";
 import { LAYOUT_FONTS, MAX_LAYERS, MAX_SIDE, MIN_SIDE } from "./layout/doc";
 
 export const createTaskSchema = z.object({
-  tool: z.enum(["scene", "white_bg", "free"]),
+  tool: z.enum(["scene", "white_bg", "free", "video"]),
   providerId: z.string().min(1),
   modelId: z.string().min(1),
   productId: z.uuid("id 无效").optional(),
@@ -11,6 +11,11 @@ export const createTaskSchema = z.object({
   userPrompt: z.string().max(1000).optional(),
   aspectRatio: z.enum(["1:1", "3:4", "9:16", "16:9"]),
   count: z.number().int().min(1).max(4),
+  /** 图生视频 */
+  duration: z.number().int().min(1).max(30).optional(),
+  audio: z.boolean().optional(),
+  /** 图生视频的首帧：作品库里的图或自己上传的图；不填时用商品原图 */
+  firstFrame: z.object({ kind: z.enum(["result", "upload"]), id: z.uuid("id 无效") }).optional(),
 });
 
 export const createProductSchema = z.object({
@@ -98,7 +103,9 @@ export const exportAssetsSchema = exportOptionsSchema.extend({
 
 export const assetQuerySchema = z.object({
   scope: z.enum(["mine", "team"]).default("mine"),
-  tool: z.enum(["scene", "white_bg", "free"], "未知的类型").optional(),
+  tool: z.enum(["scene", "white_bg", "free", "video"], "未知的类型").optional(),
+  /** 默认只返回图片（画布、排版里选图用）；作品库传 all */
+  media: z.enum(["image", "video", "all"]).default("image"),
   q: z.string().trim().max(100).optional(),
   picked: z.enum(["1"]).optional(),
   cursor: z.string().max(100).optional(),
@@ -136,14 +143,29 @@ const graphNode = z.discriminatedUnion("type", [
       selected: uuid.optional(),
     }),
   }),
+  z.object({
+    ...nodeBase,
+    type: z.literal("video"),
+    data: z.object({
+      prompt: promptText.optional(),
+      modelKey: z.string().max(200).optional(),
+      ratio: z.enum(["1:1", "3:4", "9:16", "16:9"]),
+      count: z.number().int().min(1).max(2),
+      duration: z.union([z.literal(5), z.literal(10)]),
+      audio: z.boolean().optional(),
+      taskIds: z.array(uuid).max(20),
+      cursor: z.number().int().min(0).max(19).optional(),
+      selected: uuid.optional(),
+    }),
+  }),
   z.object({ ...nodeBase, type: z.literal("export"), data: z.object({}) }),
 ], { error: "未知的节点类型" });
 const graphEdge = z.object({
   id: z.string().min(1).max(160),
   source: z.string().min(1).max(64),
   target: z.string().min(1).max(64),
-  sourceHandle: z.enum(["product", "template", "text", "image"]).nullish(),
-  targetHandle: z.enum(["product", "template", "text", "image"]).nullish(),
+  sourceHandle: z.enum(["product", "template", "text", "image", "video"]).nullish(),
+  targetHandle: z.enum(["product", "template", "text", "image", "video"]).nullish(),
 });
 
 export const canvasGraphSchema = z.object({
@@ -184,7 +206,7 @@ export const updateChannelSchema = createChannelSchema.partial();
 const modelFields = {
   model: z.string().trim().min(1, "请填写模型名").max(200),
   name: z.string().trim().min(1, "请填写显示名称").max(40),
-  tools: z.array(z.enum(["scene", "white_bg", "free"])).min(1, "至少选一个可用的工具"),
+  tools: z.array(z.enum(["scene", "white_bg", "free", "video"])).min(1, "至少选一个可用的工具"),
   creditsPerImage: z.number().int().min(0).max(10_000),
   supportsReference: z.boolean(),
   enabled: z.boolean().optional(),
@@ -198,7 +220,7 @@ const label = z.string().trim().min(1, "名称不能为空").max(20, "名称最�
 export const workflowFormSchema = z.object({
   outputs: z.array(z.object({ node: z.string().min(1).max(64), label })).min(1, "至少选一个输出").max(8, "输出最多 8 个"),
   fields: z
-    .array(z.object({ node: z.string().min(1).max(64), key: z.enum(["text", "templateId", "prompt", "modelKey", "ratio", "count"]), label }))
+    .array(z.object({ node: z.string().min(1).max(64), key: z.enum(["text", "templateId", "prompt", "modelKey", "ratio", "count", "duration"]), label }))
     .max(12, "可调参数最多 12 个"),
 });
 

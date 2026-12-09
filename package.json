@@ -16,6 +16,9 @@
     "db:seed": "pnpm --filter @feiai/db seed",
     "db:setup": "pnpm db:migrate && pnpm db:seed",
     "storage:migrate": "pnpm --filter @feiai/core storage:migrate",
-    "fonts:download": "pnpm --filter @feiai/core fonts:download"
+    "fonts:download": "pnpm --filter @feiai/core fonts:download",
+    "demo:dev": "pnpm --filter @feiai/demo dev",
+    "demo:build": "pnpm --filter @feiai/demo build",
+    "demo:export": "pnpm --filter @feiai/demo export-data"
   }
 }

@@ -75,7 +75,9 @@ export function NewBatchForm(props: {
   // 工作流：选哪个、填了什么参数，以及每个商品的计划
   const wf = useWorkflowPlan(props.workflows, preset?.id ?? props.workflows[0]?.id, props.templates, props.models);
 
-  const images = mode === "workflow" ? productIds.size * wf.plan.images : productIds.size * templateIds.size * count;
+  const perProduct = wf.plan.images + wf.plan.videos;
+  const images = mode === "workflow" ? productIds.size * perProduct : productIds.size * templateIds.size * count;
+  const unit = mode === "workflow" && wf.plan.videos > 0 ? "个" : "张";
   const cost = mode === "workflow" ? productIds.size * wf.plan.cost : images * (model?.creditsPerImage ?? 0);
   const tooMany = images > props.maxImages;
   const tooExpensive = cost > props.balance;
@@ -317,7 +319,7 @@ export function NewBatchForm(props: {
           <dl className="mb-3 grid grid-cols-[1fr_auto] gap-y-1.5 text-xs">
             <dt className="text-fg-3">生成数量</dt>
             <dd className={`text-right tabular-nums ${tooMany ? "text-danger" : ""}`}>
-              {mode === "workflow" ? `${productIds.size} 个商品 × ${wf.plan.images} 张 = ${images} 张` : `${productIds.size} × ${templateIds.size} × ${count} = ${images} 张`}
+              {mode === "workflow" ? `${productIds.size} 个商品 × ${perProduct} ${unit} = ${images} ${unit}` : `${productIds.size} × ${templateIds.size} × ${count} = ${images} 张`}
             </dd>
             <dt className="text-fg-3">预计消耗</dt>
             <dd className={`text-right tabular-nums ${tooExpensive ? "text-danger" : ""}`}>
@@ -326,7 +328,7 @@ export function NewBatchForm(props: {
           </dl>
           {tooMany && (
             <p className="mb-3 text-xs text-danger">
-              单个批次最多 {props.maxImages} 张{mode === "workflow" ? "（含中间步骤），请减少商品或张数" : "，请减少商品、模板或张数"}。
+              单个批次最多 {props.maxImages} {unit}{mode === "workflow" ? "（含中间步骤），请减少商品或张数" : "，请减少商品、模板或张数"}。
             </p>
           )}
           {!tooMany && tooExpensive && <p className="mb-3 text-xs text-danger">额度不够，请联系管理员追加。</p>}
@@ -353,11 +355,11 @@ export function NewBatchForm(props: {
                 ? "选择商品"
                 : mode === "workflow"
                   ? wf.workflow
-                    ? `开始生成 ${images} 张`
+                    ? `开始生成 ${images} ${unit}`
                     : "选择工作流"
                   : images === 0
                     ? "选择模板"
-                    : `开始生成 ${images} 张`}
+                    : `开始生成 ${images} ${unit}`}
           </button>
           <p className="mt-2 text-center text-[11px] text-fg-3">批量任务排在单次生成之后，不影响工作台出图速度</p>
         </div>

@@ -8,7 +8,10 @@
     ".": "./src/index.ts",
     "./canvas-graph": "./src/canvas/graph.ts",
     "./canvas-workflow": "./src/canvas/workflow.ts",
-    "./layout": "./src/layout/index.ts"
+    "./layout": "./src/layout/index.ts",
+    "./shared": "./src/shared/index.ts",
+    "./validation": "./src/validation.ts",
+    "./task-spec": "./src/task-spec.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

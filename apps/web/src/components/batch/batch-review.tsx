@@ -8,6 +8,7 @@ import type { BatchDetailView, CellView, ColumnView, ExportPresetView, ResultVie
 import { ExportDialog } from "../export-dialog";
 import { Icon } from "../icon";
 import { ProductThumb } from "../product-thumb";
+import { VideoTile } from "../video-tile";
 import { ErrorNote, btnPrimary, btnSecondary } from "../ui";
 
 type Pos = { row: number; col: number; slot: number };
@@ -45,6 +46,7 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
   const grid = useRef<HTMLDivElement>(null);
 
   const { products, columns } = batch;
+  const hasVideo = columns.some((c) => c.duration);
 
   const cellAt = useCallback(
     (row: number, col: number) => {
@@ -61,17 +63,20 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
     let failed = 0;
     let active = 0;
     let picked = 0;
+    let pickedVideos = 0;
     let pickedCells = 0;
     for (const cell of Object.values(batch.cells)) {
       const s = cell.task?.status;
       if (s === "succeeded") done++;
       else if (s === "failed") failed++;
       else if (s === "blocked" || s === "queued" || s === "running") active++;
-      const n = slotsOf(cell).filter((r) => r.picked).length;
+      const sel = slotsOf(cell).filter((r) => r.picked);
+      const n = sel.length;
       picked += n;
+      pickedVideos += sel.filter((r) => r.type === "video").length;
       if (n) pickedCells++;
     }
-    return { total: products.length * columns.length, done, failed, active, picked, pickedCells };
+    return { total: products.length * columns.length, done, failed, active, picked, pickedVideos, pickedCells };
   }, [batch.cells, products.length, columns.length]);
 
   // ---- 轮询：有进行中的格子时每 2 秒刷新；全部结束时刷新一次页头额度 ----
@@ -248,7 +253,7 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
                       <span className="grid size-4 place-items-center rounded bg-accent-soft text-[10px] font-semibold text-accent-text">{col + 1}</span>
                     )}
                     {tpl.name}
-                    {batch.kind === "workflow" && <span className="font-normal text-fg-3">{tpl.ratio}</span>}
+                    {batch.kind === "workflow" && <span className="font-normal text-fg-3">{tpl.duration ? `${tpl.ratio} · ${tpl.duration} 秒视频` : tpl.ratio}</span>}
                   </span>
                 </th>
               ))}
@@ -308,7 +313,7 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
       {/* 底栏 */}
       <div className="z-20 mt-4 flex flex-wrap items-center gap-3 border-t border-line bg-bg/90 px-7 py-3 backdrop-blur max-sm:px-4">
         <div className="text-[13px]">
-          已选 <span className="font-semibold tabular-nums">{stats.picked}</span> 张
+          已选 <span className="font-semibold tabular-nums">{stats.picked}</span> {hasVideo ? "个" : "张"}
           <span className="text-fg-3">
             {" "}
             · 覆盖 {stats.pickedCells}/{stats.total} 格
@@ -317,13 +322,13 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
         <span className="text-[11.5px] text-fg-3 max-md:hidden">← → ↑ ↓ 移动 · X 勾选 · 空格 预览 · R 重跑</span>
         <div className="flex-1" />
         <button type="button" onClick={autoPick} disabled={busy === "auto" || stats.done === 0} className={`${btnSecondary} h-8 text-[12.5px]`}>
-          每格自动选第一张
+          每格自动选第一{hasVideo ? "个" : "张"}
         </button>
         <button
           type="button"
           onClick={() => setExporting(true)}
           disabled={stats.picked === 0}
-          title={stats.picked === 0 ? "先勾选要导出的图" : undefined}
+          title={stats.picked === 0 ? "先勾选要导出的结果" : undefined}
           className={`${btnPrimary} h-8 text-[12.5px]`}
         >
           <Icon name="download" size={14} />
@@ -335,6 +340,7 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
         open={exporting}
         onClose={() => setExporting(false)}
         count={stats.picked}
+        videoCount={stats.pickedVideos}
         presets={presets}
         onExport={(c) => {
           setExporting(false);
@@ -419,20 +425,24 @@ function Cell({
               )
             : null}
         {slots.map((s, i) => (
-          <div key={s.id} className="relative shrink-0" style={size}>
+          <div key={s.id} data-video-hover={s.type === "video" ? "" : undefined} className="relative shrink-0" style={size}>
             <button
               type="button"
               tabIndex={-1}
               onClick={() => onSlotClick(i, s)}
               onDoubleClick={() => onPreview(i)}
               aria-pressed={s.picked}
-              aria-label={`${s.picked ? "取消勾选" : "勾选"}第 ${i + 1} 张${s.old ? "（重跑前的图）" : ""}`}
+              aria-label={`${s.picked ? "取消勾选" : "勾选"}第 ${i + 1} ${s.type === "video" ? "个视频" : "张"}${s.old ? "（重跑前的结果）" : ""}`}
               className={`checker fade-in block size-full overflow-hidden rounded-lg transition-shadow duration-100 ${
                 s.picked ? "ring-2 ring-accent" : ""
               } ${focusedSlot === i ? "outline-2 outline-offset-2 outline-fg" : ""}`}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files */}
-              <img src={s.url} alt="" loading="lazy" className={`size-full object-cover ${s.old ? "opacity-80" : ""}`} />
+              {s.type === "video" ? (
+                <VideoTile url={s.url} posterUrl={s.posterUrl} durationMs={s.durationMs} label="" className={`size-full ${s.old ? "opacity-80" : ""}`} />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files
+                <img src={s.url} alt="" loading="lazy" className={`size-full object-cover ${s.old ? "opacity-80" : ""}`} />
+              )}
             </button>
             {s.picked && (
               <span className="pointer-events-none absolute top-1 left-1 grid size-[18px] place-items-center rounded-[5px] bg-accent text-accent-fg">
@@ -440,7 +450,7 @@ function Cell({
               </span>
             )}
             {s.old && (
-              <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[10px] text-white">重跑前</span>
+              <span className={`pointer-events-none absolute bottom-1 rounded bg-black/60 px-1 text-[10px] text-white ${s.type === "video" ? "right-1" : "left-1"}`}>重跑前</span>
             )}
             <button
               type="button"
@@ -502,8 +512,24 @@ function Preview({
       className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-black/80 p-6 outline-none"
     >
       <div className="checker relative max-h-[calc(100dvh-140px)] max-w-[min(1100px,100%)] overflow-hidden rounded-xl">
-        {/* eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files */}
-        <img src={slot.url} alt={title} className="block max-h-[calc(100dvh-140px)] max-w-full object-contain" />
+        {slot.type === "video" ? (
+          // 空格留给关闭预览，视频用自带控件播放
+          <video
+            key={slot.id}
+            src={slot.url}
+            poster={slot.posterUrl ?? undefined}
+            controls
+            autoPlay
+            loop
+            playsInline
+            aria-label={title}
+            onKeyDown={(e) => e.key === " " && e.preventDefault()}
+            className="block max-h-[calc(100dvh-140px)] max-w-full bg-black"
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files
+          <img src={slot.url} alt={title} className="block max-h-[calc(100dvh-140px)] max-w-full object-contain" />
+        )}
       </div>
       <div className="flex flex-wrap items-center justify-center gap-3 text-[13px] text-white/90">
         <span className="max-w-[60vw] truncate">{title}</span>
