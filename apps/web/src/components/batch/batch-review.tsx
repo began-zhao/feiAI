@@ -4,19 +4,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client";
-import type { BatchDetailView, CellView, ExportPresetView, ResultView } from "@/lib/types";
+import type { BatchDetailView, CellView, ColumnView, ExportPresetView, ResultView } from "@/lib/types";
 import { ExportDialog } from "../export-dialog";
 import { Icon } from "../icon";
 import { ProductThumb } from "../product-thumb";
 import { ErrorNote, btnPrimary, btnSecondary } from "../ui";
 
-const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图" };
-
 type Pos = { row: number; col: number; slot: number };
 /** 一格里可以操作的图：最新任务的结果 + 更早任务里保留下来的已选图。 */
 type Slot = ResultView & { old: boolean };
 
-const cellKey = (productId: string, templateId: string) => `${productId}|${templateId}`;
+const cellKey = (productId: string, columnId: string) => `${productId}|${columnId}`;
 
 function slotsOf(cell: CellView | undefined): Slot[] {
   if (!cell) return [];
@@ -25,7 +23,15 @@ function slotsOf(cell: CellView | undefined): Slot[] {
 }
 
 function isActive(cell: CellView | undefined) {
-  return cell?.task?.status === "queued" || cell?.task?.status === "running";
+  const s = cell?.task?.status;
+  return s === "blocked" || s === "queued" || s === "running";
+}
+
+/** 每列按自己的比例和张数决定缩略图大小（工作流的各个输出可以不一样）。 */
+function thumbSize(col: ColumnView) {
+  const [w, h] = col.ratio.split(":").map(Number) as [number, number];
+  const height = col.count >= 4 ? 76 : col.count >= 2 ? 96 : 128;
+  return { thumbW: Math.round((height * w) / h), thumbH: height };
 }
 
 export function BatchReview({ initial, presets }: { initial: BatchDetailView; presets: ExportPresetView[] }) {
@@ -38,18 +44,15 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
   const [exporting, setExporting] = useState(false);
   const grid = useRef<HTMLDivElement>(null);
 
-  const { products, templates } = batch;
-  const [w, h] = batch.aspectRatio.split(":").map(Number) as [number, number];
-  const thumbH = batch.countPerItem >= 4 ? 76 : batch.countPerItem === 2 ? 96 : 128;
-  const thumbW = Math.round((thumbH * w) / h);
+  const { products, columns } = batch;
 
   const cellAt = useCallback(
     (row: number, col: number) => {
       const p = products[row];
-      const t = templates[col];
-      return p && t ? batch.cells[cellKey(p.id, t.id)] : undefined;
+      const c = columns[col];
+      return p && c ? batch.cells[cellKey(p.id, c.id)] : undefined;
     },
-    [batch.cells, products, templates],
+    [batch.cells, products, columns],
   );
 
   // ---- 统计 ----
@@ -63,13 +66,13 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
       const s = cell.task?.status;
       if (s === "succeeded") done++;
       else if (s === "failed") failed++;
-      else if (s === "queued" || s === "running") active++;
+      else if (s === "blocked" || s === "queued" || s === "running") active++;
       const n = slotsOf(cell).filter((r) => r.picked).length;
       picked += n;
       if (n) pickedCells++;
     }
-    return { total: products.length * templates.length, done, failed, active, picked, pickedCells };
-  }, [batch.cells, products.length, templates.length]);
+    return { total: products.length * columns.length, done, failed, active, picked, pickedCells };
+  }, [batch.cells, products.length, columns.length]);
 
   // ---- 轮询：有进行中的格子时每 2 秒刷新；全部结束时刷新一次页头额度 ----
   const reload = useCallback(async () => {
@@ -108,11 +111,11 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
 
   async function rerun(row: number, col: number) {
     const p = products[row];
-    const t = templates[col];
-    if (!p || !t || isActive(cellAt(row, col))) return;
+    const c = columns[col];
+    if (!p || !c || isActive(cellAt(row, col))) return;
     setBusy(`rerun:${row}:${col}`);
     setError(null);
-    const res = await api(`/api/batches/${batch.id}/rerun`, { body: { productId: p.id, templateId: t.id } });
+    const res = await api(`/api/batches/${batch.id}/rerun`, { body: { productId: p.id, column: c.id } });
     setBusy(null);
     if (!res.ok) return setError(res.error);
     await reload();
@@ -142,7 +145,7 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
       const slot = p.slot + dCol;
       if (slot >= 0 && slot < n) return { ...p, slot };
       const col = p.col + dCol;
-      if (col < 0 || col >= templates.length) return p;
+      if (col < 0 || col >= columns.length) return p;
       const m = slotsOf(cellAt(p.row, col)).length;
       return { row: p.row, col, slot: dCol > 0 ? 0 : Math.max(0, m - 1) };
     });
@@ -168,7 +171,7 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
   }, [pos.row, pos.col]);
 
   const p = products[pos.row];
-  const t = templates[pos.col];
+  const t = columns[pos.col];
 
   return (
     <div className="flex min-w-0 flex-1 flex-col md:h-[calc(100dvh-53px)]">
@@ -181,9 +184,23 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
           <div className="min-w-[200px] flex-1">
             <h1 className="text-[22px] font-semibold tracking-tight">{batch.name}</h1>
             <p className="mt-1 text-[13px] text-fg-3">
-              {TOOL_LABEL[batch.tool] ?? batch.tool} · {batch.model} · {batch.aspectRatio} · 每格 {batch.countPerItem} 张
-              {batch.userPrompt && <> · “{batch.userPrompt}”</>}
+              {batch.summary}
+              {batch.workflow?.id && (
+                <Link href={`/batch/new?workflow=${batch.workflow.id}`} className="ml-2 text-accent-text underline-offset-2 hover:underline">
+                  用这个工作流再来一批
+                </Link>
+              )}
             </p>
+            {batch.workflow && batch.workflow.params.length > 0 && (
+              <dl className="mt-2 flex flex-wrap gap-1.5 text-[11.5px]">
+                {batch.workflow.params.map((p) => (
+                  <div key={p.label} className="inline-flex h-6 items-center gap-1 rounded-md bg-control px-2">
+                    <dt className="text-fg-3">{p.label}</dt>
+                    <dd className="max-w-[220px] truncate text-fg-2">{p.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
           </div>
           <div className="flex gap-2 text-xs">
             <span className="inline-flex h-7 items-center rounded-md bg-success-soft px-2 text-success-text">完成 {stats.done}/{stats.total}</span>
@@ -214,9 +231,9 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
           <thead>
             <tr>
               <th className="sticky top-0 left-0 z-20 min-w-[180px] border-r border-b border-line bg-panel px-3 py-2.5 text-left text-xs font-medium text-fg-2">
-                商品 \ 模板
+                商品 \ {batch.kind === "workflow" ? "输出" : "模板"}
               </th>
-              {templates.map((tpl, col) => (
+              {columns.map((tpl, col) => (
                 <th
                   key={tpl.id}
                   scope="col"
@@ -225,8 +242,13 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
                   }`}
                 >
                   <span className="inline-flex items-center gap-2">
-                    <span className="size-3.5 rounded" style={{ background: `linear-gradient(135deg, ${tpl.swatch[0]}, ${tpl.swatch[1]})` }} />
+                    {tpl.swatch ? (
+                      <span className="size-3.5 rounded" style={{ background: `linear-gradient(135deg, ${tpl.swatch[0]}, ${tpl.swatch[1]})` }} />
+                    ) : (
+                      <span className="grid size-4 place-items-center rounded bg-accent-soft text-[10px] font-semibold text-accent-text">{col + 1}</span>
+                    )}
                     {tpl.name}
+                    {batch.kind === "workflow" && <span className="font-normal text-fg-3">{tpl.ratio}</span>}
                   </span>
                 </th>
               ))}
@@ -249,14 +271,15 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
                     </div>
                   </div>
                 </th>
-                {templates.map((tpl, col) => {
+                {columns.map((tpl, col) => {
                   const cell = batch.cells[cellKey(prod.id, tpl.id)];
+                  const { thumbW, thumbH } = thumbSize(tpl);
                   const here = pos.row === row && pos.col === col;
                   return (
                     <td key={tpl.id} id={`cell-${row}-${col}`} className={`group relative border-b border-line p-2.5 align-top ${here ? "bg-hover/50" : ""}`}>
                       <Cell
                         cell={cell}
-                        count={batch.countPerItem}
+                        count={tpl.count}
                         thumbW={thumbW}
                         thumbH={thumbH}
                         focusedSlot={here ? pos.slot : -1}
@@ -379,7 +402,7 @@ function Cell({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex gap-1.5">
-        {status === "queued" || status === "running"
+        {status === "blocked" || status === "queued" || status === "running"
           ? Array.from({ length: count }, (_, i) => <div key={i} className="skeleton shrink-0 rounded-lg" style={size} />)
           : status === "failed" && slots.length === 0
             ? (
@@ -432,6 +455,7 @@ function Cell({
         {!cell && <div className="grid shrink-0 place-items-center rounded-lg border border-dashed border-border text-fg-3" style={size}>—</div>}
       </div>
       <div className="flex h-6 items-center gap-1.5 text-[11px] text-fg-3">
+        {status === "blocked" && <span>等待上一步</span>}
         {status === "queued" && <span>排队中</span>}
         {status === "running" && <span className="text-accent-text">生成中…</span>}
         {status === "failed" && slots.length > 0 && <span className="text-danger">最新一次失败：{cell?.task?.errorLabel}</span>}

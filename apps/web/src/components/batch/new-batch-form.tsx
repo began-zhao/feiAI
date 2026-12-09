@@ -4,11 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/client";
-import type { ModelView, ProductView, TemplateView } from "@/lib/types";
+import type { ModelView, ProductView, TemplateView, WorkflowView } from "@/lib/types";
 import { Icon } from "../icon";
 import { ProductThumb } from "../product-thumb";
 import { Segmented } from "../studio/segmented";
 import { ErrorNote, btnPrimary, inputCls } from "../ui";
+import { WorkflowOptions, useWorkflowPlan } from "./workflow-options";
 
 type Tool = "scene" | "white_bg";
 const TOOLS: { id: Tool; label: string }[] = [
@@ -31,15 +32,22 @@ function toggle(set: Set<string>, id: string): Set<string> {
   return next;
 }
 
+type Mode = "matrix" | "workflow";
+
 export function NewBatchForm(props: {
   products: ProductView[];
   templates: TemplateView[];
   models: ModelView[];
+  workflows: WorkflowView[];
+  /** 从工作流列表或画布跳过来时预选 */
+  initialWorkflowId?: string;
   balance: number;
   maxImages: number;
 }) {
   const router = useRouter();
-  const [name, setName] = useState(defaultName);
+  const preset = props.workflows.find((w) => w.id === props.initialWorkflowId);
+  const [mode, setMode] = useState<Mode>(preset ? "workflow" : "matrix");
+  const [name, setName] = useState(() => (preset ? `${preset.name} ${defaultName().slice(3)}` : defaultName()));
   const [tool, setTool] = useState<Tool>("white_bg");
   const [productIds, setProductIds] = useState<Set<string>>(new Set());
   const [templateIds, setTemplateIds] = useState<Set<string>>(
@@ -64,8 +72,11 @@ export function NewBatchForm(props: {
   );
   const allVisibleSelected = visible.length > 0 && visible.every((p) => productIds.has(p.id));
 
-  const images = productIds.size * templateIds.size * count;
-  const cost = images * (model?.creditsPerImage ?? 0);
+  // 工作流：选哪个、填了什么参数，以及每个商品的计划
+  const wf = useWorkflowPlan(props.workflows, preset?.id ?? props.workflows[0]?.id, props.templates, props.models);
+
+  const images = mode === "workflow" ? productIds.size * wf.plan.images : productIds.size * templateIds.size * count;
+  const cost = mode === "workflow" ? productIds.size * wf.plan.cost : images * (model?.creditsPerImage ?? 0);
   const tooMany = images > props.maxImages;
   const tooExpensive = cost > props.balance;
   const missingImages = props.products.filter((p) => productIds.has(p.id) && !p.imageUrl).length;
@@ -85,22 +96,24 @@ export function NewBatchForm(props: {
   }
 
   async function submit() {
-    if (!model) return;
+    if (mode === "matrix" && !model) return;
     setBusy(true);
     setError(null);
-    const res = await api<{ id: string }>("/api/batches", {
-      body: {
-        name,
-        tool,
-        providerId: model.providerId,
-        modelId: model.id,
-        productIds: [...productIds],
-        templateIds: [...templateIds],
-        aspectRatio: ratio,
-        countPerItem: count,
-        userPrompt: userPrompt.trim() || undefined,
-      },
-    });
+    const body =
+      mode === "workflow"
+        ? { kind: "workflow", name, workflowId: wf.workflow?.id, productIds: [...productIds], values: wf.values }
+        : {
+            name,
+            tool,
+            providerId: model!.providerId,
+            modelId: model!.id,
+            productIds: [...productIds],
+            templateIds: [...templateIds],
+            aspectRatio: ratio,
+            countPerItem: count,
+            userPrompt: userPrompt.trim() || undefined,
+          };
+    const res = await api<{ id: string }>("/api/batches", { body });
     if (!res.ok) {
       setBusy(false);
       return setError(res.error);
@@ -191,97 +204,131 @@ export function NewBatchForm(props: {
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} className={inputCls} aria-label="批次名称" />
           </div>
           <div>
-            <div className={label}>类型</div>
-            <div role="radiogroup" className="grid grid-cols-2 gap-1 rounded-[10px] border border-border bg-card p-[3px]">
-              {TOOLS.map((t) => (
+            <div className={label}>方式</div>
+            <div role="radiogroup" aria-label="批量方式" className="grid grid-cols-2 gap-1 rounded-[10px] border border-border bg-card p-[3px]">
+              {(
+                [
+                  ["matrix", "模板矩阵", "商品 × 模板，一步出图"],
+                  ["workflow", "工作流", "用画布搭好的多步流程"],
+                ] as const
+              ).map(([id, text, hint]) => (
                 <button
-                  key={t.id}
+                  key={id}
                   type="button"
                   role="radio"
-                  aria-checked={tool === t.id}
-                  onClick={() => selectTool(t.id)}
-                  className={`h-[30px] rounded-[7px] text-xs transition-colors ${tool === t.id ? "bg-selected text-fg" : "text-fg-2 hover:text-fg"}`}
+                  aria-checked={mode === id}
+                  title={hint}
+                  onClick={() => setMode(id)}
+                  className={`h-[30px] rounded-[7px] text-xs transition-colors ${mode === id ? "bg-selected text-fg" : "text-fg-2 hover:text-fg"}`}
                 >
-                  {t.label}
+                  {text}
                 </button>
               ))}
             </div>
           </div>
-          <div>
-            <div className={label}>
-              模板 <span className="font-normal text-fg-3">已选 {templateIds.size}，每个模板是矩阵的一列</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {toolTemplates.map((t) => {
-                const on = templateIds.has(t.id);
-                return (
+          {mode === "workflow" ? (
+            <WorkflowOptions state={wf} templates={props.templates} models={props.models} />
+          ) : (
+            <>
+            <div>
+              <div className={label}>类型</div>
+              <div role="radiogroup" className="grid grid-cols-2 gap-1 rounded-[10px] border border-border bg-card p-[3px]">
+                {TOOLS.map((t) => (
                   <button
                     key={t.id}
                     type="button"
-                    aria-pressed={on}
-                    onClick={() => setTemplateIds(toggle(templateIds, t.id))}
-                    className={`inline-flex h-8 items-center gap-2 rounded-lg border pr-3 pl-1.5 text-xs transition-colors ${
-                      on ? "border-accent bg-accent-soft text-fg" : "border-border text-fg-2 hover:text-fg"
-                    }`}
+                    role="radio"
+                    aria-checked={tool === t.id}
+                    onClick={() => selectTool(t.id)}
+                    className={`h-[30px] rounded-[7px] text-xs transition-colors ${tool === t.id ? "bg-selected text-fg" : "text-fg-2 hover:text-fg"}`}
                   >
-                    <span className="size-5 rounded-[5px]" style={{ background: `linear-gradient(135deg, ${t.swatch[0]}, ${t.swatch[1]})` }} />
-                    {t.name}
+                    {t.label}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
-          </div>
-          <div>
-            <div className={label}>比例</div>
-            <Segmented options={RATIOS} value={ratio} onChange={setRatio} />
-          </div>
-          <div>
-            <div className={label}>每格张数</div>
-            <Segmented options={COUNTS} value={count} onChange={setCount} />
-          </div>
-          <div>
-            <div className={label}>模型</div>
-            <select
-              value={model ? `${model.providerId}::${model.id}` : ""}
-              onChange={(e) => setModelKey(e.target.value)}
-              className={inputCls}
-              aria-label="模型"
-            >
-              {toolModels.map((m) => (
-                <option key={`${m.providerId}::${m.id}`} value={`${m.providerId}::${m.id}`}>
-                  {m.providerName} · {m.name}（{m.creditsPerImage} 点/张）
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <div className={label}>
-              补充描述 <span className="font-normal text-fg-3">选填，应用到每一格</span>
+            <div>
+              <div className={label}>
+                模板 <span className="font-normal text-fg-3">已选 {templateIds.size}，每个模板是矩阵的一列</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {toolTemplates.map((t) => {
+                  const on = templateIds.has(t.id);
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setTemplateIds(toggle(templateIds, t.id))}
+                      className={`inline-flex h-8 items-center gap-2 rounded-lg border pr-3 pl-1.5 text-xs transition-colors ${
+                        on ? "border-accent bg-accent-soft text-fg" : "border-border text-fg-2 hover:text-fg"
+                      }`}
+                    >
+                      <span className="size-5 rounded-[5px]" style={{ background: `linear-gradient(135deg, ${t.swatch[0]}, ${t.swatch[1]})` }} />
+                      {t.name}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <textarea
-              value={userPrompt}
-              onChange={(e) => setUserPrompt(e.target.value)}
-              maxLength={1000}
-              rows={3}
-              placeholder="例如：画面干净，留出右侧文字区"
-              className={`${inputCls} h-auto resize-none py-2 leading-relaxed`}
-              aria-label="补充描述"
-            />
-          </div>
+            <div>
+              <div className={label}>比例</div>
+              <Segmented options={RATIOS} value={ratio} onChange={setRatio} />
+            </div>
+            <div>
+              <div className={label}>每格张数</div>
+              <Segmented options={COUNTS} value={count} onChange={setCount} />
+            </div>
+            <div>
+              <div className={label}>模型</div>
+              <select
+                value={model ? `${model.providerId}::${model.id}` : ""}
+                onChange={(e) => setModelKey(e.target.value)}
+                className={inputCls}
+                aria-label="模型"
+              >
+                {toolModels.map((m) => (
+                  <option key={`${m.providerId}::${m.id}`} value={`${m.providerId}::${m.id}`}>
+                    {m.providerName} · {m.name}（{m.creditsPerImage} 点/张）
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <div className={label}>
+                补充描述 <span className="font-normal text-fg-3">选填，应用到每一格</span>
+              </div>
+              <textarea
+                value={userPrompt}
+                onChange={(e) => setUserPrompt(e.target.value)}
+                maxLength={1000}
+                rows={3}
+                placeholder="例如：画面干净，留出右侧文字区"
+                className={`${inputCls} h-auto resize-none py-2 leading-relaxed`}
+                aria-label="补充描述"
+              />
+            </div>
+
+            </>
+          )}
         </div>
 
         <div className="border-t border-line p-5">
           <dl className="mb-3 grid grid-cols-[1fr_auto] gap-y-1.5 text-xs">
             <dt className="text-fg-3">生成数量</dt>
             <dd className={`text-right tabular-nums ${tooMany ? "text-danger" : ""}`}>
-              {productIds.size} × {templateIds.size} × {count} = {images} 张
+              {mode === "workflow" ? `${productIds.size} 个商品 × ${wf.plan.images} 张 = ${images} 张` : `${productIds.size} × ${templateIds.size} × ${count} = ${images} 张`}
             </dd>
             <dt className="text-fg-3">预计消耗</dt>
             <dd className={`text-right tabular-nums ${tooExpensive ? "text-danger" : ""}`}>
               {cost.toLocaleString("zh-CN")} / {props.balance.toLocaleString("zh-CN")} 点
             </dd>
           </dl>
-          {tooMany && <p className="mb-3 text-xs text-danger">单个批次最多 {props.maxImages} 张，请减少商品、模板或张数。</p>}
+          {tooMany && (
+            <p className="mb-3 text-xs text-danger">
+              单个批次最多 {props.maxImages} 张{mode === "workflow" ? "（含中间步骤），请减少商品或张数" : "，请减少商品、模板或张数"}。
+            </p>
+          )}
           {!tooMany && tooExpensive && <p className="mb-3 text-xs text-danger">额度不够，请联系管理员追加。</p>}
           {missingImages > 0 && (
             <p className="mb-3 text-xs text-accent-text">{missingImages} 个商品没有商品图，生成结果可能和实物不一致。</p>
@@ -290,10 +337,27 @@ export function NewBatchForm(props: {
           <button
             type="button"
             onClick={submit}
-            disabled={busy || images === 0 || tooMany || tooExpensive || !model || !name.trim()}
+            disabled={
+              busy ||
+              images === 0 ||
+              tooMany ||
+              tooExpensive ||
+              !name.trim() ||
+              (mode === "matrix" ? !model : !wf.workflow || wf.plan.problems.length > 0)
+            }
             className={`${btnPrimary} mt-1 h-10 w-full`}
           >
-            {busy ? "提交中…" : images === 0 ? "选择商品和模板" : `开始生成 ${images} 张`}
+            {busy
+              ? "提交中…"
+              : productIds.size === 0
+                ? "选择商品"
+                : mode === "workflow"
+                  ? wf.workflow
+                    ? `开始生成 ${images} 张`
+                    : "选择工作流"
+                  : images === 0
+                    ? "选择模板"
+                    : `开始生成 ${images} 张`}
           </button>
           <p className="mt-2 text-center text-[11px] text-fg-3">批量任务排在单次生成之后，不影响工作台出图速度</p>
         </div>

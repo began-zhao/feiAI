@@ -51,7 +51,8 @@ export const createBatchSchema = z.object({
   userPrompt: z.string().max(1000).optional(),
 });
 
-export const rerunCellSchema = z.object({ productId: z.uuid("商品 id 无效"), templateId: z.uuid("模板 id 无效") });
+/** 列：模板矩阵是模板 id，工作流批次是输出节点 id。 */
+export const rerunCellSchema = z.object({ productId: z.uuid("商品 id 无效"), column: z.string().min(1).max(64) });
 export const pickSchema = z.object({ picked: z.boolean() });
 
 export const createMemberSchema = z.object({
@@ -187,3 +188,28 @@ const modelFields = {
 };
 export const addModelsSchema = z.object({ models: z.array(z.object(modelFields)).min(1).max(100) });
 export const updateModelSchema = z.object(modelFields).partial();
+
+// ---------- 工作流 ----------
+
+const label = z.string().trim().min(1, "名称不能为空").max(20, "名称最多 20 个字");
+export const workflowFormSchema = z.object({
+  outputs: z.array(z.object({ node: z.string().min(1).max(64), label })).min(1, "至少选一个输出").max(8, "输出最多 8 个"),
+  fields: z
+    .array(z.object({ node: z.string().min(1).max(64), key: z.enum(["text", "templateId", "prompt", "modelKey", "ratio", "count"]), label }))
+    .max(12, "可调参数最多 12 个"),
+});
+
+export const publishWorkflowSchema = z.object({
+  name: z.string().trim().min(1, "请填写工作流名称").max(40),
+  description: z.string().trim().max(200).default(""),
+  graph: canvasGraphSchema,
+  form: workflowFormSchema,
+});
+
+export const createWorkflowBatchSchema = z.object({
+  kind: z.literal("workflow"),
+  name: z.string().trim().min(1, "请填写批次名称").max(60),
+  workflowId: z.uuid("工作流 id 无效"),
+  productIds: z.array(z.uuid("id 无效")).min(1, "请至少选择一个商品").max(100),
+  values: z.record(z.string().max(100), z.union([z.string().max(2000), z.number()])).default({}),
+});

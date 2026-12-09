@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./canvas-graph": "./src/canvas/graph.ts"
+    "./canvas-graph": "./src/canvas/graph.ts",
+    "./canvas-workflow": "./src/canvas/workflow.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

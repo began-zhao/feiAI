@@ -1,4 +1,4 @@
-import { createBatch, createBatchSchema, listBatches } from "@feiai/core";
+import { createBatch, createBatchSchema, createWorkflowBatch, createWorkflowBatchSchema, listBatches } from "@feiai/core";
 import { NextResponse } from "next/server";
 import { route } from "@/lib/http";
 import { apiUser } from "@/lib/session";
@@ -9,9 +9,13 @@ export const GET = route(async () => {
   return NextResponse.json({ batches: (await listBatches(user.id)).map(toBatchSummaryView) });
 });
 
+/** kind: "workflow" 用工作流批量生产，否则是商品 × 模板矩阵。 */
 export const POST = route(async (req: Request) => {
   const user = await apiUser();
-  const body = createBatchSchema.parse(await req.json());
-  const batch = await createBatch({ userId: user.id, ...body });
+  const json = (await req.json()) as { kind?: unknown };
+  const batch =
+    json?.kind === "workflow"
+      ? await createWorkflowBatch({ userId: user.id, ...createWorkflowBatchSchema.parse(json) })
+      : await createBatch({ userId: user.id, ...createBatchSchema.parse(json) });
   return NextResponse.json({ id: batch.id }, { status: 201 });
 });

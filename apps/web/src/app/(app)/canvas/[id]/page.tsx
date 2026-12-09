@@ -1,4 +1,4 @@
-import { AppError, EXPORT_PRESETS, canvasTaskIds, getCanvas } from "@feiai/core";
+import { AppError, EXPORT_PRESETS, canvasTaskIds, getCanvas, workflowForCanvas } from "@feiai/core";
 import { MAX_HISTORY } from "@feiai/core/canvas-graph";
 import { asc, desc, getDb, products, templates } from "@feiai/db";
 import { notFound } from "next/navigation";
@@ -22,10 +22,11 @@ export default async function CanvasPage({ params }: { params: Promise<{ id: str
   }
 
   const db = getDb();
-  const [productRows, templateRows, history] = await Promise.all([
+  const [productRows, templateRows, history, workflow] = await Promise.all([
     db.select().from(products).orderBy(desc(products.createdAt)),
     db.select().from(templates).orderBy(asc(templates.sortOrder)),
     canvasTaskIds(user.id, id),
+    workflowForCanvas(user.id, id),
   ]);
 
   // 运行后没来得及保存就关掉页面时，节点会漏掉最近的任务；以任务表为准补回来
@@ -45,6 +46,16 @@ export default async function CanvasPage({ params }: { params: Promise<{ id: str
       templates={templateRows.map(toTemplateView)}
       models={await modelViews(["scene", "white_bg", "free"])}
       presets={EXPORT_PRESETS}
+      workflow={
+        workflow && {
+          id: workflow.id,
+          name: workflow.name,
+          description: workflow.description,
+          version: workflow.version,
+          form: workflow.form,
+          graph: workflow.graph,
+        }
+      }
     />
   );
 }

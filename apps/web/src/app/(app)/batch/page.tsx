@@ -4,8 +4,6 @@ import { Icon } from "@/components/icon";
 import { requireUser } from "@/lib/session";
 import { toBatchSummaryView } from "@/lib/views";
 
-const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图" };
-
 export default async function BatchListPage() {
   const user = await requireUser();
   const list = (await listBatches(user.id)).map(toBatchSummaryView);
@@ -15,7 +13,7 @@ export default async function BatchListPage() {
       <div className="mb-6 flex flex-wrap items-end gap-3">
         <div className="min-w-[200px] flex-1">
           <h1 className="text-[22px] font-semibold tracking-tight">批量生产</h1>
-          <p className="mt-1 text-[13px] text-fg-3">多个商品 × 多个模板一次提交，在矩阵里挑图，按 SKU 打包下载。</p>
+          <p className="mt-1 text-[13px] text-fg-3">多个商品 × 多个模板（或一个工作流）一次提交，在矩阵里挑图，按 SKU 打包下载。</p>
         </div>
         <Link
           href="/batch/new"
@@ -45,12 +43,18 @@ export default async function BatchListPage() {
                   <div className="min-w-[220px] flex-1">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-[13.5px] font-medium">{b.name}</span>
+                      {b.kind === "workflow" && (
+                        <span className="inline-flex h-5 items-center gap-1 rounded bg-control px-1.5 text-[11px] text-fg-2">
+                          <Icon name="nodes" size={11} />
+                          工作流
+                        </span>
+                      )}
                       {b.active > 0 && (
                         <span className="inline-flex h-5 items-center rounded bg-accent-soft px-1.5 text-[11px] text-accent-text">生成中</span>
                       )}
                     </div>
                     <div className="mt-1 text-xs text-fg-3">
-                      {TOOL_LABEL[b.tool] ?? b.tool} · {b.products} 个商品 × {b.templates} 个模板 × {b.countPerItem} 张 · {b.aspectRatio} ·{" "}
+                      {b.summary} ·{" "}
                       {new Date(b.createdAt).toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" })}
                     </div>
                   </div>

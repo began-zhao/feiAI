@@ -3,7 +3,7 @@
  *
  * 借鉴 ComfyUI / InvokeAI：整张图交给服务端执行，浏览器只负责编辑和展示。
  * 上游还没出图的生成节点，下游任务先是 blocked，worker 完成上游后自动接上（见 releaseBlocked），
- * 所以关掉页面也会跑完整条链路；以后「工作流交给批量生产」也复用这里。
+ * 所以关掉页面也会跑完整条链路。工作流批次（每个商品一张图）也用这里的 compileJobs。
  */
 import { and, canvases, desc, eq, getDb, inArray, templates, tasks, type TaskRefSlot } from "@feiai/db";
 import { randomUUID } from "node:crypto";
@@ -63,6 +63,123 @@ export interface CanvasRun {
   tasks: TaskWithResults[];
 }
 
+/** 画布里用到的模板（只需要工具类型）和模型；已经跑过的任务由调用方提供。 */
+export async function graphLookups(graphs: { nodes: GraphNode[] }[], known: TaskWithResults[] = []): Promise<Lookups> {
+  const all = graphs.flatMap((g) => g.nodes);
+  const templateIds = [...new Set(all.flatMap((n) => (n.type === "template" && n.data.templateId ? [n.data.templateId] : [])))];
+  const templateRows = templateIds.length
+    ? await getDb().select({ id: templates.id, tool: templates.tool }).from(templates).where(inArray(templates.id, templateIds))
+    : [];
+  const need = new Map<string, { providerId: string; modelId: string }>();
+  for (const n of all) {
+    if (n.type !== "generate" || !n.data.modelKey) continue;
+    const [providerId, modelId] = n.data.modelKey.split("::");
+    if (providerId && modelId) need.set(n.data.modelKey, { providerId, modelId });
+  }
+  return {
+    templates: new Map(templateRows.map((t) => [t.id, { tool: t.tool }])),
+    // 节点上选的模型可能刚在后台添加，缓存里没有就重新读一次
+    models: await listModels([...need.values()]),
+    tasks: new Map(known.map((t) => [t.id, toTaskLike(t)])),
+  };
+}
+
+/** 要编译成任务的一张图。 */
+export interface CompileJob {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  lk: Lookups;
+  /** 要跑的生成节点，按拓扑顺序（planRun 的结果） */
+  plan: string[];
+  /** 报错时怎么称呼节点（工作流里用输出名），默认「生成节点」 */
+  names?: Map<string, string>;
+  /** 工作流批次：这一行的商品，写进每个任务，方便按 SKU 归档和挑图 */
+  rowProductId?: string;
+}
+
+export interface CompiledJob {
+  specs: TaskSpec[];
+  /** 节点 id → 新任务 id */
+  ids: Map<string, string>;
+}
+
+/**
+ * 把若干张图编译成待入库的任务。多张图（工作流批次里每个商品一张）一起查库，不会按商品重复查询。
+ * trustedRefs：图来自服务端保存的工作流快照，里面的上传图已在发布时校验过权限。
+ */
+export async function compileJobs(userId: string, jobs: CompileJob[], opts: { trustedRefs?: boolean } = {}): Promise<CompiledJob[]> {
+  const label = (job: CompileJob, nodeId: string) => job.names?.get(nodeId) ?? `${NODE_META.generate.label}节点`;
+  const resolved = jobs.map((job) => {
+    const pending = new Set(job.plan);
+    return job.plan.map((nodeId) => {
+      const inp = resolveInputs(nodeId, job.nodes, job.edges, job.lk, pending);
+      if (inp.problems.length || !inp.model) throw new CanvasRunError(`${label(job, nodeId)}：${inp.problems[0] ?? "无法运行"}`, nodeId);
+      return { nodeId, inp, model: inp.model };
+    });
+  });
+
+  // 已经有图的参考：校验权限并换成存储 key
+  const fixed = resolved.flat().flatMap(({ inp }) => inp.refs.filter((r): r is ImageRef => "kind" in r));
+  const keys = await resolveReferences(userId, fixed, { trusted: opts.trustedRefs });
+  const lookup = await loadLookup(
+    [...new Set(resolved.flat().flatMap(({ inp }) => (inp.productId ? [inp.productId] : [])))],
+    [...new Set(resolved.flat().flatMap(({ inp }) => (inp.templateId ? [inp.templateId] : [])))],
+    resolved.flat().map(({ model }) => ({ providerId: model.providerId, modelId: model.id })),
+  );
+
+  return jobs.map((job, j) => {
+    const ids = new Map(job.plan.map((id) => [id, randomUUID()]));
+    const byId = new Map(job.nodes.map((n) => [n.id, n]));
+    const specs = resolved[j]!.map(({ nodeId, inp, model }): TaskSpec => {
+      const node = byId.get(nodeId);
+      const data = node?.type === "generate" ? node.data : undefined;
+      let spec: TaskSpec;
+      try {
+        spec = buildSpec(
+          {
+            tool: inp.tool,
+            providerId: model.providerId,
+            modelId: model.id,
+            productId: inp.productId,
+            templateId: inp.templateId,
+            userPrompt: inp.text || undefined,
+            aspectRatio: data?.ratio ?? "1:1",
+            count: data?.count ?? 1,
+          },
+          lookup,
+        );
+      } catch (err) {
+        if (err instanceof AppError) throw new CanvasRunError(`${label(job, nodeId)}：${err.message}`, nodeId);
+        throw err;
+      }
+      const product: TaskRefSlot[] = (spec.input.referenceImageKeys ?? []).map((key) => ({ key, product: true }));
+      const refPlan: TaskRefSlot[] = [
+        ...product,
+        ...inp.refs.map((r): TaskRefSlot => {
+          if ("node" in r) return { task: ids.get(r.node)! };
+          if ("task" in r) return { task: r.task };
+          return r.kind === "result" ? { key: keys.get(r.id)!, resultId: r.id } : { key: keys.get(r.id)!, uploadId: r.id };
+        }),
+      ].slice(0, MAX_REFERENCES);
+      const blocked = refPlan.some((s) => "task" in s);
+      return {
+        ...spec,
+        id: ids.get(nodeId)!,
+        status: blocked ? "blocked" : "queued",
+        input: {
+          ...spec.input,
+          productId: job.rowProductId ?? spec.input.productId,
+          nodeId,
+          refPlan,
+          referenceImageKeys: blocked ? [] : refPlan.map((s) => ("key" in s ? s.key : "")),
+          sig: blocked ? undefined : (inp.sig ?? undefined),
+        },
+      };
+    });
+    return { specs, ids };
+  });
+}
+
 export async function runCanvas(
   userId: string,
   canvasId: string,
@@ -72,27 +189,11 @@ export async function runCanvas(
 ): Promise<CanvasRun> {
   await assertOwnCanvas(userId, canvasId);
   const { nodes, edges } = graph;
-  const db = getDb();
 
   // 只认自己的任务：别人的任务 id 混进来会被当成没跑过
   const taskIds = [...new Set(nodes.flatMap((n) => (n.type === "generate" ? n.data.taskIds : [])))];
   const known = taskIds.length ? await listTasksWhere(and(eq(tasks.userId, userId), inArray(tasks.id, taskIds))) : [];
-  const templateIds = [...new Set(nodes.flatMap((n) => (n.type === "template" && n.data.templateId ? [n.data.templateId] : [])))];
-  const templateRows = templateIds.length
-    ? await db.select({ id: templates.id, tool: templates.tool }).from(templates).where(inArray(templates.id, templateIds))
-    : [];
-  const lk: Lookups = {
-    templates: new Map(templateRows.map((t) => [t.id, { tool: t.tool }])),
-    // 节点上选的模型可能刚在后台添加，缓存里没有就重新读一次
-    models: await listModels(
-      nodes.flatMap((n) => {
-        if (n.type !== "generate" || !n.data.modelKey) return [];
-        const [providerId, modelId] = n.data.modelKey.split("::");
-        return providerId && modelId ? [{ providerId, modelId }] : [];
-      }),
-    ),
-    tasks: new Map(known.map((t) => [t.id, toTaskLike(t)])),
-  };
+  const lk = await graphLookups([graph], known);
 
   const { run: plan, skipped } = planRun(nodes, edges, lk, mode, nodeIds);
   if (plan.length === 0) {
@@ -102,78 +203,21 @@ export async function runCanvas(
     }
     throw new AppError("invalid", mode === "changed" ? "所有生成节点都是最新的" : "没有可以运行的生成节点");
   }
-  const pending = new Set(plan);
-  const resolved = plan.map((nodeId) => {
-    const inp = resolveInputs(nodeId, nodes, edges, lk, pending);
-    if (inp.problems.length || !inp.model) {
-      throw new CanvasRunError(`${NODE_META.generate.label}节点：${inp.problems[0] ?? "无法运行"}`, nodeId);
-    }
-    return { nodeId, inp, model: inp.model };
-  });
+  const [{ specs, ids }] = (await compileJobs(userId, [{ nodes, edges, lk, plan }])) as [CompiledJob];
+  const rows = await enqueueAndRelease(userId, specs, { canvasId });
+  return { runs: plan.map((nodeId) => ({ nodeId, taskId: ids.get(nodeId)! })), skipped, tasks: rows };
+}
 
-  // 已经有图的参考：校验权限并换成存储 key
-  const fixed = resolved.flatMap(({ inp }) => inp.refs.filter((r): r is ImageRef => "kind" in r));
-  const keys = await resolveReferences(userId, fixed);
-  const lookup = await loadLookup(
-    [...new Set(resolved.flatMap(({ inp }) => (inp.productId ? [inp.productId] : [])))],
-    templateIds,
-  );
-
-  const newId = new Map(plan.map((id) => [id, randomUUID()]));
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const specs: TaskSpec[] = resolved.map(({ nodeId, inp, model }) => {
-    const node = byId.get(nodeId);
-    const data = node?.type === "generate" ? node.data : undefined;
-    let spec: TaskSpec;
-    try {
-      spec = buildSpec(
-        {
-          tool: inp.tool,
-          providerId: model.providerId,
-          modelId: model.id,
-          productId: inp.productId,
-          templateId: inp.templateId,
-          userPrompt: inp.text || undefined,
-          aspectRatio: data?.ratio ?? "1:1",
-          count: data?.count ?? 1,
-        },
-        lookup,
-      );
-    } catch (err) {
-      if (err instanceof AppError) throw new CanvasRunError(`${NODE_META.generate.label}节点：${err.message}`, nodeId);
-      throw err;
-    }
-    const product: TaskRefSlot[] = (spec.input.referenceImageKeys ?? []).map((key) => ({ key, product: true }));
-    const refPlan: TaskRefSlot[] = [
-      ...product,
-      ...inp.refs.map((r): TaskRefSlot => {
-        if ("node" in r) return { task: newId.get(r.node)! };
-        if ("task" in r) return { task: r.task };
-        return r.kind === "result" ? { key: keys.get(r.id)!, resultId: r.id } : { key: keys.get(r.id)!, uploadId: r.id };
-      }),
-    ].slice(0, MAX_REFERENCES);
-    const blocked = refPlan.some((s) => "task" in s);
-    return {
-      ...spec,
-      id: newId.get(nodeId)!,
-      status: blocked ? "blocked" : "queued",
-      input: {
-        ...spec.input,
-        nodeId,
-        refPlan,
-        referenceImageKeys: blocked ? [] : refPlan.map((s) => ("key" in s ? s.key : "")),
-        sig: blocked ? undefined : (inp.sig ?? undefined),
-      },
-    };
-  });
-
-  const rows = await db.transaction((tx) => enqueueTasks(tx, userId, specs, { canvasId }));
-  // 上游可能恰好在提交过程中完成，补查一次
+/** 一次性入库（预扣额度），再补查一次 blocked 任务：上游可能恰好在提交过程中完成。 */
+export async function enqueueAndRelease(
+  userId: string,
+  specs: TaskSpec[],
+  opts: { canvasId?: string; batchId?: string; priority?: number },
+): Promise<TaskWithResults[]> {
+  const rows = await getDb().transaction((tx) => enqueueTasks(tx, userId, specs, opts));
   const blockedIds = rows.filter((t) => t.status === "blocked").map((t) => t.id);
   if (blockedIds.length) await releaseBlocked({ ids: blockedIds });
-
-  const fresh = await listTasksWhere(inArray(tasks.id, rows.map((t) => t.id)));
-  return { runs: plan.map((nodeId) => ({ nodeId, taskId: newId.get(nodeId)! })), skipped, tasks: fresh };
+  return listTasksWhere(inArray(tasks.id, rows.map((t) => t.id)));
 }
 
 /**

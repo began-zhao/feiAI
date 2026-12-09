@@ -105,21 +105,38 @@ export const templates = pgTable("templates", {
   createdAt: createdAt(),
 });
 
+/** matrix：商品 × 模板；workflow：商品 × 工作流的输出。 */
+export const batchKind = pgEnum("batch_kind", ["matrix", "workflow"]);
+
+/** 工作流批次保存的快照：之后修改或删除工作流，不影响这个批次的重跑和打包。 */
+export type BatchWorkflow = {
+  id: string;
+  name: string;
+  version: number;
+  graph: CanvasGraph;
+  form: WorkflowFormData;
+  values: Record<string, string | number>;
+};
+
 export const batches = pgTable(
   "batches",
   {
     id: id(),
     userId: uuid("user_id").notNull().references(() => users.id),
     name: text("name").notNull(),
-    tool: toolKind("tool").notNull(),
-    provider: text("provider").notNull(),
-    model: text("model").notNull(),
-    aspectRatio: text("aspect_ratio").notNull(),
-    countPerItem: integer("count_per_item").notNull(),
+    kind: batchKind("kind").notNull().default("matrix"),
+    /** 以下 5 个字段只有模板矩阵批次有；工作流批次每个节点各自决定 */
+    tool: toolKind("tool"),
+    provider: text("provider"),
+    model: text("model"),
+    aspectRatio: text("aspect_ratio"),
+    countPerItem: integer("count_per_item"),
     userPrompt: text("user_prompt"),
-    /** 行（商品）与列（模板）的顺序，审核矩阵按这个顺序展示。 */
+    /** 行（商品）与列（模板）的顺序，审核矩阵按这个顺序展示。工作流批次的列是 workflow.form.outputs。 */
     productIds: jsonb("product_ids").$type<string[]>().notNull(),
-    templateIds: jsonb("template_ids").$type<string[]>().notNull(),
+    templateIds: jsonb("template_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    workflowId: uuid("workflow_id").references(() => workflows.id, { onDelete: "set null" }),
+    workflow: jsonb("workflow").$type<BatchWorkflow>(),
     createdAt: createdAt(),
   },
   (t) => [index("batches_user_idx").on(t.userId, t.createdAt)],
@@ -143,6 +160,37 @@ export const canvases = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("canvases_user_idx").on(t.userId, t.updatedAt)],
+);
+
+/** 工作流的表单：见 @feiai/core/canvas-workflow。 */
+export type WorkflowFormData = {
+  fields: { node: string; key: "text" | "templateId" | "prompt" | "modelKey" | "ratio" | "count"; label: string }[];
+  outputs: { node: string; label: string }[];
+};
+
+/**
+ * 工作流：从画布发布、团队共享的流程（借鉴 InvokeAI 的工作流 + 表单）。
+ * 一个画布最多对应一个工作流，在画布里再次发布会覆盖并升级版本号。
+ */
+export const workflows = pgTable(
+  "workflows",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    canvasId: uuid("canvas_id").references(() => canvases.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    /** 去掉运行记录的图 */
+    graph: jsonb("graph").$type<CanvasGraph>().notNull(),
+    form: jsonb("form").$type<WorkflowFormData>().notNull(),
+    version: integer("version").notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("workflows_canvas_idx").on(t.canvasId).where(sql`${t.canvasId} is not null`),
+    index("workflows_updated_idx").on(t.updatedAt),
+  ],
 );
 
 /** 用户上传的参考图（画布里的图片节点等），和商品图分开存。 */
@@ -203,13 +251,14 @@ export type TaskInput = {
   prompt: string;
   /** 用户自己写的补充描述，用于界面展示。 */
   userPrompt?: string;
+  /** 用到的商品。工作流批次里是这一行的商品（即使这一步只用了上一步的图），方便按 SKU 归档 */
   productId?: string;
   templateId?: string;
   aspectRatio: "1:1" | "3:4" | "9:16" | "16:9";
   count: number;
   referenceImageKeys?: string[];
   seed?: number;
-  /** 画布任务：发起的节点 id */
+  /** 画布 / 工作流任务：发起的节点 id */
   nodeId?: string;
   /**
    * 画布任务的参考图，按顺序。{ task } 是还没出图的上游任务，出图后换成它的第一张结果，
@@ -292,6 +341,8 @@ export type Template = typeof templates.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type Batch = typeof batches.$inferSelect;
 export type Canvas = typeof canvases.$inferSelect;
+export type Workflow = typeof workflows.$inferSelect;
+export type BatchKind = (typeof batchKind.enumValues)[number];
 export type Upload = typeof uploads.$inferSelect;
 export type Result = typeof results.$inferSelect;
 export type Channel = typeof channels.$inferSelect;

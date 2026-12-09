@@ -1,5 +1,5 @@
 /** 节点画布：图结构由前端维护，这里负责按用户隔离的增删改查。 */
-import { and, canvases, desc, eq, getDb, sql, tasks, type Canvas, type CanvasGraph } from "@feiai/db";
+import { and, canvases, desc, eq, getDb, sql, type Canvas, type CanvasGraph } from "@feiai/db";
 import { AppError } from "./tasks";
 
 export const EMPTY_GRAPH: CanvasGraph = { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
@@ -9,6 +9,8 @@ export interface CanvasSummary {
   name: string;
   nodes: number;
   tasks: number;
+  /** 发布成工作流后的版本号 */
+  workflowVersion: number | null;
   updatedAt: Date;
 }
 
@@ -18,7 +20,9 @@ export async function listCanvases(userId: string): Promise<CanvasSummary[]> {
       id: canvases.id,
       name: canvases.name,
       nodes: sql<number>`jsonb_array_length(${canvases.graph}->'nodes')`.mapWith(Number),
-      tasks: sql<number>`(select count(*) from ${tasks} where ${tasks.canvasId} = ${canvases.id})`.mapWith(Number),
+      // drizzle 在 select 里渲染列名时不带表名，子查询里必须手写限定名，否则 id 会被解析成子查询自己的列
+      tasks: sql<number>`(select count(*) from tasks t where t.canvas_id = "canvases"."id")`.mapWith(Number),
+      workflowVersion: sql<number | null>`(select w.version from workflows w where w.canvas_id = "canvases"."id")`,
       updatedAt: canvases.updatedAt,
     })
     .from(canvases)

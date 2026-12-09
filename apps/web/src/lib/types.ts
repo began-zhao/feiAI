@@ -58,15 +58,16 @@ export interface ModelView {
   supportsReference: boolean;
 }
 
+export type BatchKind = "matrix" | "workflow";
+
 export interface BatchSummaryView {
   id: string;
   name: string;
-  tool: string;
-  model: string;
-  aspectRatio: string;
-  countPerItem: number;
+  kind: BatchKind;
+  /** 一行说明，例如「白底图 · 3 个商品 × 2 个模板 × 2 张 · 1:1」 */
+  summary: string;
   products: number;
-  templates: number;
+  /** 矩阵格数（商品 × 列） */
   cells: number;
   succeeded: number;
   failed: number;
@@ -82,19 +83,48 @@ export interface CellView {
   kept: ResultView[];
 }
 
+/** 审核矩阵的一列：模板，或工作流的一个输出。 */
+export interface ColumnView {
+  id: string;
+  name: string;
+  swatch: [string, string] | null;
+  ratio: string;
+  count: number;
+}
+
 export interface BatchDetailView {
   id: string;
   name: string;
-  tool: string;
-  model: string;
-  aspectRatio: string;
-  countPerItem: number;
-  userPrompt: string | null;
+  kind: BatchKind;
+  /** 标题下的说明 */
+  summary: string;
+  /** 工作流批次：用了哪个工作流（已删除时 id 为 null），以及填的参数 */
+  workflow: { id: string | null; name: string; version: number; params: { label: string; value: string }[] } | null;
   createdAt: string;
   products: ProductView[];
-  templates: TemplateView[];
-  /** key 为 `${productId}|${templateId}` */
+  columns: ColumnView[];
+  /** key 为 `${productId}|${columnId}` */
   cells: Record<string, CellView>;
+}
+
+export interface WorkflowFieldView {
+  node: string;
+  key: "text" | "templateId" | "prompt" | "modelKey" | "ratio" | "count";
+  label: string;
+}
+
+export interface WorkflowView {
+  id: string;
+  name: string;
+  description: string;
+  version: number;
+  author: string;
+  mine: boolean;
+  /** 来源画布，只有发布者能看到 */
+  canvasId: string | null;
+  graph: { nodes: unknown[]; edges: unknown[] };
+  form: { fields: WorkflowFieldView[]; outputs: { node: string; label: string }[] };
+  updatedAt: string;
 }
 
 export interface AssetView {

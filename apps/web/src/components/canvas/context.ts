@@ -33,6 +33,14 @@ export interface CanvasContextValue {
   preview: (url: string, title: string) => void;
   /** 把一张生成结果拆成单独的图片节点，方便不同分支用不同的图 */
   detachResult: (nodeId: string, result: { id: string; url: string }) => void;
+  /** 节点在工作流里的角色（批量输入、输出、可调参数），节点上方显示一个标签 */
+  roleOf: (nodeId: string) => NodeRole | null;
+}
+
+export interface NodeRole {
+  tone: "input" | "output" | "field";
+  label: string;
+  hint: string;
 }
 
 export const CanvasContext = createContext<CanvasContextValue | null>(null);

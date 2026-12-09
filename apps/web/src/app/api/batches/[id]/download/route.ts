@@ -23,7 +23,7 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   if (files.length === 0) throw new HttpError(400, "还没有勾选任何图片");
   return exportZipResponse(
     batch.name,
-    files.map((f) => ({ id: f.id, storageKey: f.storageKey, folder: f.sku, base: f.templateName })),
+    files.map((f) => ({ id: f.id, storageKey: f.storageKey, folder: f.sku, base: f.columnName })),
     opts,
   );
 });

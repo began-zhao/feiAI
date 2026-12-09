@@ -49,6 +49,9 @@ import {
   type RunMode,
 } from "./graph";
 import { nodeTypes } from "./nodes";
+import { WorkflowPanel, type PublishedWorkflow, type WorkflowDraft } from "./workflow-panel";
+import { graphKey, initialForm, type WorkflowForm } from "@feiai/core/canvas-workflow";
+import type { NodeRole } from "./context";
 
 export interface CanvasEditorProps {
   canvas: { id: string; name: string; graph: { nodes: unknown[]; edges: unknown[]; viewport?: Viewport } };
@@ -56,6 +59,8 @@ export interface CanvasEditorProps {
   templates: TemplateView[];
   models: ModelView[];
   presets: ExportPresetView[];
+  /** 这个画布发布过的工作流 */
+  workflow: { id: string; name: string; description: string; version: number; form: WorkflowForm; graph: { nodes: unknown[]; edges: unknown[] } } | null;
 }
 
 const ICONS: Record<NodeKind, IconName> = {
@@ -145,7 +150,7 @@ export function CanvasEditor(props: CanvasEditorProps) {
 
 type SaveState = "saved" | "dirty" | "saving" | "error";
 
-function Editor({ canvas, products, templates, models, presets }: CanvasEditorProps) {
+function Editor({ canvas, products, templates, models, presets, workflow }: CanvasEditorProps) {
   const router = useRouter();
   const rf = useReactFlow<FlowNode, Edge>();
   const wrapper = useRef<HTMLDivElement>(null);
@@ -164,6 +169,19 @@ function Editor({ canvas, products, templates, models, presets }: CanvasEditorPr
   const [menu, setMenu] = useState<Menu | null>(null);
   const [forceOpen, setForceOpen] = useState(false);
   const exportForm = useRef<HTMLFormElement>(null);
+  const [published, setPublished] = useState<PublishedWorkflow | null>(() =>
+    workflow
+      ? {
+          id: workflow.id,
+          name: workflow.name,
+          description: workflow.description,
+          version: workflow.version,
+          form: workflow.form,
+          key: graphKey(workflow.graph as ReturnType<typeof toGraph>),
+        }
+      : null,
+  );
+  const [panel, setPanel] = useState<{ draft: WorkflowDraft; busy: boolean; error: string | null; done: boolean } | null>(null);
 
   // 回调里需要最新的值，用 ref 避免闭包拿到旧数据
   const nodesRef = useRef(nodes);
@@ -631,6 +649,60 @@ function Editor({ canvas, products, templates, models, presets }: CanvasEditorPr
     setTimeout(() => rf.fitView({ padding: 0.2, duration: 300 }), 50);
   }
 
+  // ---------- 发布为工作流 ----------
+  const graphNow = useMemo(() => toGraph(nodes, edges), [nodes, edges]);
+  const dirty = !!published && graphKey(graphNow) !== published.key;
+
+  function openPanel() {
+    setMenu(null);
+    setForceOpen(false);
+    const g = toGraph(nodesRef.current, edgesRef.current);
+    setPanel({
+      draft: {
+        name: published?.name ?? name,
+        description: published?.description ?? "",
+        form: initialForm(g, published?.form ?? null, (id) => templateById.get(id)?.name),
+      },
+      busy: false,
+      error: null,
+      done: false,
+    });
+  }
+
+  async function publish() {
+    if (!panel) return;
+    const g = toGraph(nodesRef.current, edgesRef.current);
+    setPanel({ ...panel, busy: true, error: null, done: false });
+    const { draft } = panel;
+    const res = await api<{ id: string; version: number }>(`/api/canvases/${canvas.id}/workflow`, {
+      body: { name: draft.name, description: draft.description, graph: g, form: draft.form },
+    });
+    if (!res.ok) {
+      setPanel((p) => p && { ...p, busy: false, error: res.error });
+      const nodeId = res.body?.nodeId;
+      if (typeof nodeId === "string") focusNode(nodeId);
+      return;
+    }
+    setPublished({ id: res.data.id, version: res.data.version, name: draft.name.trim(), description: draft.description.trim(), form: draft.form, key: graphKey(g) });
+    setPanel((p) => p && { ...p, busy: false, done: true });
+  }
+
+  const roleForm = panel?.draft.form ?? published?.form ?? null;
+  const roleOf = useCallback(
+    (id: string): NodeRole | null => {
+      if (!roleForm) return null;
+      const node = nodesRef.current.find((n) => n.id === id);
+      if (node?.type === "product") return { tone: "input", label: "批量输入", hint: "批量生产时换成选中的每个商品" };
+      const out = roleForm.outputs.find((o) => o.node === id);
+      if (out) return { tone: "output", label: `输出 · ${out.label}`, hint: "结果进入审核矩阵的这一列" };
+      const fields = roleForm.fields.filter((f) => f.node === id);
+      if (fields.length) return { tone: "field", label: `可调 · ${fields.map((f) => f.label).join("、")}`, hint: "批量时可以修改" };
+      return null;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [roleForm, nodes],
+  );
+
   const ctx: CanvasContextValue = {
     products,
     productById,
@@ -649,6 +721,7 @@ function Editor({ canvas, products, templates, models, presets }: CanvasEditorPr
     uploadImage,
     preview: (url, title) => setPreviewing({ url, title }),
     detachResult,
+    roleOf,
   };
 
   const saveLabel = { saved: "已保存", dirty: "有修改", saving: "保存中…", error: "保存失败" }[saveState];
@@ -749,6 +822,20 @@ function Editor({ canvas, products, templates, models, presets }: CanvasEditorPr
             </button>
           </div>
           <div className="flex-1" />
+          <button
+            type="button"
+            onClick={() => (panel ? setPanel(null) : openPanel())}
+            aria-expanded={!!panel}
+            aria-label={published ? `工作流 v${published.version}${dirty ? "（有未发布的修改）" : ""}` : "发布为工作流"}
+            title={published ? "更新工作流，或查看它的输出和可调参数" : "把这个画布发布成工作流，交给批量生产"}
+            className={`pointer-events-auto relative inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-[13px] shadow-float backdrop-blur transition-colors ${
+              panel ? "border-accent bg-accent-soft text-fg" : "border-border bg-panel/95 text-fg-btn hover:bg-hover"
+            }`}
+          >
+            <Icon name="columns" size={15} />
+            <span className="max-sm:hidden">{published ? `工作流 v${published.version}` : "发布为工作流"}</span>
+            {dirty && <span aria-hidden className="absolute top-1.5 right-1.5 size-2 rounded-full bg-accent" />}
+          </button>
           <div className="pointer-events-auto relative flex h-10 items-stretch overflow-visible rounded-xl bg-accent text-accent-fg shadow-float">
             <button
               type="button"
@@ -893,6 +980,24 @@ function Editor({ canvas, products, templates, models, presets }: CanvasEditorPr
           <div role="status" className="fade-in absolute top-16 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-border bg-panel px-3.5 py-2 text-xs shadow-float">
             {notice}
           </div>
+        )}
+
+        {panel && (
+          <WorkflowPanel
+            graph={graphNow}
+            lookups={lookups}
+            templateById={templateById}
+            draft={panel.draft}
+            onChange={(draft) => setPanel((p) => p && { ...p, draft, done: false, error: null })}
+            published={published}
+            dirty={dirty}
+            busy={panel.busy}
+            error={panel.error}
+            done={panel.done}
+            onPublish={() => void publish()}
+            onClose={() => setPanel(null)}
+            onLocate={focusNode}
+          />
         )}
       </div>
 

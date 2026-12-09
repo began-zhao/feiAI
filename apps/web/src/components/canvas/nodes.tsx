@@ -39,25 +39,39 @@ const fieldCls =
 // ---------- 外壳 ----------
 
 function Shell({
+  id,
   kind,
   selected,
   status,
   width = 248,
   children,
 }: {
+  id: string;
   kind: NodeKind;
   selected: boolean;
   status?: React.ReactNode;
   width?: number;
   children: React.ReactNode;
 }) {
+  const role = useCanvas().roleOf(id);
   return (
     <div
       style={{ width }}
-      className={`rounded-xl border bg-panel text-fg shadow-[0_6px_20px_rgb(0_0_0/0.18)] transition-[border-color,box-shadow] ${
+      className={`relative rounded-xl border bg-panel text-fg shadow-[0_6px_20px_rgb(0_0_0/0.18)] transition-[border-color,box-shadow] ${
         selected ? "border-accent shadow-[0_0_0_1px_var(--accent)]" : "border-border"
       }`}
     >
+      {role && (
+        <span
+          title={role.hint}
+          className={`absolute -top-[22px] left-1 inline-flex h-[18px] max-w-[calc(100%-8px)] items-center gap-1 truncate rounded-md px-1.5 text-[10.5px] font-medium ${
+            role.tone === "output" ? "bg-accent text-accent-fg" : "border border-border bg-panel text-fg-2"
+          }`}
+        >
+          <Icon name={role.tone === "output" ? "columns" : role.tone === "input" ? "package" : "sliders"} size={10} strokeWidth={2.2} />
+          {role.label}
+        </span>
+      )}
       <div className="flex h-9 items-center gap-2 border-b border-line px-3">
         <Icon name={ICONS[kind]} size={14} className="text-fg-2" />
         <span className="text-[12.5px] font-medium">{NODE_META[kind].label}</span>
@@ -92,7 +106,7 @@ export const ProductNode = memo(function ProductNode({ id, data, selected }: Nod
   const d = data as ProductNodeData;
   const p = d.productId ? productById.get(d.productId) : undefined;
   return (
-    <Shell kind="product" selected={selected}>
+    <Shell id={id} kind="product" selected={selected}>
       <select
         aria-label="选择商品"
         value={d.productId ?? ""}
@@ -134,7 +148,7 @@ export const TemplateNode = memo(function TemplateNode({ id, data, selected }: N
   const d = data as TemplateNodeData;
   const t = d.templateId ? templateById.get(d.templateId) : undefined;
   return (
-    <Shell
+    <Shell id={id}
       kind="template"
       selected={selected}
       status={t && <span className="text-[11px] text-fg-3">{TOOL_LABEL[t.tool as keyof typeof TOOL_LABEL] ?? t.tool}</span>}
@@ -175,7 +189,7 @@ export const PromptNode = memo(function PromptNode({ id, data, selected }: NodeP
   const { update } = useCanvas();
   const d = data as PromptNodeData;
   return (
-    <Shell kind="prompt" selected={selected} status={<span className="text-[11px] text-fg-3 tabular-nums">{d.text.length}/2000</span>}>
+    <Shell id={id} kind="prompt" selected={selected} status={<span className="text-[11px] text-fg-3 tabular-nums">{d.text.length}/2000</span>}>
       <textarea
         aria-label="提示词"
         value={d.text}
@@ -213,7 +227,7 @@ export const ImageNode = memo(function ImageNode({ id, data, selected }: NodePro
   }
 
   return (
-    <Shell
+    <Shell id={id}
       kind="image"
       selected={selected}
       status={d.ref && <span className="text-[11px] text-fg-3">{d.ref.kind === "upload" ? "上传" : "作品库"}</span>}
@@ -328,7 +342,7 @@ export const GenerateNode = memo(function GenerateNode({ id, data, selected }: N
     ) : null;
 
   return (
-    <Shell kind="generate" selected={selected} status={status} width={288}>
+    <Shell id={id} kind="generate" selected={selected} status={status} width={288}>
       <div className="-mt-0.5 flex flex-col">
         <In port="product" filled={!!info.productId}>
           {info.productId ? productById.get(info.productId)?.sku : ""}
@@ -476,7 +490,7 @@ export const ExportNode = memo(function ExportNode({ id, selected }: NodeProps<F
   const { exportCount, openExport } = useCanvas();
   const n = exportCount(id);
   return (
-    <Shell kind="export" selected={selected} width={220}>
+    <Shell id={id} kind="export" selected={selected} width={220}>
       <In port="image" filled={n > 0}>
         {n ? `${n} 张` : ""}
       </In>

@@ -18,3 +18,4 @@ export * from "./canvases";
 export * from "./uploads";
 export * from "./validation";
 export * from "./canvas/run";
+export * from "./workflows";

@@ -193,8 +193,13 @@ export async function enqueueTasks(
 
 /**
  * 把参考图引用换成存储 key。作品库的结果团队内可见，可以直接引用；上传的图只能用自己的。
+ * trusted：引用来自服务端保存的工作流（发布时已经按发布者校验过），不再按当前用户限制上传图。
  */
-export async function resolveReferences(userId: string, refs: ReferenceRef[]): Promise<Map<string, string>> {
+export async function resolveReferences(
+  userId: string,
+  refs: ReferenceRef[],
+  opts: { trusted?: boolean } = {},
+): Promise<Map<string, string>> {
   const db = getDb();
   const resultIds = [...new Set(refs.filter((r) => r.kind === "result").map((r) => r.id))];
   const uploadIds = [...new Set(refs.filter((r) => r.kind === "upload").map((r) => r.id))];
@@ -206,7 +211,7 @@ export async function resolveReferences(userId: string, refs: ReferenceRef[]): P
       ? db
           .select({ id: uploads.id, key: uploads.storageKey })
           .from(uploads)
-          .where(and(inArray(uploads.id, uploadIds), eq(uploads.userId, userId)))
+          .where(opts.trusted ? inArray(uploads.id, uploadIds) : and(inArray(uploads.id, uploadIds), eq(uploads.userId, userId)))
       : [],
   ]);
   const keys = new Map<string, string>();
