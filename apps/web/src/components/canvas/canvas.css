@@ -1,0 +1,94 @@
+/* 节点画布：把 React Flow 的变量映射到 Graphite Studio 的颜色 token，深浅色自动跟随 */
+.feiai-flow {
+  --port-product: #ff7a2f;
+  --port-template: #a78bfa;
+  --port-text: #60a5fa;
+  --port-image: #34d399;
+  --port-video: #f472b6;
+}
+[data-theme="light"] .feiai-flow {
+  --port-template: #7c5cf0;
+  --port-text: #2f7fe0;
+  --port-image: #1fa874;
+  --port-video: #d6337f;
+}
+
+.feiai-flow .react-flow {
+  --xy-background-color: var(--canvas);
+  --xy-background-pattern-color: var(--border);
+  --xy-edge-stroke: var(--fg-3);
+  --xy-edge-stroke-width: 1.6;
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-connectionline-stroke-width: 1.6;
+  --xy-minimap-background-color: var(--panel);
+  --xy-minimap-mask-background-color: rgb(0 0 0 / 0.35);
+  --xy-minimap-node-background-color: var(--chip);
+  --xy-controls-button-background-color: var(--panel);
+  --xy-controls-button-background-color-hover: var(--hover);
+  --xy-controls-button-color: var(--fg-2);
+  --xy-controls-button-color-hover: var(--fg);
+  --xy-controls-button-border-color: var(--line);
+  --xy-controls-box-shadow: var(--shadow);
+  --xy-selection-background-color: color-mix(in srgb, var(--accent) 10%, transparent);
+  --xy-selection-border: 1px dashed var(--accent);
+  --xy-node-boxshadow-selected: none;
+}
+[data-theme="light"] .feiai-flow .react-flow {
+  --xy-minimap-mask-background-color: rgb(16 18 24 / 0.08);
+}
+
+.feiai-flow .react-flow__controls {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  margin: 12px;
+}
+.feiai-flow .react-flow__minimap {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  margin: 12px;
+}
+
+/* 自定义节点自带外壳，去掉默认节点样式 */
+.feiai-flow .react-flow__node {
+  border-radius: 12px;
+}
+
+/* 端口：按类型着色，放大命中区域 */
+.feiai-flow .feiai-handle {
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--panel);
+  background: var(--port-image);
+  transition: transform 120ms ease;
+}
+.feiai-flow .feiai-handle:hover,
+.feiai-flow .react-flow__handle.connectingto {
+  transform: translate(-50%, -50%) scale(1.35);
+}
+.feiai-flow .react-flow__handle-right.feiai-handle:hover {
+  transform: translate(50%, -50%) scale(1.35);
+}
+.feiai-flow .react-flow__handle.connectionindicator:not(.valid) {
+  cursor: crosshair;
+}
+.feiai-flow .feiai-port-product { background: var(--port-product); }
+.feiai-flow .feiai-port-template { background: var(--port-template); }
+.feiai-flow .feiai-port-text { background: var(--port-text); }
+.feiai-flow .feiai-port-image { background: var(--port-image); }
+.feiai-flow .feiai-port-video { background: var(--port-video); }
+
+/* 连线颜色和端口类型一致，选中时用强调色 */
+.feiai-flow .feiai-edge-product path { stroke: var(--port-product); }
+.feiai-flow .feiai-edge-template path { stroke: var(--port-template); }
+.feiai-flow .feiai-edge-text path { stroke: var(--port-text); }
+.feiai-flow .feiai-edge-image path { stroke: var(--port-image); }
+.feiai-flow .feiai-edge-video path { stroke: var(--port-video); }
+.feiai-flow .react-flow__edge path { stroke-opacity: 0.75; }
+.feiai-flow .react-flow__edge.selected path,
+.feiai-flow .react-flow__edge:hover path {
+  stroke-opacity: 1;
+  stroke-width: 2.4;
+}

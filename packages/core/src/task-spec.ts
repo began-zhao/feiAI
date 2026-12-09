@@ -1,0 +1,134 @@
+/**
+ * 任务参数校验和提示词拼装（纯函数，不访问数据库）。
+ * 服务端提交任务时用它，演示站的模拟服务端也用它，保证校验、提示词和额度一致。
+ */
+import type { Product, TaskInput, TaskStatus, Template, ToolKind } from "@feiai/db";
+import { buildPrompt } from "./prompt";
+import type { ModelOption } from "./providers/registry";
+import { taskCost } from "./shared";
+
+export class AppError extends Error {
+  constructor(
+    readonly code: "insufficient_credits" | "not_found" | "invalid",
+    message: string,
+  ) {
+    super(message);
+    this.name = "AppError";
+  }
+}
+
+export interface TaskSpecArgs {
+  tool: ToolKind;
+  providerId: string;
+  modelId: string;
+  productId?: string;
+  templateId?: string;
+  userPrompt?: string;
+  aspectRatio: TaskInput["aspectRatio"];
+  count: number;
+  seed?: number;
+  /** 额外的参考图存储 key（已校验过权限），排在商品图后面。 */
+  referenceKeys?: string[];
+  /** 图生视频：时长（秒）、是否配音。首帧是 referenceKeys 的第一张，没有时用商品原图 */
+  duration?: number;
+  audio?: boolean;
+  /** 画布：首帧由连进来的节点提供（可能还没出图），这里不要求有首帧 */
+  linkedFrame?: boolean;
+}
+
+/** 图生视频可选的时长（秒）和单次最多条数。 */
+export const VIDEO_DURATIONS = [5, 10] as const;
+export const MAX_VIDEO_COUNT = 2;
+
+/** 画布里连到生成节点的图片：作品库里的结果，或者用户上传的图。 */
+export interface ReferenceRef {
+  kind: "result" | "upload";
+  id: string;
+}
+
+/** 商品图 + 最多 4 张连进来的参考图。 */
+export const MAX_REFERENCES = 5;
+
+export interface CreateTaskArgs extends TaskSpecArgs {
+  userId: string;
+}
+
+/** 准备好、但还没入库的任务。 */
+export interface TaskSpec {
+  /** 画布需要提前知道 id（下游任务要引用它） */
+  id?: string;
+  status?: Extract<TaskStatus, "queued" | "blocked">;
+  tool: ToolKind;
+  provider: string;
+  model: string;
+  input: TaskInput;
+  cost: number;
+}
+
+export type Lookup = { products: Map<string, Product>; templates: Map<string, Template>; models: ModelOption[] };
+
+export function buildSpec(args: TaskSpecArgs, lookup: Lookup): TaskSpec {
+  const model = lookup.models.find((m) => m.providerId === args.providerId && m.id === args.modelId);
+  if (!model) throw new AppError("invalid", "模型不可用，请检查供应商配置");
+  if (!model.tools.includes(args.tool)) throw new AppError("invalid", "该模型不支持这个工具");
+
+  const product = args.productId ? lookup.products.get(args.productId) : undefined;
+  if (args.productId && !product) throw new AppError("not_found", "商品不存在");
+  const template = args.templateId ? lookup.templates.get(args.templateId) : undefined;
+  if (args.templateId && !template) throw new AppError("not_found", "模板不存在");
+  if (template && template.tool !== args.tool) throw new AppError("invalid", "模板和工具不匹配");
+
+  const prompt = buildPrompt({ tool: args.tool, template, product, userPrompt: args.userPrompt });
+  if (!prompt) throw new AppError("invalid", "请填写描述，或选择商品和模板");
+
+  if (args.tool === "video") return buildVideoSpec(args, model, product, template, prompt);
+
+  const productKey = product?.cutoutImageKey ?? product?.originalImageKey;
+  const extra = args.referenceKeys ?? [];
+  if (extra.length && !model.supportsReference) throw new AppError("invalid", "该模型不支持参考图");
+  const refKeys = [...(productKey && model.supportsReference ? [productKey] : []), ...extra].slice(0, MAX_REFERENCES);
+  return {
+    tool: args.tool,
+    provider: args.providerId,
+    model: args.modelId,
+    cost: taskCost(model, args.tool, args.count),
+    input: {
+      prompt,
+      userPrompt: args.userPrompt?.trim() || undefined,
+      productId: product?.id,
+      templateId: template?.id,
+      aspectRatio: args.aspectRatio,
+      count: args.count,
+      seed: args.seed,
+      referenceImageKeys: refKeys,
+    },
+  };
+}
+
+function buildVideoSpec(args: TaskSpecArgs, model: ModelOption, product: Product | undefined, template: Template | undefined, prompt: string): TaskSpec {
+  const duration = args.duration ?? 5;
+  if (!(VIDEO_DURATIONS as readonly number[]).includes(duration)) throw new AppError("invalid", "视频时长只能是 5 秒或 10 秒");
+  if (args.count > MAX_VIDEO_COUNT) throw new AppError("invalid", `一次最多生成 ${MAX_VIDEO_COUNT} 条视频`);
+  // 首帧：指定的图（作品库里的场景图、上传的图），否则用商品原图（没有原图时用抠图，铺白底）
+  const frame = args.referenceKeys?.[0] ?? product?.originalImageKey ?? product?.cutoutImageKey;
+  if (!frame && !args.linkedFrame) throw new AppError("invalid", "请选择首帧图片");
+  return {
+    tool: "video",
+    provider: args.providerId,
+    model: args.modelId,
+    cost: taskCost(model, "video", args.count, duration),
+    input: {
+      prompt,
+      userPrompt: args.userPrompt?.trim() || undefined,
+      productId: product?.id,
+      templateId: template?.id,
+      aspectRatio: args.aspectRatio,
+      count: args.count,
+      seed: args.seed,
+      duration,
+      audio: args.audio ?? false,
+      referenceImageKeys: frame ? [frame] : [],
+    },
+  };
+}
+

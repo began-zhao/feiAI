@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>feiAI · 电商 AI 创作平台（演示）</title>
+    <meta name="description" content="feiAI 是面向电商团队内部使用的开源 AI 创作平台。这是在线演示，结果来自预置的示例数据。" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <script>
+      // 主题和正式版一样记在 cookie 里，在页面渲染之前设置，避免闪烁
+      if (/(?:^|; )theme=light/.test(document.cookie)) document.documentElement.dataset.theme = "light";
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

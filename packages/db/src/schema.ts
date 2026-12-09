@@ -1,0 +1,380 @@
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+export const userRole = pgEnum("user_role", ["admin", "member"]);
+/** blocked：画布里等上游节点出图，上游成功后转为 queued，失败则跟着失败并退额度。 */
+export const taskStatus = pgEnum("task_status", ["blocked", "queued", "running", "succeeded", "failed", "canceled"]);
+export const creditReason = pgEnum("credit_reason", ["grant", "reserve", "refund", "adjust"]);
+/** 工作台里的工具，对应左侧工具格。 */
+export const toolKind = pgEnum("tool_kind", ["scene", "white_bg", "model", "video", "copy", "free"]);
+export const resultType = pgEnum("result_type", ["image", "video", "text"]);
+
+export const departments = pgTable("departments", {
+  id: id(),
+  name: text("name").notNull(),
+  createdAt: createdAt(),
+});
+
+export const users = pgTable(
+  "users",
+  {
+    id: id(),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    role: userRole("role").notNull().default("member"),
+    departmentId: uuid("department_id").references(() => departments.id),
+    /** 可用额度（点）。每次变动都必须同时写一条 credit_ledger。 */
+    creditBalance: integer("credit_balance").notNull().default(0),
+    /** scrypt 哈希，格式见 packages/core/src/auth.ts。为空表示还不能登录。 */
+    passwordHash: text("password_hash"),
+    disabled: boolean("disabled").notNull().default(false),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("users_email_idx").on(t.email)],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    /** 会话 token 的 SHA-256。数据库泄露也拿不到可用的 token。 */
+    id: text("id").primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+export const creditLedger = pgTable(
+  "credit_ledger",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    delta: integer("delta").notNull(),
+    reason: creditReason("reason").notNull(),
+    taskId: uuid("task_id"),
+    note: text("note"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("credit_ledger_user_idx").on(t.userId, t.createdAt)],
+);
+
+export const products = pgTable(
+  "products",
+  {
+    id: id(),
+    sku: text("sku").notNull(),
+    name: text("name").notNull(),
+    category: text("category"),
+    sellingPoints: jsonb("selling_points").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** 存储里的 key，不是 URL。 */
+    originalImageKey: text("original_image_key"),
+    cutoutImageKey: text("cutout_image_key"),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("products_sku_idx").on(t.sku)],
+);
+
+export const templates = pgTable("templates", {
+  id: id(),
+  tool: toolKind("tool").notNull(),
+  name: text("name").notNull(),
+  /** 场景描述，会和商品信息、用户补充描述拼成最终提示词。 */
+  prompt: text("prompt").notNull(),
+  /** 占位色，用来在没有封面图时画缩略图。 */
+  swatch: text("swatch"),
+  coverKey: text("cover_key"),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: createdAt(),
+});
+
+/** matrix：商品 × 模板；workflow：商品 × 工作流的输出。 */
+export const batchKind = pgEnum("batch_kind", ["matrix", "workflow"]);
+
+/** 工作流批次保存的快照：之后修改或删除工作流，不影响这个批次的重跑和打包。 */
+export type BatchWorkflow = {
+  id: string;
+  name: string;
+  version: number;
+  graph: CanvasGraph;
+  form: WorkflowFormData;
+  values: Record<string, string | number>;
+};
+
+export const batches = pgTable(
+  "batches",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    name: text("name").notNull(),
+    kind: batchKind("kind").notNull().default("matrix"),
+    /** 以下 5 个字段只有模板矩阵批次有；工作流批次每个节点各自决定 */
+    tool: toolKind("tool"),
+    provider: text("provider"),
+    model: text("model"),
+    aspectRatio: text("aspect_ratio"),
+    countPerItem: integer("count_per_item"),
+    userPrompt: text("user_prompt"),
+    /** 行（商品）与列（模板）的顺序，审核矩阵按这个顺序展示。工作流批次的列是 workflow.form.outputs。 */
+    productIds: jsonb("product_ids").$type<string[]>().notNull(),
+    templateIds: jsonb("template_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    workflowId: uuid("workflow_id").references(() => workflows.id, { onDelete: "set null" }),
+    workflow: jsonb("workflow").$type<BatchWorkflow>(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("batches_user_idx").on(t.userId, t.createdAt)],
+);
+
+/** 画布的图结构，由前端定义，后端只做大小和基本形状校验后原样保存。 */
+export type CanvasGraph = {
+  nodes: { id: string; type: string; position: { x: number; y: number }; data: Record<string, unknown> }[];
+  edges: { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }[];
+  viewport?: { x: number; y: number; zoom: number };
+};
+
+export const canvases = pgTable(
+  "canvases",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    name: text("name").notNull(),
+    graph: jsonb("graph").$type<CanvasGraph>().notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("canvases_user_idx").on(t.userId, t.updatedAt)],
+);
+
+/** 工作流的表单：见 @feiai/core/canvas-workflow。 */
+export type WorkflowFormData = {
+  fields: { node: string; key: "text" | "templateId" | "prompt" | "modelKey" | "ratio" | "count" | "duration"; label: string }[];
+  outputs: { node: string; label: string }[];
+};
+
+/**
+ * 工作流：从画布发布、团队共享的流程（借鉴 InvokeAI 的工作流 + 表单）。
+ * 一个画布最多对应一个工作流，在画布里再次发布会覆盖并升级版本号。
+ */
+export const workflows = pgTable(
+  "workflows",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    canvasId: uuid("canvas_id").references(() => canvases.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    /** 去掉运行记录的图 */
+    graph: jsonb("graph").$type<CanvasGraph>().notNull(),
+    form: jsonb("form").$type<WorkflowFormData>().notNull(),
+    version: integer("version").notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("workflows_canvas_idx").on(t.canvasId).where(sql`${t.canvasId} is not null`),
+    index("workflows_updated_idx").on(t.updatedAt),
+  ],
+);
+
+/** 排版文档，结构见 packages/core/src/layout/doc.ts（db 包不依赖 core，这里只写外形）。 */
+export type LayoutDocData = { v: 1; width: number; height: number; [key: string]: unknown };
+/** 编辑器里预览用的示例：哪个商品、哪张图当主图。 */
+export type LayoutSample = { productId?: string; resultId?: string };
+
+/** 排版模板：团队共享，创建者和管理员可以修改、删除，其他人可以复制一份再改。 */
+export const layouts = pgTable(
+  "layouts",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    name: text("name").notNull(),
+    doc: jsonb("doc").$type<LayoutDocData>().notNull(),
+    sample: jsonb("sample").$type<LayoutSample>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("layouts_updated_idx").on(t.updatedAt)],
+);
+
+/** 用户上传的参考图（画布里的图片节点等），和商品图分开存。 */
+export const uploads = pgTable("uploads", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  storageKey: text("storage_key").notNull(),
+  mime: text("mime").notNull(),
+  width: integer("width"),
+  height: integer("height"),
+  createdAt: createdAt(),
+});
+
+/** 模型渠道的调用协议，对应 packages/core/src/providers/protocols 里的实现。 */
+export const providerProtocol = pgEnum("provider_protocol", ["ark", "openai-images", "openai-chat-image", "dashscope"]);
+
+/**
+ * 模型渠道：管理员在后台配置的一个服务地址 + API Key（借鉴 infinite-canvas 的渠道设计）。
+ * 同一个协议可以配多个渠道，比如官方接口和公司内部的 new-api 网关。Key 用 FEIAI_SECRET 加密保存。
+ */
+export const channels = pgTable("channels", {
+  id: id(),
+  name: text("name").notNull(),
+  protocol: providerProtocol("protocol").notNull(),
+  baseUrl: text("base_url").notNull(),
+  apiKeyEnc: text("api_key_enc"),
+  /** Key 的末 4 位，界面上用来辨认 */
+  apiKeyHint: text("api_key_hint"),
+  enabled: boolean("enabled").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 渠道下的模型：价格、能用在哪些工具、是否支持参考图都由管理员设置。 */
+export const channelModels = pgTable(
+  "channel_models",
+  {
+    id: id(),
+    channelId: uuid("channel_id")
+      .notNull()
+      .references(() => channels.id, { onDelete: "cascade" }),
+    /** 调用时传给供应商的模型名 */
+    model: text("model").notNull(),
+    /** 界面上显示的名字 */
+    name: text("name").notNull(),
+    tools: toolKind("tools").array().notNull(),
+    /** 每张图的额度；视频模型是每秒的额度 */
+    creditsPerImage: integer("credits_per_image").notNull(),
+    supportsReference: boolean("supports_reference").notNull().default(true),
+    enabled: boolean("enabled").notNull().default(true),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("channel_models_unique").on(t.channelId, t.model)],
+);
+
+export type TaskInput = {
+  prompt: string;
+  /** 用户自己写的补充描述，用于界面展示。 */
+  userPrompt?: string;
+  /** 用到的商品。工作流批次里是这一行的商品（即使这一步只用了上一步的图），方便按 SKU 归档 */
+  productId?: string;
+  templateId?: string;
+  aspectRatio: "1:1" | "3:4" | "9:16" | "16:9";
+  count: number;
+  /** 视频：时长（秒），以及是否让模型配上声音。首帧是 referenceImageKeys 的第一张 */
+  duration?: number;
+  audio?: boolean;
+  referenceImageKeys?: string[];
+  seed?: number;
+  /** 画布 / 工作流任务：发起的节点 id */
+  nodeId?: string;
+  /**
+   * 画布任务的参考图，按顺序。{ task } 是还没出图的上游任务，出图后换成它的第一张结果，
+   * 然后写入 referenceImageKeys 并转为 queued。
+   */
+  refPlan?: TaskRefSlot[];
+  /** 画布任务的输入签名（见 @feiai/core/canvas-graph 的 taskSignature），用来判断结果是否过期 */
+  sig?: string;
+};
+
+export type TaskRefSlot =
+  | { key: string; resultId?: string; uploadId?: string; product?: true }
+  | { task: string };
+
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    tool: toolKind("tool").notNull(),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    status: taskStatus("status").notNull().default("queued"),
+    batchId: uuid("batch_id").references(() => batches.id, { onDelete: "cascade" }),
+    /** 从画布发起的任务。删除画布时保留任务和结果（作品库里还能找到）。 */
+    canvasId: uuid("canvas_id").references(() => canvases.id, { onDelete: "set null" }),
+    /** 越小越先执行。工作台单次生成为 0，批量为 10，避免批量任务堵住交互。 */
+    priority: integer("priority").notNull().default(0),
+    input: jsonb("input").$type<TaskInput>().notNull(),
+    /** 提交时预扣的额度。失败会全额退回。 */
+    cost: integer("cost").notNull(),
+    /** 供应商侧的异步任务 id，用于轮询。 */
+    providerTaskId: text("provider_task_id"),
+    error: text("error"),
+    errorCode: text("error_code"),
+    attempts: integer("attempts").notNull().default(0),
+    /** 下次可以被 worker 处理的时间（排队、轮询间隔、重试退避都靠它）。 */
+    runAfter: timestamp("run_after", { withTimezone: true }).notNull().defaultNow(),
+    /** worker 领取任务时写入；超时未释放视为 worker 崩溃，任务会被重新领取。 */
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("tasks_claim_idx").on(t.status, t.priority, t.runAfter),
+    index("tasks_batch_idx").on(t.batchId),
+    index("tasks_canvas_idx").on(t.canvasId, t.createdAt),
+    index("tasks_user_idx").on(t.userId, t.createdAt),
+  ],
+);
+
+export const results = pgTable(
+  "results",
+  {
+    id: id(),
+    taskId: uuid("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+    index: integer("index").notNull(),
+    type: resultType("type").notNull(),
+    storageKey: text("storage_key"),
+    mime: text("mime"),
+    width: integer("width"),
+    height: integer("height"),
+    /** 视频：封面图（首帧）和时长 */
+    posterKey: text("poster_key"),
+    durationMs: integer("duration_ms"),
+    text: text("text"),
+    favorite: boolean("favorite").notNull().default(false),
+    /** 批量审核时是否勾选，打包下载只包含勾选的结果。 */
+    picked: boolean("picked").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("results_task_idx").on(t.taskId, t.index),
+    // 作品库按时间倒序翻页
+    index("results_created_idx").on(t.createdAt.desc(), t.id.desc()),
+  ],
+);
+
+export type User = typeof users.$inferSelect;
+export type Product = typeof products.$inferSelect;
+export type Template = typeof templates.$inferSelect;
+export type Task = typeof tasks.$inferSelect;
+export type Batch = typeof batches.$inferSelect;
+export type Canvas = typeof canvases.$inferSelect;
+export type Workflow = typeof workflows.$inferSelect;
+export type BatchKind = (typeof batchKind.enumValues)[number];
+export type Upload = typeof uploads.$inferSelect;
+export type Layout = typeof layouts.$inferSelect;
+export type Result = typeof results.$inferSelect;
+export type Channel = typeof channels.$inferSelect;
+export type ChannelModel = typeof channelModels.$inferSelect;
+export type ProviderProtocol = (typeof providerProtocol.enumValues)[number];
+export type ToolKind = (typeof toolKind.enumValues)[number];
+export type TaskStatus = (typeof taskStatus.enumValues)[number];

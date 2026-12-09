@@ -1,0 +1,178 @@
+/** 前后端共用的接口数据结构（只包含可序列化的字段）。 */
+
+export type TaskStatus = "blocked" | "queued" | "running" | "succeeded" | "failed" | "canceled";
+
+export interface TaskView {
+  id: string;
+  tool: string;
+  provider: string;
+  model: string;
+  status: TaskStatus;
+  cost: number;
+  count: number;
+  aspectRatio: string;
+  /** 视频任务的时长（秒） */
+  duration: number | null;
+  userPrompt: string | null;
+  productId: string | null;
+  templateId: string | null;
+  error: string | null;
+  errorLabel: string | null;
+  batchId: string | null;
+  canvasId: string | null;
+  /** 画布任务的输入签名，用来判断结果是否过期 */
+  sig: string | null;
+  createdAt: string;
+  results: ResultView[];
+}
+
+export interface ResultView {
+  id: string;
+  url: string;
+  type: "image" | "video";
+  /** 视频封面 */
+  posterUrl: string | null;
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+  picked: boolean;
+}
+
+export interface ProductView {
+  id: string;
+  sku: string;
+  name: string;
+  category: string | null;
+  sellingPoints: string[];
+  /** 透明图，没有时是原图 */
+  imageUrl: string | null;
+  originalUrl: string | null;
+}
+
+export interface TemplateView {
+  id: string;
+  tool: string;
+  name: string;
+  swatch: [string, string];
+}
+
+export interface ModelView {
+  providerId: string;
+  providerName: string;
+  id: string;
+  name: string;
+  tools: string[];
+  creditsPerImage: number;
+  supportsReference: boolean;
+}
+
+export type BatchKind = "matrix" | "workflow";
+
+export interface BatchSummaryView {
+  id: string;
+  name: string;
+  kind: BatchKind;
+  /** 一行说明，例如「白底图 · 3 个商品 × 2 个模板 × 2 张 · 1:1」 */
+  summary: string;
+  products: number;
+  /** 矩阵格数（商品 × 列） */
+  cells: number;
+  succeeded: number;
+  failed: number;
+  active: number;
+  credits: number;
+  picked: number;
+  createdAt: string;
+}
+
+/** 审核矩阵的一格：最新的任务，以及更早任务里已经勾选的图（重跑后保留之前的选择）。 */
+export interface CellView {
+  task: TaskView | null;
+  kept: ResultView[];
+}
+
+/** 审核矩阵的一列：模板，或工作流的一个输出。 */
+export interface ColumnView {
+  id: string;
+  name: string;
+  swatch: [string, string] | null;
+  ratio: string;
+  count: number;
+  /** 视频列：每格出几条几秒的视频 */
+  duration: number | null;
+}
+
+export interface BatchDetailView {
+  id: string;
+  name: string;
+  kind: BatchKind;
+  /** 标题下的说明 */
+  summary: string;
+  /** 工作流批次：用了哪个工作流（已删除时 id 为 null），以及填的参数 */
+  workflow: { id: string | null; name: string; version: number; params: { label: string; value: string }[] } | null;
+  createdAt: string;
+  products: ProductView[];
+  columns: ColumnView[];
+  /** key 为 `${productId}|${columnId}` */
+  cells: Record<string, CellView>;
+}
+
+export interface WorkflowFieldView {
+  node: string;
+  key: "text" | "templateId" | "prompt" | "modelKey" | "ratio" | "count" | "duration";
+  label: string;
+}
+
+export interface WorkflowView {
+  id: string;
+  name: string;
+  description: string;
+  version: number;
+  author: string;
+  mine: boolean;
+  /** 来源画布，只有发布者能看到 */
+  canvasId: string | null;
+  graph: { nodes: unknown[]; edges: unknown[] };
+  form: { fields: WorkflowFieldView[]; outputs: { node: string; label: string }[] };
+  updatedAt: string;
+}
+
+export interface AssetView {
+  id: string;
+  url: string;
+  type: "image" | "video";
+  posterUrl: string | null;
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+  picked: boolean;
+  createdAt: string;
+  tool: string;
+  model: string;
+  batchId: string | null;
+  mine: boolean;
+  userName: string;
+  sku: string | null;
+  productName: string | null;
+  templateName: string | null;
+}
+
+export interface ExportPresetView {
+  id: string;
+  platform: string;
+  name: string;
+  width: number;
+  height: number;
+}
+
+export interface LayoutSummaryView {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  layerCount: number;
+  author: string;
+  canEdit: boolean;
+  updatedAt: string;
+  thumbUrl: string;
+}

@@ -1,0 +1,5 @@
+dist
+public/sw.js
+public/sw.js.map
+# 演示数据集由 pnpm demo:export 从演示实例导出（图片、视频和字体，体积较大），不放进仓库
+public/demo/

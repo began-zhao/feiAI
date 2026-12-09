@@ -1,0 +1,436 @@
+/**
+ * 模拟服务端的路由，逐个对应 apps/web/src/app/api 下的接口：参数校验用同一份 zod schema，
+ * 返回的数据结构一致，前端组件不需要知道自己跑在演示站里。
+ */
+import type { GraphEdge, GraphNode } from "@feiai/core/canvas-graph";
+import type { LayoutDoc } from "@feiai/core/layout";
+import { fileUrl } from "@feiai/core/shared";
+import { AppError } from "@feiai/core/task-spec";
+import {
+  adjustCreditsSchema,
+  assetQuerySchema,
+  createBatchSchema,
+  createCanvasSchema,
+  createLayoutSchema,
+  createMemberSchema,
+  createProductSchema,
+  createTaskSchema,
+  createWorkflowBatchSchema,
+  exportAssetsSchema,
+  exportOptionsSchema,
+  pickSchema,
+  publishWorkflowSchema,
+  rerunCellSchema,
+  runCanvasSchema,
+  updateCanvasSchema,
+  updateLayoutSchema,
+  updateMemberSchema,
+} from "@feiai/core/validation";
+import { toAssetView, toBatchSummaryView, toLayoutSummaryView, toProductView } from "@/lib/view-model";
+import type { Product } from "@feiai/db";
+import { z } from "zod";
+import type { DemoUser } from "./dataset";
+import { exportZip } from "./export";
+import { saveImage, serveFile, serveFont } from "./files";
+import { HttpError, handleError, json } from "./http";
+import { layoutPreview } from "./layout";
+import * as L from "./logic";
+import { loadPage } from "./pages";
+import { advance, me, tasksWhere } from "./sim";
+import { resetState, withState, type DemoState } from "./store";
+import { taskView } from "./views";
+
+type Ctx = { req: Request; url: URL; params: string[]; s: DemoState };
+type Handler = (c: Ctx) => Response | Promise<Response>;
+
+const routes: { method: string; pattern: RegExp; handler: Handler; state?: false }[] = [];
+const on = (method: string, path: string, handler: Handler, opts: { state?: false } = {}) =>
+  routes.push({ method, pattern: new RegExp(`^${path.replace(/:\w+/g, "([^/]+)").replace(/\*$/, "(.+)")}$`), handler, ...opts });
+
+const id = (v: string | undefined) => z.uuid("无效的 id").parse(v);
+const MAX_GRAPH_BYTES = 1024 * 1024;
+
+async function bodyText(req: Request): Promise<string> {
+  const text = await req.text();
+  if (text.length > MAX_GRAPH_BYTES) throw new HttpError(413, "画布内容太大，请拆分成多个画布");
+  return text;
+}
+
+const DEMO_ONLY = "演示站不会连接真实的模型服务，模型渠道只能查看。部署自己的 feiAI 后，在这里填写 API Key 接入模型。";
+
+// ---------------------------------------------------------------- 演示站自己的接口
+
+on("GET", "/api/__demo/page/:name", ({ url, params, s }) => json(loadPage(s, params[0]!, url.searchParams)));
+
+on("GET", "/api/__demo/showcase", ({ s }) => {
+  const items = s.data.showcase.flatMap((rid) => {
+    const r = s.data.results.find((x) => x.id === rid);
+    const t = r && s.data.tasks.find((x) => x.id === r.taskId);
+    if (!r?.storageKey || !t) return [];
+    const p = t.input.productId ? s.data.products.find((x) => x.id === t.input.productId) : undefined;
+    const tpl = t.input.templateId ? s.data.templates.find((x) => x.id === t.input.templateId) : undefined;
+    return [
+      {
+        url: fileUrl(r.storageKey)!,
+        posterUrl: fileUrl(r.posterKey),
+        type: r.type,
+        width: r.width,
+        height: r.height,
+        label: [p?.name, tpl?.name].filter(Boolean).join(" · "),
+      },
+    ];
+  });
+  return json({ items });
+});
+
+// ---------------------------------------------------------------- 登录（演示站不需要）
+
+on("POST", "/api/auth/login", () => json({ ok: true }));
+on("POST", "/api/auth/logout", () => json({ ok: true }));
+on("POST", "/api/auth/password", () => json({ error: "演示站没有登录，不需要修改密码" }, 400));
+
+// ---------------------------------------------------------------- 任务
+
+on("GET", "/api/tasks", ({ url, s }) => {
+  const meId = s.data.meId;
+  const raw = url.searchParams.get("ids");
+  if (raw) {
+    const ids = new Set(z.array(z.uuid("id 无效")).max(100).parse(raw.split(",").filter(Boolean)));
+    return json({ tasks: tasksWhere(s, (t) => t.userId === meId && ids.has(t.id)).map(taskView) });
+  }
+  return json({ tasks: tasksWhere(s, (t) => t.userId === meId && !t.batchId && !t.canvasId, 30).map(taskView) });
+});
+
+on("POST", "/api/tasks", async ({ req, s }) => {
+  const body = createTaskSchema.parse(await req.json());
+  const task = L.createTask(s, body);
+  return json({ id: task.id }, 201);
+});
+
+on("PATCH", "/api/results/:id", async ({ req, params, s }) => {
+  L.setPicked(s, id(params[0]), pickSchema.parse(await req.json()).picked);
+  return json({ ok: true });
+});
+
+// ---------------------------------------------------------------- 商品、上传、作品库
+
+on("GET", "/api/products", ({ s }) =>
+  json({ products: [...s.data.products].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).map(toProductView) }),
+);
+
+on("POST", "/api/products", async ({ req, s }) => {
+  const form = await req.formData();
+  const str = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v : undefined;
+  };
+  const body = createProductSchema.parse({
+    sku: str("sku"),
+    name: str("name"),
+    category: str("category") || undefined,
+    sellingPoints: (str("sellingPoints") ?? "")
+      .split(/[,，、\n]/)
+      .map((x) => x.trim())
+      .filter(Boolean),
+  });
+  if (s.data.products.some((p) => p.sku === body.sku)) return json({ error: `SKU ${body.sku} 已存在` }, 409);
+  const image = form.get("image");
+  const pid = crypto.randomUUID();
+  const saved = image instanceof Blob && image.size > 0 ? await saveImage(image, (ext) => `products/${pid}/original.${ext}`) : null;
+  const now = new Date();
+  const product: Product = {
+    id: pid,
+    sku: body.sku,
+    name: body.name,
+    category: body.category ?? null,
+    sellingPoints: body.sellingPoints,
+    originalImageKey: saved?.key ?? null,
+    cutoutImageKey: null,
+    createdBy: s.data.meId,
+    createdAt: now,
+    updatedAt: now,
+  };
+  s.data.products.push(product);
+  return json({ product: toProductView(product) }, 201);
+});
+
+on("POST", "/api/uploads", async ({ req, s }) => {
+  const file = (await req.formData()).get("file");
+  if (!(file instanceof Blob) || file.size === 0) throw new HttpError(400, "请选择图片");
+  const uid = crypto.randomUUID();
+  const saved = await saveImage(file, (ext) => `uploads/${s.data.meId}/${uid}.${ext}`);
+  s.data.uploads.push({ id: uid, userId: s.data.meId, storageKey: saved.key, mime: saved.mime, width: saved.width, height: saved.height, createdAt: new Date() });
+  return json({ id: uid, url: fileUrl(saved.key), width: saved.width, height: saved.height }, 201);
+});
+
+on("GET", "/api/assets", ({ url, s }) => {
+  const p = assetQuerySchema.parse(Object.fromEntries(url.searchParams));
+  const { items, next } = L.listAssets(s, {
+    userId: p.scope === "mine" ? s.data.meId : undefined,
+    tool: p.tool,
+    media: p.media,
+    q: p.q,
+    pickedOnly: p.picked === "1",
+    cursor: p.cursor,
+  });
+  return json({ items: items.map((a) => toAssetView(a, s.data.meId)), next });
+});
+
+const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", video: "商品视频" };
+
+on("POST", "/api/exports", async ({ req, s }) => {
+  const form = await req.formData();
+  const list = (k: string) => String(form.get(k) ?? "").split(",").filter(Boolean);
+  const opts = exportAssetsSchema.parse({
+    resultIds: list("resultIds"),
+    presets: list("presets"),
+    fit: form.get("fit") || undefined,
+    layoutId: form.get("layoutId") || undefined,
+  });
+  const rows = L.assetsByIds(s, opts.resultIds);
+  if (rows.length === 0) throw new HttpError(404, "没有找到要导出的作品");
+  return exportZip(
+    s,
+    `作品导出-${new Date().toISOString().slice(0, 10)}`,
+    rows.map((r) => ({ id: r.id, storageKey: r.storageKey, folder: r.sku ?? "未关联商品", base: r.templateName ?? TOOL_LABEL[r.tool] ?? r.tool, productId: r.productId })),
+    opts,
+  );
+});
+
+// ---------------------------------------------------------------- 批量
+
+on("GET", "/api/batches", ({ s }) => json({ batches: L.listBatches(s).map(toBatchSummaryView) }));
+
+on("POST", "/api/batches", async ({ req, s }) => {
+  const body = (await req.json()) as { kind?: unknown };
+  const batch =
+    body?.kind === "workflow" ? L.createWorkflowBatch(s, createWorkflowBatchSchema.parse(body)) : L.createBatch(s, createBatchSchema.parse(body));
+  return json({ id: batch.id }, 201);
+});
+
+on("GET", "/api/batches/:id", ({ params, s }) => {
+  const q = new URLSearchParams({ id: id(params[0]) });
+  return json({ batch: (loadPage(s, "batch", q) as { initial: unknown }).initial });
+});
+
+on("POST", "/api/batches/:id/auto-pick", ({ params, s }) => json({ picked: L.autoPickFirst(s, id(params[0])) }));
+
+on("POST", "/api/batches/:id/rerun", async ({ req, params, s }) => {
+  const body = rerunCellSchema.parse(await req.json());
+  const task = L.rerunCell(s, id(params[0]), body.productId, body.column);
+  return json({ id: task.id }, 201);
+});
+
+on("GET", "/api/batches/:id/download", ({ url, params, s }) => {
+  const opts = exportOptionsSchema.parse({
+    presets: (url.searchParams.get("presets") || "original").split(",").filter(Boolean),
+    fit: url.searchParams.get("fit") || undefined,
+    layoutId: url.searchParams.get("layout") || undefined,
+  });
+  const { batch, files } = L.pickedFiles(s, id(params[0]));
+  if (files.length === 0) throw new HttpError(400, "还没有勾选任何图片");
+  return exportZip(s, batch.name, files, opts);
+});
+
+// ---------------------------------------------------------------- 画布与工作流
+
+on("GET", "/api/canvases", ({ s }) => json({ canvases: L.listCanvases(s) }));
+
+on("POST", "/api/canvases", async ({ req, s }) => {
+  const body = createCanvasSchema.parse(await req.json().catch(() => ({})));
+  return json({ id: L.createCanvas(s, body.name).id }, 201);
+});
+
+on("GET", "/api/canvases/:id", ({ params, s }) => json({ canvas: L.ownCanvas(s, id(params[0])) }));
+
+on("PATCH", "/api/canvases/:id", async ({ req, params, s }) => {
+  const cid = id(params[0]);
+  const patch = updateCanvasSchema.parse(JSON.parse(await bodyText(req)));
+  return json({ updatedAt: L.updateCanvas(s, cid, patch as Parameters<typeof L.updateCanvas>[2]) });
+});
+
+on("DELETE", "/api/canvases/:id", ({ params, s }) => {
+  L.deleteCanvas(s, id(params[0]));
+  return json({ ok: true });
+});
+
+on("POST", "/api/canvases/:id/duplicate", ({ params, s }) => {
+  const src = L.ownCanvas(s, id(params[0]));
+  return json({ id: L.createCanvas(s, `${src.name} 副本`.slice(0, 60), structuredClone(src.graph)).id }, 201);
+});
+
+on("POST", "/api/canvases/:id/run", async ({ req, params, s }) => {
+  const cid = id(params[0]);
+  const body = runCanvasSchema.parse(JSON.parse(await bodyText(req)));
+  const graph = body.graph as { nodes: GraphNode[]; edges: GraphEdge[] };
+  const r = L.runCanvas(s, cid, graph, body.mode, body.nodeIds);
+  return json({ runs: r.runs, skipped: r.skipped, tasks: r.tasks.map(taskView) }, 201);
+});
+
+on("POST", "/api/canvases/:id/workflow", async ({ req, params, s }) => {
+  const cid = id(params[0]);
+  const body = publishWorkflowSchema.parse(JSON.parse(await bodyText(req)));
+  const wf = L.publishWorkflow(s, cid, {
+    name: body.name,
+    description: body.description,
+    graph: body.graph as { nodes: GraphNode[]; edges: GraphEdge[] },
+    form: body.form,
+  });
+  return json({ id: wf.id, version: wf.version }, 201);
+});
+
+on("DELETE", "/api/workflows/:id", ({ params, s }) => {
+  L.deleteWorkflow(s, id(params[0]));
+  return json({ ok: true });
+});
+
+on("POST", "/api/workflows/:id/fork", ({ params, s }) => json({ id: L.forkWorkflow(s, id(params[0])).id }, 201));
+
+// ---------------------------------------------------------------- 排版
+
+on("GET", "/api/layouts", ({ s }) => json({ layouts: L.listLayouts(s).map(toLayoutSummaryView) }));
+
+on("POST", "/api/layouts", async ({ req, s }) => json({ id: L.createLayout(s, createLayoutSchema.parse(await req.json())).id }, 201));
+
+on("GET", "/api/layouts/:id", ({ params, s }) => {
+  const row = L.getLayout(s, id(params[0]));
+  return json({ id: row.id, name: row.name, doc: row.doc, sample: row.sample, updatedAt: row.updatedAt });
+});
+
+on("PATCH", "/api/layouts/:id", async ({ req, params, s }) => {
+  const lid = id(params[0]);
+  const body = updateLayoutSchema.parse(await req.json());
+  const row = L.updateLayout(s, lid, { ...body, doc: body.doc as LayoutDoc | undefined });
+  return json({ updatedAt: row.updatedAt });
+});
+
+on("DELETE", "/api/layouts/:id", ({ params, s }) => {
+  L.deleteLayout(s, id(params[0]));
+  return json({ ok: true });
+});
+
+on("POST", "/api/layouts/:id/duplicate", ({ params, s }) => json({ id: L.duplicateLayout(s, id(params[0])).id }, 201));
+
+on("GET", "/api/layouts/:id/preview", ({ url, params, s }) => {
+  const row = L.getLayout(s, id(params[0]));
+  const size = z.coerce.number().int().min(64).max(1600).catch(480).parse(url.searchParams.get("size") ?? 480);
+  return layoutPreview(s, row, size);
+});
+
+// ---------------------------------------------------------------- 管理后台
+
+function requireAdmin(s: DemoState) {
+  const u = me(s);
+  if (u.role !== "admin") throw new HttpError(403, "需要管理员权限");
+  return u;
+}
+
+on("GET", "/api/admin/users", ({ s }) => {
+  requireAdmin(s);
+  return json({ members: L.listMembers(s) });
+});
+
+on("POST", "/api/admin/users", async ({ req, s }) => {
+  const admin = requireAdmin(s);
+  const body = createMemberSchema.parse(await req.json());
+  const email = body.email.trim().toLowerCase();
+  if (s.data.users.some((u) => u.email === email)) throw new AppError("invalid", `${email} 已经是成员了`);
+  const user: DemoUser = {
+    id: crypto.randomUUID(),
+    email,
+    name: body.name.trim(),
+    role: body.role,
+    departmentId: admin.departmentId,
+    creditBalance: body.initialCredits,
+    disabled: false,
+    lastLoginAt: null,
+    createdAt: new Date(),
+  };
+  s.data.users.push(user);
+  return json({ id: user.id, email, password: L.demoPassword() }, 201);
+});
+
+on("PATCH", "/api/admin/users/:id", async ({ req, params, s }) => {
+  const admin = requireAdmin(s);
+  const uid = id(params[0]);
+  const patch = updateMemberSchema.parse(await req.json());
+  if (admin.id === uid && (patch.disabled === true || patch.role === "member")) {
+    throw new AppError("invalid", "不能停用自己，也不能取消自己的管理员身份");
+  }
+  const u = s.data.users.find((x) => x.id === uid);
+  if (!u) throw new AppError("not_found", "成员不存在");
+  if (patch.role !== undefined) u.role = patch.role;
+  if (patch.disabled !== undefined) u.disabled = patch.disabled;
+  if (patch.name !== undefined) u.name = patch.name.trim();
+  return json({ ok: true });
+});
+
+on("POST", "/api/admin/users/:id/credits", async ({ req, params, s }) => {
+  requireAdmin(s);
+  const body = adjustCreditsSchema.parse(await req.json());
+  const u = s.data.users.find((x) => x.id === id(params[0]));
+  if (!u || u.creditBalance + body.delta < 0) throw new AppError("invalid", "成员不存在，或扣减后额度会小于 0");
+  u.creditBalance += body.delta;
+  return json({ balance: u.creditBalance });
+});
+
+on("POST", "/api/admin/users/:id/password", ({ params, s }) => {
+  const admin = requireAdmin(s);
+  const uid = id(params[0]);
+  if (uid === admin.id) throw new HttpError(400, "请在右上角菜单里修改自己的密码");
+  if (!s.data.users.some((u) => u.id === uid)) throw new AppError("not_found", "成员不存在");
+  return json({ password: L.demoPassword() });
+});
+
+// 模型渠道：演示站只能查看
+for (const m of ["POST", "PATCH", "DELETE"]) {
+  on(m, "/api/admin/channels", () => json({ error: DEMO_ONLY }, 400));
+  on(m, "/api/admin/channels/*", () => json({ error: DEMO_ONLY }, 400));
+}
+on("GET", "/api/admin/channels/*", () => json({ error: DEMO_ONLY }, 400));
+
+// ---------------------------------------------------------------- 入口
+
+/** 不需要读写演示状态的请求 */
+const STATELESS: { method: string; pattern: RegExp; handler: (req: Request, m: RegExpExecArray) => Promise<Response> }[] = [
+  { method: "GET", pattern: /^\/api\/files\/(.+)$/, handler: (req, m) => serveFile(req, decodeURIComponent(m[1]!)) },
+  { method: "GET", pattern: /^\/api\/fonts\/([^/]+)$/, handler: (_req, m) => serveFont(decodeURIComponent(m[1]!)) },
+];
+
+export async function handleApi(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const path = url.pathname;
+  try {
+    for (const r of STATELESS) {
+      const m = r.method === req.method ? r.pattern.exec(path) : null;
+      if (m) return await r.handler(req, m);
+    }
+    if (req.method === "POST" && path === "/api/__demo/reset") {
+      await resetState();
+      return json({ ok: true });
+    }
+
+    let allowed: string[] = [];
+    for (const r of routes) {
+      const m = r.pattern.exec(path);
+      if (!m) continue;
+      if (r.method !== req.method) {
+        allowed.push(r.method);
+        continue;
+      }
+      const params = m.slice(1).map((p) => decodeURIComponent(p));
+      return await withState(async (s) => {
+        advance(s);
+        const res = await r.handler({ req, url, params, s });
+        // 写操作之后再推进一次：比如刚提交的任务立即开始「运行」
+        if (req.method !== "GET") advance(s);
+        return res;
+      });
+    }
+    allowed = [...new Set(allowed)];
+    if (allowed.length) return json({ error: "不支持的请求方法" }, 405);
+    return json({ error: "接口不存在" }, 404);
+  } catch (err) {
+    return handleError(err);
+  }
+}
