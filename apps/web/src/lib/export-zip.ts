@@ -4,9 +4,15 @@ import {
   ORIGINAL_PRESET,
   exportForPreset,
   exportOriginal,
+  exportWithLayout,
+  getLayout,
   getStorage,
+  layoutComposer,
   presetFolder,
+  productsForLayout,
+  type ComposeProduct,
   type ExportOptions,
+  type LayoutComposer,
 } from "@feiai/core";
 import { Zip, ZipPassThrough } from "fflate";
 
@@ -18,6 +24,8 @@ export interface ExportItem {
   folder: string;
   /** 文件名主体，同目录下重名会自动加序号 */
   base: string;
+  /** 关联的商品，套用排版时用来填文字 */
+  productId: string | null;
 }
 
 /** 去掉路径分隔符和控制字符，避免解压时写到目录外（zip slip）。 */
@@ -33,13 +41,25 @@ export function safeName(s: string): string {
 /**
  * 把一组图片按所选尺寸打包成 zip，边处理边输出：
  * 只选原图时是 `目录/名称-序号.ext`；选了平台尺寸时是 `目录/尺寸/名称-序号.jpg`。
+ * 套用排版时，「原图」换成排版原尺寸的 PNG，平台尺寸按排版的图层约束重排，而不是缩放裁切。
  * pull 模式：下载方读完一块才处理下一张，内存里同时只有一张图。
  */
-export function exportZipResponse(filename: string, items: ExportItem[], opts: ExportOptions): Response {
+export async function exportZipResponse(filename: string, items: ExportItem[], opts: ExportOptions): Promise<Response> {
   const storage = getStorage();
   const presets = EXPORT_PRESETS.filter((p) => opts.presets.includes(p.id));
   const original = opts.presets.includes(ORIGINAL_PRESET);
   const onlyOriginal = original && presets.length === 0;
+
+  // 套用排版：先加载好排版、字体和商品数据，出错（比如排版被删了）直接返回错误，不开始下载
+  let layout: { composer: LayoutComposer; products: Map<string, ComposeProduct>; folder: string } | null = null;
+  if (opts.layoutId) {
+    const row = await getLayout(opts.layoutId);
+    layout = {
+      composer: await layoutComposer(row.doc),
+      products: await productsForLayout(items.flatMap((it) => (it.productId ? [it.productId] : []))),
+      folder: `排版 ${row.doc.width}x${row.doc.height}`,
+    };
+  }
 
   const seen = new Map<string, number>();
   const named = items.map((it) => {
@@ -72,12 +92,16 @@ export function exportZipResponse(filename: string, items: ExportItem[], opts: E
           const it = named[next++]!;
           const file = await storage.get(it.storageKey);
           if (!file) continue;
+          const product = (it.productId && layout?.products.get(it.productId)) || null;
           if (original) {
-            const out = await exportOriginal(file, it.id);
-            add(onlyOriginal ? `${it.folder}/${it.name}.${out.ext}` : `${it.folder}/原图/${it.name}.${out.ext}`, out.data);
+            const out = layout ? await exportWithLayout(layout.composer, file, product, null, it.id) : await exportOriginal(file, it.id);
+            const sub = layout ? layout.folder : "原图";
+            add(onlyOriginal ? `${it.folder}/${it.name}.${out.ext}` : `${it.folder}/${sub}/${it.name}.${out.ext}`, out.data);
           }
           // 同一张图的各个尺寸并行处理（sharp 在线程池里跑，能用上多核）
-          const outs = await Promise.all(presets.map((p) => exportForPreset(file, p, opts.fit, it.id)));
+          const outs = await Promise.all(
+            presets.map((p) => (layout ? exportWithLayout(layout.composer, file, product, p, it.id) : exportForPreset(file, p, opts.fit, it.id))),
+          );
           outs.forEach((out, k) => add(`${it.folder}/${presetFolder(presets[k]!)}/${it.name}.${out.ext}`, out.data));
           return;
         }

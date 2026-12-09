@@ -3,6 +3,7 @@
  * 需要新增或修改尺寸时改 EXPORT_PRESETS 即可。
  */
 import { aigcXmp, ensureAigcLabel, findAigcLabel, newAigcLabel } from "./aigc";
+import type { ComposeProduct, LayoutComposer } from "./layouts";
 import { extForMime, type StoredFile } from "./storage";
 
 export interface ExportPreset {
@@ -69,5 +70,25 @@ export async function exportForPreset(
     .jpeg({ quality: 90 })
     .withXmp(aigcXmp(label))
     .toBuffer();
+  return { data, ext: "jpg" };
+}
+
+/**
+ * 套用排版后导出：这张图作为排版里的「主图」，文字按商品替换。
+ * preset 为空时输出排版原尺寸的 PNG；否则按平台尺寸重排后输出白底 JPEG。
+ * 合成图包含 AI 生成的画面，所以沿用原图的隐式标识（没有则新建）。
+ */
+export async function exportWithLayout(
+  composer: LayoutComposer,
+  file: StoredFile,
+  product: ComposeProduct | null,
+  preset: ExportPreset | null,
+  produceId: string,
+): Promise<{ data: Buffer; ext: string }> {
+  const { default: sharp } = await import("sharp");
+  const xmp = aigcXmp(findAigcLabel(file.data) ?? newAigcLabel(produceId));
+  const { png } = await composer.compose({ main: file.data, product, width: preset?.width, height: preset?.height });
+  if (!preset) return { data: await sharp(png).png().withXmp(xmp).toBuffer(), ext: "png" };
+  const data = await sharp(png).flatten({ background: "#ffffff" }).jpeg({ quality: 90 }).withXmp(xmp).toBuffer();
   return { data, ext: "jpg" };
 }

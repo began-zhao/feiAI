@@ -9,6 +9,7 @@ const ITEMS: { href: string; label: string; icon: IconName }[] = [
   { href: "/products", label: "商品库", icon: "package" },
   { href: "/canvas", label: "画布", icon: "nodes" },
   { href: "/batch", label: "批量生产", icon: "layers" },
+  { href: "/layouts", label: "排版", icon: "artboard" },
   { href: "/tasks", label: "任务中心", icon: "clock" },
   { href: "/assets", label: "作品库", icon: "image" },
 ];

@@ -99,6 +99,7 @@ export function AssetLibrary({
     (f.elements.namedItem("resultIds") as HTMLInputElement).value = ids.join(",");
     (f.elements.namedItem("presets") as HTMLInputElement).value = c.presets.join(",");
     (f.elements.namedItem("fit") as HTMLInputElement).value = c.fit;
+    (f.elements.namedItem("layoutId") as HTMLInputElement).value = c.layoutId ?? "";
     f.submit();
     setExportIds(null);
   }
@@ -309,6 +310,7 @@ export function AssetLibrary({
         <input type="hidden" name="resultIds" />
         <input type="hidden" name="presets" />
         <input type="hidden" name="fit" />
+        <input type="hidden" name="layoutId" />
       </form>
       <iframe name="export-frame" title="导出" className="hidden" />
     </main>

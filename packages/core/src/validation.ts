@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EXPORT_PRESET_IDS } from "./export";
+import { LAYOUT_FONTS, MAX_LAYERS, MAX_SIDE, MIN_SIDE } from "./layout/doc";
 
 export const createTaskSchema = z.object({
   tool: z.enum(["scene", "white_bg", "free"]),
@@ -86,6 +87,8 @@ export const exportOptionsSchema = z.object({
     .max(EXPORT_PRESET_IDS.length)
     .transform((a) => [...new Set(a)]),
   fit: z.enum(["contain", "cover"]).default("contain"),
+  /** 套用排版：每张图作为排版里的「主图」，按 SKU 填好文字后再输出 */
+  layoutId: z.uuid("排版 id 无效").optional(),
 });
 export type ExportOptions = z.infer<typeof exportOptionsSchema>;
 
@@ -213,3 +216,96 @@ export const createWorkflowBatchSchema = z.object({
   productIds: z.array(z.uuid("id 无效")).min(1, "请至少选择一个商品").max(100),
   values: z.record(z.string().max(100), z.union([z.string().max(2000), z.number()])).default({}),
 });
+
+// ---------- 排版 ----------
+
+const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "颜色格式不对");
+const num = (min: number, max: number) => z.number().finite().min(min).max(max);
+const fill = z.object({ color: hex, color2: hex.optional(), angle: num(-360, 360).optional(), opacity2: num(0, 1).optional() });
+const stroke = z.object({ color: hex, width: num(0, 200) });
+const shadow = z.object({ color: hex, opacity: num(0, 1), blur: num(0, 400), x: num(-1000, 1000), y: num(-1000, 1000) });
+const layerBase = {
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+  name: z.string().trim().max(30),
+  x: num(-20000, 20000),
+  y: num(-20000, 20000),
+  w: num(1, 20000),
+  h: num(1, 20000),
+  rotation: num(-360, 360),
+  opacity: num(0, 1),
+  pinX: z.enum(["left", "center", "right", "stretch"]),
+  pinY: z.enum(["top", "middle", "bottom", "stretch"]),
+  hidden: z.boolean().optional(),
+  locked: z.boolean().optional(),
+};
+const fontIds = LAYOUT_FONTS.map((f) => f.id) as [string, ...string[]];
+
+export const layoutLayerSchema = z.discriminatedUnion("type", [
+  z.object({
+    ...layerBase,
+    type: z.literal("text"),
+    text: z.string().max(500, "文字最多 500 个字"),
+    font: z.enum(fontIds, "未知的字体"),
+    weight: z.number().int().min(100).max(900),
+    size: num(4, 2000),
+    minSize: num(4, 2000).optional(),
+    color: hex,
+    align: z.enum(["left", "center", "right"]),
+    valign: z.enum(["top", "middle", "bottom"]),
+    lineHeight: num(0.6, 4),
+    letterSpacing: num(-0.5, 2),
+    maxLines: z.number().int().min(1).max(50).optional(),
+    decoration: z.enum(["underline", "line-through"]).optional(),
+    stroke: stroke.optional(),
+    shadow: shadow.optional(),
+    box: z.object({ fill, radius: num(0, 10000), padX: num(0, 2000), padY: num(0, 2000), hug: z.boolean() }).optional(),
+  }),
+  z.object({
+    ...layerBase,
+    type: z.literal("image"),
+    source: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("main") }),
+      z.object({ kind: z.literal("cutout") }),
+      z.object({ kind: z.literal("upload"), id: z.uuid("图片 id 无效"), url: z.string().max(500).optional() }),
+    ]),
+    fit: z.enum(["cover", "contain"]),
+    radius: num(0, 10000),
+    stroke: stroke.optional(),
+    shadow: shadow.optional(),
+  }),
+  z.object({
+    ...layerBase,
+    type: z.literal("shape"),
+    shape: z.enum(["rect", "ellipse"]),
+    fill,
+    radius: num(0, 10000),
+    stroke: stroke.optional(),
+    shadow: shadow.optional(),
+  }),
+]);
+
+const side = z.number().int().min(MIN_SIDE, `边长至少 ${MIN_SIDE}`).max(MAX_SIDE, `边长最多 ${MAX_SIDE}`);
+export const layoutDocSchema = z
+  .object({
+    v: z.literal(1),
+    width: side,
+    height: side,
+    background: fill,
+    layers: z.array(layoutLayerSchema).max(MAX_LAYERS, `图层最多 ${MAX_LAYERS} 个`),
+    palette: z.array(hex).max(16).default([]),
+  })
+  .refine((d) => new Set(d.layers.map((l) => l.id)).size === d.layers.length, "图层 id 重复");
+
+const layoutName = z.string().trim().min(1, "请填写名称").max(40, "名称最多 40 个字");
+export const createLayoutSchema = z.object({
+  name: layoutName.default("未命名排版"),
+  width: side.default(800),
+  height: side.default(800),
+});
+export const updateLayoutSchema = z
+  .object({
+    name: layoutName.optional(),
+    doc: layoutDocSchema.optional(),
+    sample: z.object({ productId: z.uuid().optional(), resultId: z.uuid().optional() }).optional(),
+  })
+  .refine((v) => v.name !== undefined || v.doc !== undefined || v.sample !== undefined, "没有要更新的内容");

@@ -38,7 +38,9 @@ export interface ProductView {
   name: string;
   category: string | null;
   sellingPoints: string[];
+  /** 透明图，没有时是原图 */
   imageUrl: string | null;
+  originalUrl: string | null;
 }
 
 export interface TemplateView {
@@ -150,4 +152,16 @@ export interface ExportPresetView {
   name: string;
   width: number;
   height: number;
+}
+
+export interface LayoutSummaryView {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  layerCount: number;
+  author: string;
+  canEdit: boolean;
+  updatedAt: string;
+  thumbUrl: string;
 }

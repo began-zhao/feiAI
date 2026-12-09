@@ -193,6 +193,26 @@ export const workflows = pgTable(
   ],
 );
 
+/** 排版文档，结构见 packages/core/src/layout/doc.ts（db 包不依赖 core，这里只写外形）。 */
+export type LayoutDocData = { v: 1; width: number; height: number; [key: string]: unknown };
+/** 编辑器里预览用的示例：哪个商品、哪张图当主图。 */
+export type LayoutSample = { productId?: string; resultId?: string };
+
+/** 排版模板：团队共享，创建者和管理员可以修改、删除，其他人可以复制一份再改。 */
+export const layouts = pgTable(
+  "layouts",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    name: text("name").notNull(),
+    doc: jsonb("doc").$type<LayoutDocData>().notNull(),
+    sample: jsonb("sample").$type<LayoutSample>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("layouts_updated_idx").on(t.updatedAt)],
+);
+
 /** 用户上传的参考图（画布里的图片节点等），和商品图分开存。 */
 export const uploads = pgTable("uploads", {
   id: id(),
@@ -344,6 +364,7 @@ export type Canvas = typeof canvases.$inferSelect;
 export type Workflow = typeof workflows.$inferSelect;
 export type BatchKind = (typeof batchKind.enumValues)[number];
 export type Upload = typeof uploads.$inferSelect;
+export type Layout = typeof layouts.$inferSelect;
 export type Result = typeof results.$inferSelect;
 export type Channel = typeof channels.$inferSelect;
 export type ChannelModel = typeof channelModels.$inferSelect;

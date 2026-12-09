@@ -339,6 +339,7 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
         onExport={(c) => {
           setExporting(false);
           const q = new URLSearchParams({ presets: c.presets.join(","), fit: c.fit });
+          if (c.layoutId) q.set("layout", c.layoutId);
           window.location.assign(`/api/batches/${batch.id}/download?${q}`);
         }}
       />

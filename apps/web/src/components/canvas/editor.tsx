@@ -1024,6 +1024,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
           (f.elements.namedItem("resultIds") as HTMLInputElement).value = exporting.join(",");
           (f.elements.namedItem("presets") as HTMLInputElement).value = c.presets.join(",");
           (f.elements.namedItem("fit") as HTMLInputElement).value = c.fit;
+          (f.elements.namedItem("layoutId") as HTMLInputElement).value = c.layoutId ?? "";
           f.submit();
           setExporting(null);
         }}
@@ -1032,6 +1033,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
         <input type="hidden" name="resultIds" />
         <input type="hidden" name="presets" />
         <input type="hidden" name="fit" />
+        <input type="hidden" name="layoutId" />
       </form>
       <iframe name="canvas-export-frame" title="导出" className="hidden" />
     </CanvasContext.Provider>

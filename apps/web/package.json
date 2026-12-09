@@ -15,6 +15,7 @@
     "@feiai/db": "workspace:*",
     "@xyflow/react": "^12.12.1",
     "fflate": "^0.8.4",
+    "fontkit": "^2.0.4",
     "next": "^16.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
+    "@types/fontkit": "^2.0.9",
     "@types/node": "^24.19.4",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

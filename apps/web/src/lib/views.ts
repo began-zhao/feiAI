@@ -8,6 +8,7 @@ import {
   listModels,
   type AssetRow,
   type BatchSummary,
+  type LayoutSummary,
   type TaskWithResults,
   type WorkflowSummary,
 } from "@feiai/core";
@@ -20,6 +21,7 @@ import type {
   BatchSummaryView,
   CellView,
   ColumnView,
+  LayoutSummaryView,
   ModelView,
   ProductView,
   ResultView,
@@ -162,6 +164,11 @@ export function toWorkflowView(w: WorkflowSummary): WorkflowView {
   return { ...w, updatedAt: w.updatedAt.toISOString() };
 }
 
+export function toLayoutSummaryView(l: LayoutSummary): LayoutSummaryView {
+  const v = l.updatedAt.getTime().toString(36);
+  return { ...l, updatedAt: l.updatedAt.toISOString(), thumbUrl: `/api/layouts/${l.id}/preview?size=480&v=${v}` };
+}
+
 export function toProductView(p: Product): ProductView {
   return {
     id: p.id,
@@ -170,6 +177,7 @@ export function toProductView(p: Product): ProductView {
     category: p.category,
     sellingPoints: p.sellingPoints,
     imageUrl: fileUrl(p.cutoutImageKey ?? p.originalImageKey),
+    originalUrl: fileUrl(p.originalImageKey),
   };
 }
 

@@ -123,6 +123,47 @@ const PATHS = {
       <circle cx="12" cy="12" r="3" />
     </>
   ),
+  eyeOff: <path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2" />,
+  lock: (
+    <>
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </>
+  ),
+  unlock: (
+    <>
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 7.5-2" />
+    </>
+  ),
+  artboard: (
+    <>
+      <rect x="6" y="6" width="12" height="12" rx="1.5" />
+      <path d="M6 2v3M18 2v3M6 19v3M18 19v3M2 6h3M2 18h3M19 6h3M19 18h3" />
+    </>
+  ),
+  square: <rect x="4" y="4" width="16" height="16" rx="2.5" />,
+  circle: <circle cx="12" cy="12" r="8.5" />,
+  link: <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />,
+  box: <path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8" />,
+  alignLeft: <path d="M4 6h16M4 12h10M4 18h14" />,
+  alignCenter: <path d="M4 6h16M7 12h10M5 18h14" />,
+  alignRight: <path d="M4 6h16M10 12h10M6 18h14" />,
+  alignTop: <path d="M4 4h16M9 8v12M15 8v7" />,
+  alignMiddle: <path d="M4 12h16M9 6v12M15 8v8" />,
+  alignBottom: <path d="M4 20h16M9 4v12M15 9v7" />,
+  distributeH: <path d="M4 4v16M20 4v16M9 8h6v8H9z" />,
+  distributeV: <path d="M4 4h16M4 20h16M8 9h8v6H8z" />,
+  arrowUp: <path d="M12 19V5M6 11l6-6 6 6" />,
+  arrowDown: <path d="M12 5v14M6 13l6 6 6-6" />,
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1.2" />
+      <circle cx="12" cy="12" r="1.2" />
+      <circle cx="19" cy="12" r="1.2" />
+    </>
+  ),
+  tag: <path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM8 8h.01" />,
 } as const;
 
 export type IconName = keyof typeof PATHS;

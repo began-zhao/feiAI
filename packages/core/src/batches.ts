@@ -372,6 +372,7 @@ export interface PickedFile {
   columnName: string;
   storageKey: string;
   mime: string | null;
+  productId: string | null;
 }
 
 export async function pickedFiles(userId: string, batchId: string): Promise<{ batch: Batch; files: PickedFile[] }> {
@@ -403,5 +404,8 @@ export async function pickedFiles(userId: string, batchId: string): Promise<{ ba
     (a, b) =>
       a.sku.localeCompare(b.sku) || columns.indexOf(a.col) - columns.indexOf(b.col) || a.createdAt.getTime() - b.createdAt.getTime() || a.index - b.index,
   );
-  return { batch, files: files.map(({ id, sku, columnName, storageKey, mime }) => ({ id, sku, columnName, storageKey, mime })) };
+  return {
+    batch,
+    files: files.map(({ id, sku, columnName, storageKey, mime, input }) => ({ id, sku, columnName, storageKey, mime, productId: input.productId ?? null })),
+  };
 }

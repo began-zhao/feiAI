@@ -1,13 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
-import type { ExportPresetView } from "@/lib/types";
+import { api } from "@/lib/client";
+import type { ExportPresetView, LayoutSummaryView } from "@/lib/types";
 import { Icon } from "./icon";
 import { Dialog, btnPrimary, btnSecondary } from "./ui";
 
 export interface ExportChoice {
   presets: string[];
   fit: "contain" | "cover";
+  /** 套用的排版 */
+  layoutId?: string;
 }
 
 const STORE_KEY = "feiai.export";
@@ -18,7 +22,7 @@ function loadChoice(valid: Set<string>): ExportChoice {
   try {
     const raw = JSON.parse(localStorage.getItem(STORE_KEY) ?? "null") as ExportChoice | null;
     const presets = raw?.presets?.filter((p) => valid.has(p)) ?? [];
-    if (presets.length) return { presets, fit: raw?.fit === "cover" ? "cover" : "contain" };
+    if (presets.length) return { presets, fit: raw?.fit === "cover" ? "cover" : "contain", layoutId: raw?.layoutId };
   } catch {
     // 隐私模式等情况下读不到，使用默认值
   }
@@ -39,9 +43,22 @@ export function ExportDialog({
   onExport: (choice: ExportChoice) => void;
 }) {
   const [choice, setChoice] = useState<ExportChoice>(DEFAULT_CHOICE);
+  const [layouts, setLayouts] = useState<LayoutSummaryView[] | null>(null);
 
   useEffect(() => {
-    if (open) setChoice(loadChoice(new Set(["original", ...presets.map((p) => p.id)])));
+    if (!open) return;
+    setChoice(loadChoice(new Set(["original", ...presets.map((p) => p.id)])));
+    let alive = true;
+    api<{ layouts: LayoutSummaryView[] }>("/api/layouts").then((res) => {
+      if (!alive) return;
+      const list = res.ok ? res.data.layouts : [];
+      setLayouts(list);
+      // 上次选的排版已经被删掉了：回到不套用
+      setChoice((c) => (c.layoutId && !list.some((l) => l.id === c.layoutId) ? { ...c, layoutId: undefined } : c));
+    });
+    return () => {
+      alive = false;
+    };
   }, [open, presets]);
 
   const toggle = (id: string) =>
@@ -53,7 +70,8 @@ export function ExportDialog({
   const groups = new Map<string, ExportPresetView[]>();
   for (const p of presets) groups.set(p.platform, [...(groups.get(p.platform) ?? []), p]);
   const files = count * choice.presets.length;
-  const resizing = choice.presets.some((p) => p !== "original");
+  const layout = layouts?.find((l) => l.id === choice.layoutId);
+  const resizing = !layout && choice.presets.some((p) => p !== "original");
 
   function submit() {
     try {
@@ -89,12 +107,55 @@ export function ExportDialog({
     <Dialog open={open} onClose={onClose} title={`导出 ${count} 张图`} width={560}>
       <div className="flex flex-col gap-4">
         <section>
-          <div className="mb-2 text-xs font-medium text-fg-2">原始文件</div>
-          <div className="grid grid-cols-2 gap-1.5">{chip("original", "原图", "不缩放")}</div>
+          <div className="mb-2 flex items-center text-xs font-medium text-fg-2">
+            <span className="flex-1">
+              套用排版 <span className="font-normal text-fg-3">图作为主图，文字按 SKU 替换</span>
+            </span>
+            <Link href="/layouts" className="font-normal text-fg-3 hover:text-fg">
+              管理排版
+            </Link>
+          </div>
+          <div role="radiogroup" aria-label="套用排版" className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
+            {[null, ...(layouts ?? [])].map((l) => {
+              const on = (l?.id ?? undefined) === choice.layoutId;
+              return (
+                <button
+                  key={l?.id ?? "none"}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setChoice((c) => ({ ...c, layoutId: l?.id }))}
+                  className={`flex w-[92px] shrink-0 flex-col items-center gap-1.5 rounded-lg border p-1.5 text-[11.5px] transition-colors ${
+                    on ? "border-accent bg-accent-soft text-fg" : "border-border text-fg-2 hover:text-fg"
+                  }`}
+                >
+                  <span className="checker grid size-[64px] place-items-center overflow-hidden rounded-md">
+                    {l ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- 缩略图走 /api/layouts
+                      <img src={l.thumbUrl.replace("size=480", "size=160")} alt="" className="max-h-full max-w-full object-contain" />
+                    ) : (
+                      <Icon name="image" size={18} className="text-fg-3" />
+                    )}
+                  </span>
+                  <span className="w-full truncate text-center">{l ? l.name : "不套用"}</span>
+                </button>
+              );
+            })}
+            {layouts === null && <span className="self-center px-2 text-xs text-fg-3">加载中…</span>}
+          </div>
+        </section>
+        <section>
+          <div className="mb-2 text-xs font-medium text-fg-2">{layout ? "排版原尺寸" : "原始文件"}</div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {layout ? chip("original", "PNG", `${layout.width}×${layout.height}`) : chip("original", "原图", "不缩放")}
+          </div>
         </section>
         <section>
           <div className="mb-2 text-xs font-medium text-fg-2">
-            平台尺寸 <span className="font-normal text-fg-3">输出白底 JPEG，以平台后台的最新规则为准</span>
+            平台尺寸{" "}
+            <span className="font-normal text-fg-3">
+              {layout ? "按排版的图层约束重排，输出白底 JPEG" : "输出白底 JPEG，以平台后台的最新规则为准"}
+            </span>
           </div>
           <div className="flex flex-col gap-2.5">
             {[...groups].map(([platform, list]) => (
