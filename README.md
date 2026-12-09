@@ -1,5 +1,7 @@
 # feiAI
 
+[![CI](https://github.com/began-zhao/feiAI/actions/workflows/ci.yml/badge.svg)](https://github.com/began-zhao/feiAI/actions/workflows/ci.yml)
+
 面向电商团队**内部使用**的开源 AI 创作平台：围绕商品（SKU）生成白底图、场景图和商品短视频，支持批量生产和审核挑图、节点画布和排版。
 
 - 以商品为中心：先选商品，再选场景模板，提示词由模板和商品卖点自动拼好，运营不需要会写提示词
@@ -181,7 +183,7 @@ v0.2 时在 `.env` 里填的 `ARK_API_KEY` 仍然有效，会在后台显示为�
 ```
 apps/
   web/       Next.js（App Router）+ Tailwind v4：页面和 API
-  worker/    任务执行进程：领取任务 → 调用供应商 → 轮询 → 保存结果
+  worker/    任务执行进程：循环领取任务，交给 core 的 processTask（调用供应商 → 轮询 → 保存结果）
   demo/      演示站：复用 web 的界面，接口由浏览器里的 Service Worker 模拟（纯静态，可以放在任意静态托管上）
 packages/
   core/      供应商接口与实现、任务队列、额度账本、提示词拼装、文件存储
@@ -213,7 +215,8 @@ packages/
    - 异步接口：`submit` 返回 `{ kind: "pending", providerTaskId }`，再实现 `poll`
    - 可选 `discover`：返回渠道支持的模型列表，后台「拉取模型列表」会用到
    - 出错时抛出 `ProviderError`，并选对错误码，决定是否重试（`http.ts` 里的 `classify` 能处理常见情况）
-2. 加到 `protocols/index.ts` 的 `PROTOCOLS` 里，并在 `packages/db/src/schema.ts` 的 `providerProtocol` 枚举里加上 id，执行 `pnpm db:generate`
+2. 在 `types.ts` 的 `PROTOCOL_IDS` 里加上 id，加到 `protocols/index.ts` 的 `PROTOCOLS` 里，并在 `packages/db/src/schema.ts` 的 `providerProtocol` 枚举里加上 id，执行 `pnpm db:generate`（单元测试会检查这三处是否一致）
+3. 在 `packages/core/test/unit/protocols.test.ts` 里用假的 `fetch` 补上请求格式和错误归类的测试
 
 ## 演示站
 
@@ -239,6 +242,12 @@ pnpm demo:export
 
 导出时去掉密码哈希和渠道 Key，图片统一转成 WebP（最长边 1600），视频原样复制，并附上排版字体。
 
+只是想在本地看看演示站、或者调试演示站的代码，可以用 Mock 生成一份示意数据集，不需要任何模型 Key（需要一个新建的空数据库，脚本会拒绝在已有生成记录的库上运行）：
+
+```bash
+pnpm db:setup && pnpm demo:seed-mock && pnpm demo:export
+```
+
 ### 本地预览和部署
 
 ```bash
@@ -261,6 +270,34 @@ npx wrangler pages deploy apps/demo/dist --project-name feiai-demo
 
 给正式版新增或修改接口时，在 `apps/demo/src/sw/api.ts` 里加上对应的模拟；页面新增服务端数据时，在 `apps/demo/src/sw/pages.ts` 和 `apps/demo/src/protocol.ts` 里补上。
 
+## 测试
+
+测试分三层，CI（`.github/workflows/ci.yml`）在每次推送和 PR 时全部运行：
+
+| 层 | 命令 | 内容 | 需要 |
+|---|---|---|---|
+| 单元测试 | `pnpm test` | `packages/core` 的纯函数（提示词、任务参数、画布图计算、工作流、排版断行与重排、隐式标识、各协议的请求和错误归类）、演示站的模拟队列、排版预设 | 什么都不需要，几秒跑完 |
+| 集成测试 | `pnpm test:int` | 连真实 Postgres：任务队列（并发领取、重试、锁超时）、额度账本、批量生产、画布运行与上下游、工作流批次、登录会话、作品库翻页 | 一个专用的测试库 |
+| 端到端测试 | `pnpm test:e2e` | 用 Playwright 打开演示站，走一遍生成、批量、画布、排版、导出、后台、重置等流程 | 演示站数据集和构建产物 |
+
+集成测试每次运行都会**清空**测试库，所以库名必须包含 `test`，否则拒绝执行；库不存在时会自动创建：
+
+```bash
+docker compose up -d
+TEST_DATABASE_URL=postgres://feiai:feiai@localhost:5432/feiai_test pnpm test:int
+```
+
+端到端测试跑在演示站上（界面就是正式版的组件，接口由 Service Worker 模拟），不需要后端和模型 Key。第一次运行前准备数据集并构建：
+
+```bash
+# DATABASE_URL 指向一个新建的空库，比如 postgres://feiai:feiai@localhost:5432/feiai_demo
+pnpm db:setup && pnpm demo:seed-mock && pnpm demo:export && pnpm demo:build
+pnpm --filter @feiai/demo exec playwright install chromium   # 第一次需要
+pnpm test:e2e
+```
+
+测试代码放在各个包的 `test/` 目录（`packages/core/test/unit`、`packages/core/test/integration`、`apps/demo/test`、`apps/demo/e2e`）。
+
 ## 常用命令
 
 | 命令 | 作用 |
@@ -269,10 +306,12 @@ npx wrangler pages deploy apps/demo/dist --project-name feiai-demo
 | `pnpm db:setup` | 执行迁移并写入种子数据（可重复执行） |
 | `pnpm db:generate` | 修改 `packages/db/src/schema.ts` 后生成新的迁移文件 |
 | `pnpm typecheck` | 全仓库类型检查 |
+| `pnpm test` / `pnpm test:int` / `pnpm test:e2e` | 单元测试 / 集成测试 / 端到端测试（见[测试](#测试)） |
 | `pnpm build` | 构建 Web 生产版本 |
 | `pnpm storage:migrate` | 把本机目录里的文件复制到 S3（切换存储后执行一次） |
 | `pnpm fonts:download` | 预先下载排版字体到 `FONT_DIR`（内网部署时用） |
 | `pnpm demo:export` | 从当前实例导出演示站的数据集 |
+| `pnpm demo:seed-mock` | 在空的演示库里用 Mock 生成示意内容（之后再 `demo:export`） |
 | `pnpm demo:dev` / `pnpm demo:build` | 本地运行 / 构建演示站 |
 
 ## 安全说明

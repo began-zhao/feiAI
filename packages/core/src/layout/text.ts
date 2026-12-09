@@ -273,17 +273,20 @@ export function layoutText(text: string, fonts: FontLike[], style: TextStyle, bo
   let size = style.size;
   let shrunk = false;
   if (style.minSize && style.minSize < size && !fits(size)) {
-    // 二分查找能放下的最大字号（精确到 0.5px）
-    let lo = style.minSize;
-    let hi = size;
-    if (fits(lo)) {
-      while (hi - lo > 0.5) {
-        const mid = (lo + hi) / 2;
-        if (fits(mid)) lo = mid;
-        else hi = mid;
+    // 在 0.5px 的格子上二分查找能放下的最大字号；minSize 也放不下时用 minSize（后面再截断）
+    let best = style.minSize;
+    let lo = Math.ceil(style.minSize * 2);
+    let hi = Math.ceil(size * 2) - 1;
+    if (fits(best)) {
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (fits(mid / 2)) {
+          best = mid / 2;
+          lo = mid + 1;
+        } else hi = mid - 1;
       }
     }
-    size = Math.floor(lo * 2) / 2;
+    size = best;
     shrunk = true;
   }
 

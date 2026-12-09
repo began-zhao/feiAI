@@ -10,7 +10,9 @@
     "build": "vite build && vite build -c vite.sw.config.ts && node scripts/postbuild.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
-    "export-data": "tsx scripts/export-data.ts"
+    "export-data": "tsx scripts/export-data.ts",
+    "seed-mock": "tsx scripts/seed-mock.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@feiai/core": "workspace:*",
@@ -23,6 +25,7 @@
   },
   "devDependencies": {
     "@feiai/db": "workspace:*",
+    "@playwright/test": "1.65.1",
     "@tailwindcss/vite": "4.3.5",
     "@types/fontkit": "^2.0.9",
     "@types/node": "^24.19.4",

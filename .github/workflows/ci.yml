@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 类型检查 · 单元测试 · 构建
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm demo:build
+
+  integration:
+    name: 集成测试（Postgres）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: feiai
+          POSTGRES_PASSWORD: feiai
+          POSTGRES_DB: feiai_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U feiai"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://feiai:feiai@localhost:5432/feiai_test
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:int
+
+  e2e:
+    name: 端到端测试（演示站）
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: feiai
+          POSTGRES_PASSWORD: feiai
+          POSTGRES_DB: feiai_demo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U feiai"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://feiai:feiai@localhost:5432/feiai_demo
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # 排版字体（约 15 MB）按字体列表缓存，不用每次从 CDN 下载
+      - uses: actions/cache@v4
+        with:
+          path: data/fonts
+          key: fonts-${{ hashFiles('packages/core/src/layout/doc.ts') }}
+      - run: pnpm fonts:download
+
+      # 用 Mock 生成演示数据集，导出后构建演示站
+      - run: pnpm db:setup
+      - run: pnpm demo:seed-mock
+      - run: pnpm demo:export
+      - run: pnpm demo:build
+
+      - name: 安装 Playwright 浏览器
+        run: pnpm --filter @feiai/demo exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            apps/demo/playwright-report/
+            apps/demo/test-results/
+          retention-days: 7

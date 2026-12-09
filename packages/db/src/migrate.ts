@@ -1,9 +1,6 @@
-import { fileURLToPath } from "node:url";
-import { migrate } from "drizzle-orm/postgres-js/migrator";
-import { closeDb, getDb } from "./client";
+import { closeDb } from "./client";
+import { runMigrations } from "./migrator";
 
-const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
-
-await migrate(getDb(), { migrationsFolder });
+await runMigrations();
 console.log("数据库迁移完成");
 await closeDb();

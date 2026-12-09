@@ -10,5 +10,5 @@
       "next/navigation": ["./src/shims/navigation.ts"]
     }
   },
-  "include": ["src"]
+  "include": ["src", "test"]
 }

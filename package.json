@@ -11,6 +11,9 @@
     "dev": "pnpm --parallel --filter @feiai/web --filter @feiai/worker dev",
     "build": "pnpm --filter @feiai/web build",
     "typecheck": "pnpm -r typecheck",
+    "test": "vitest run --project unit --project web --project demo",
+    "test:int": "vitest run --project integration",
+    "test:e2e": "pnpm --filter @feiai/demo test:e2e",
     "db:generate": "pnpm --filter @feiai/db generate",
     "db:migrate": "pnpm --filter @feiai/db migrate",
     "db:seed": "pnpm --filter @feiai/db seed",
@@ -19,6 +22,10 @@
     "fonts:download": "pnpm --filter @feiai/core fonts:download",
     "demo:dev": "pnpm --filter @feiai/demo dev",
     "demo:build": "pnpm --filter @feiai/demo build",
+    "demo:seed-mock": "pnpm --filter @feiai/demo seed-mock",
     "demo:export": "pnpm --filter @feiai/demo export-data"
+  },
+  "devDependencies": {
+    "vitest": "5.1.1"
   }
 }
