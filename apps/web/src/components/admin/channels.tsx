@@ -29,6 +29,21 @@ export interface ChannelRow {
   enabled: boolean;
   models: ModelRow[];
 }
+export interface ModelStatsRow {
+  provider: string;
+  model: string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  avgSeconds: number | null;
+  errors: { code: string | null; message: string; count: number }[];
+}
+interface TestResult {
+  ok: boolean | null;
+  message: string;
+  latencyMs?: number;
+  models?: { model: string; listed: boolean }[];
+}
 export interface ProtocolOption {
   id: string;
   name: string;
@@ -64,12 +79,14 @@ type Modal =
 
 export function Channels({
   channels,
+  stats,
   protocols,
   secretReady,
   envChannel,
   mockVisible,
 }: {
   channels: ChannelRow[];
+  stats: ModelStatsRow[];
   protocols: ProtocolOption[];
   secretReady: boolean;
   envChannel: { model: string } | null;
@@ -78,6 +95,7 @@ export function Channels({
   const router = useRouter();
   const [modal, setModal] = useState<Modal>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tests, setTests] = useState<Record<string, TestResult | "busy">>({});
   const protocolName = (id: string) => protocols.find((p) => p.id === id)?.name ?? id;
   const mediaOf = (ch: ChannelRow): Media[] => protocols.find((p) => p.id === ch.protocol)?.media ?? ["image"];
 
@@ -87,6 +105,12 @@ export function Channels({
     const res = await api(url, { method, body });
     if (!res.ok) return setError(res.error);
     router.refresh();
+  }
+
+  async function test(ch: ChannelRow) {
+    setTests((t) => ({ ...t, [ch.id]: "busy" }));
+    const res = await api<TestResult>(`/api/admin/channels/${ch.id}/test`, { method: "POST" });
+    setTests((t) => ({ ...t, [ch.id]: res.ok ? res.data : { ok: false, message: res.error } }));
   }
 
   return (
@@ -124,6 +148,10 @@ export function Channels({
 
         {channels.map((ch) => {
           const protocol = protocols.find((p) => p.id === ch.protocol);
+          const t = tests[ch.id];
+          const result = t && t !== "busy" ? t : null;
+          const statOf = (model: string) => stats.find((x) => x.provider === ch.id && x.model === model);
+          const failures = ch.models.flatMap((m) => (statOf(m.model)?.errors ?? []).map((e) => ({ ...e, name: m.name })));
           return (
             <section key={ch.id} className={`rounded-2xl border border-line bg-panel ${ch.enabled ? "" : "opacity-70"}`}>
               <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-5 py-3.5">
@@ -135,6 +163,15 @@ export function Channels({
                   {ch.keyBroken ? "Key 无法解密，请重新填写" : ch.hasKey ? `Key ${ch.apiKeyHint ?? ""}` : "未填写 Key"}
                 </span>
                 <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    className={btnSmall}
+                    disabled={t === "busy"}
+                    title="调用供应商免费的模型列表接口，检查地址和 Key，不出图、不花钱"
+                    onClick={() => test(ch)}
+                  >
+                    {t === "busy" ? "测试中…" : "测试连接"}
+                  </button>
                   <button type="button" className={btnSmall} onClick={() => setModal({ kind: "channel", channel: ch })}>
                     编辑
                   </button>
@@ -153,9 +190,30 @@ export function Channels({
                   </button>
                 </div>
               </header>
+              {result && (
+                <div
+                  role="status"
+                  className={`border-b border-line px-5 py-2.5 text-[12px] ${result.ok === false ? "bg-danger-soft text-danger" : result.ok ? "text-fg-2" : "text-fg-3"}`}
+                >
+                  <span className="font-medium">{result.ok === false ? "✕ " : result.ok ? "✓ " : ""}</span>
+                  {result.message}
+                  {result.latencyMs !== undefined && <span className="text-fg-3">（{result.latencyMs} ms）</span>}
+                  {result.models?.some((m) => !m.listed) && (
+                    <span className="mt-1 block text-fg-3">
+                      不在列表里：
+                      <span className="font-mono text-[11.5px]">
+                        {result.models
+                          .filter((m) => !m.listed)
+                          .map((m) => m.model)
+                          .join("、")}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              )}
 
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[720px] text-left text-[12.5px]">
+                <table className="w-full min-w-[820px] text-left text-[12.5px]">
                   <thead className="text-xs text-fg-3">
                     <tr>
                       <th className="px-5 py-2.5 font-medium">显示名称</th>
@@ -163,6 +221,9 @@ export function Channels({
                       <th className="px-3 py-2.5 font-medium">可用于</th>
                       <th className="px-3 py-2.5 text-right font-medium">价格（点）</th>
                       <th className="px-3 py-2.5 font-medium">参考图</th>
+                      <th className="px-3 py-2.5 font-medium" title="最近 7 天的任务数、成功率和成功任务的平均耗时">
+                        近 7 天
+                      </th>
                       <th className="px-5 py-2.5 text-right font-medium">操作</th>
                     </tr>
                   </thead>
@@ -195,6 +256,9 @@ export function Channels({
                           <span className="text-fg-3"> / {isVideoModel(m.tools) ? "秒" : "张"}</span>
                         </td>
                         <td className="px-3 py-2.5 text-fg-2">{m.supportsReference ? "支持" : "不支持"}</td>
+                        <td className="px-3 py-2.5">
+                          <StatCell stat={statOf(m.model)} />
+                        </td>
                         <td className="px-5 py-2.5">
                           <div className="flex justify-end gap-1.5">
                             <button type="button" className={btnSmall} onClick={() => setModal({ kind: "model", channel: ch, model: m })}>
@@ -221,7 +285,7 @@ export function Channels({
                     ))}
                     {ch.models.length === 0 && (
                       <tr className="border-t border-line">
-                        <td colSpan={6} className="px-5 py-6 text-center text-fg-3">
+                        <td colSpan={7} className="px-5 py-6 text-center text-fg-3">
                           还没有模型。{protocol?.canDiscover ? "可以从渠道拉取模型列表，或者手动添加。" : "请手动添加。"}
                         </td>
                       </tr>
@@ -229,6 +293,22 @@ export function Channels({
                   </tbody>
                 </table>
               </div>
+              {failures.length > 0 && (
+                <div className="border-t border-line px-5 py-3 text-[12px]">
+                  <p className="mb-1 text-fg-3">近 7 天的失败原因</p>
+                  <ul className="flex flex-col gap-0.5">
+                    {failures.slice(0, 5).map((f, i) => (
+                      <li key={i} className="flex gap-2 text-fg-2">
+                        <span className="shrink-0 tabular-nums text-fg-3">×{f.count}</span>
+                        <span className="shrink-0">{f.name}</span>
+                        <span className="min-w-0 truncate text-fg-3" title={f.message}>
+                          {f.message || f.code || "未知错误"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <footer className="flex gap-2 border-t border-line px-5 py-3">
                 <button type="button" className={btnSmall} onClick={() => setModal({ kind: "model", channel: ch })}>
                   <Icon name="plus" size={12} />
@@ -263,6 +343,21 @@ export function Channels({
       )}
       {modal?.kind === "discover" && <DiscoverDialog channel={modal.channel} media={mediaOf(modal.channel)} onClose={() => setModal(null)} />}
     </>
+  );
+}
+
+function StatCell({ stat }: { stat: ModelStatsRow | undefined }) {
+  if (!stat || stat.total === 0) return <span className="text-fg-3">—</span>;
+  const done = stat.succeeded + stat.failed;
+  const rate = done ? Math.round((stat.succeeded / done) * 100) : null;
+  return (
+    <span className="whitespace-nowrap tabular-nums" title={`${stat.total} 个任务：成功 ${stat.succeeded}，失败 ${stat.failed}`}>
+      <span className={rate !== null && rate < 80 ? "text-danger" : "text-fg"}>{rate === null ? "进行中" : `${rate}%`}</span>
+      <span className="text-fg-3">
+        {" "}
+        · {stat.total} 次{stat.avgSeconds !== null ? ` · ${stat.avgSeconds < 60 ? `${Math.round(stat.avgSeconds)} 秒` : `${Math.round(stat.avgSeconds / 60)} 分`}` : ""}
+      </span>
+    </span>
   );
 }
 

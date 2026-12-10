@@ -1,0 +1,318 @@
+{
+  "_about": "2026-12-10 用真实百炼 Key 录下的响应（北京地域）。签名链接已替换成 example.com，不含 Key 和图片数据。",
+  "models": {
+    "status": 200,
+    "body": {
+      "object": "list",
+      "data": [
+        {
+          "id": "MiniMax/MiniMax-M4",
+          "object": "model",
+          "created": 1796780245,
+          "owned_by": "system"
+        },
+        {
+          "id": "decision-model-preview",
+          "object": "model",
+          "created": 1796719333,
+          "owned_by": "system"
+        },
+        {
+          "id": "qwen4-35b-a3b",
+          "object": "model",
+          "created": 1796381622,
+          "owned_by": "system"
+        },
+        {
+          "id": "qwen-image-2.1-pro",
+          "object": "model",
+          "created": 1791022057,
+          "owned_by": "system"
+        },
+        {
+          "id": "qwen-image-3.0-pro",
+          "object": "model",
+          "created": 1790566793,
+          "owned_by": "system"
+        },
+        {
+          "id": "qwen-image-3.0",
+          "object": "model",
+          "created": 1790220112,
+          "owned_by": "system"
+        },
+        {
+          "id": "qwen-image-2.0-pro-2026-06-22",
+          "object": "model",
+          "created": 1782972278,
+          "owned_by": "system"
+        },
+        {
+          "id": "qwen-image-2.0-pro-2026-04-22",
+          "object": "model",
+          "created": 1776952745,
+          "owned_by": "system"
+        },
+        {
+          "id": "wan2.7-image-pro",
+          "object": "model",
+          "created": 1780644939,
+          "owned_by": "system"
+        },
+        {
+          "id": "wan2.7-image",
+          "object": "model",
+          "created": 1780918614,
+          "owned_by": "system"
+        },
+        {
+          "id": "qwen-image-2.0-2026-03-03",
+          "object": "model",
+          "created": 1772537799,
+          "owned_by": "system"
+        },
+        {
+          "id": "qwen-image-2.0-pro",
+          "object": "model",
+          "created": 1772537784,
+          "owned_by": "system"
+        },
+        {
+          "id": "qwen-image-2.0-pro-2026-03-03",
+          "object": "model",
+          "created": 1772537768,
+          "owned_by": "system"
+        },
+        {
+          "id": "qwen-image-2.0",
+          "object": "model",
+          "created": 1772537751,
+          "owned_by": "system"
+        },
+        {
+          "id": "z-image-turbo",
+          "object": "model",
+          "created": 1766111685,
+          "owned_by": "system"
+        }
+      ],
+      "first_id": "model-id-0",
+      "last_id": "model-id-196",
+      "has_more": false,
+      "_note": "原列表 197 个模型，这里只留出图相关的和 3 个其它模型"
+    }
+  },
+  "badKeyCompat": {
+    "status": 401,
+    "body": {
+      "error": {
+        "message": "Incorrect API key provided. For details, see: https://help.aliyun.com/zh/model-studio/error-code#apikey-error",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "invalid_api_key"
+      },
+      "request_id": "7a9f9886-3e41-9520-8b0b-d71db3b8b005"
+    }
+  },
+  "badKeyNative": {
+    "status": 401,
+    "body": {
+      "code": "InvalidApiKey",
+      "message": "Invalid API-key provided.",
+      "request_id": "f3f3bc7f-1d6a-97bc-bf9f-e2cfc1369056"
+    }
+  },
+  "modelNotExist": {
+    "status": 400,
+    "body": {
+      "code": "InvalidParameter",
+      "message": "Model not exist.",
+      "request_id": "a0e63d6d-dfe5-9746-a144-10d762ba1a2b"
+    }
+  },
+  "qwenSyncSucceeded": {
+    "status": 200,
+    "body": {
+      "output": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "message": {
+              "content": [
+                {
+                  "image": "https://dashscope-result.oss.example.com/result.png"
+                }
+              ],
+              "role": "assistant"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "height": 1664,
+        "image_count": 1,
+        "width": 1248
+      },
+      "request_id": "13c4adc8-b3b6-9cbb-95c7-4272308b436d"
+    }
+  },
+  "imageAsyncCreated": {
+    "status": 200,
+    "body": {
+      "request_id": "b22b14fc-d75a-909a-8074-090061935926",
+      "output": {
+        "task_id": "63008f1f-815c-44a5-ac47-965c02e69bd2",
+        "task_status": "PENDING"
+      }
+    }
+  },
+  "imageAsyncRunning": {
+    "status": 200,
+    "body": {
+      "request_id": "4e05c184-1ff0-905d-b9be-befe60c45693",
+      "model": "wan2.7-image",
+      "output": {
+        "task_id": "d73cb5b8-47e3-49cb-855b-ef102bee28fa",
+        "task_status": "RUNNING",
+        "submit_time": "2026-12-10 17:37:27.657",
+        "scheduled_time": "2026-12-10 17:37:27.713"
+      }
+    }
+  },
+  "imageAsyncSucceeded": {
+    "status": 200,
+    "body": {
+      "request_id": "92cf3e4b-cf57-9df5-808a-2e4a7d990dc1",
+      "model": "wan2.7-image",
+      "output": {
+        "task_id": "63008f1f-815c-44a5-ac47-965c02e69bd2",
+        "task_status": "SUCCEEDED",
+        "submit_time": "2026-12-10 17:37:07.793",
+        "scheduled_time": "2026-12-10 17:37:07.898",
+        "end_time": "2026-12-10 17:37:13.138",
+        "finished": true,
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "message": {
+              "role": "assistant",
+              "content": [
+                {
+                  "image": "https://dashscope-result.oss.example.com/result.png",
+                  "type": "image"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "usage": {
+        "size": "1472*1472",
+        "total_tokens": 9442,
+        "image_count": 1,
+        "output_tokens": 2,
+        "input_tokens": 9440
+      }
+    }
+  },
+  "imageEditCreated": {
+    "status": 200,
+    "body": {
+      "request_id": "3128537b-65ac-97f2-ba78-83412ab228d8",
+      "output": {
+        "task_id": "5eaca0a7-4d74-4ee4-8f5e-b46d917a638e",
+        "task_status": "PENDING"
+      }
+    }
+  },
+  "imageEditRunning": {
+    "status": 200,
+    "body": {
+      "request_id": "efde1e75-a99c-9129-909d-3aa40a35b1f4",
+      "model": "wanx2.1-imageedit",
+      "output": {
+        "task_id": "5eaca0a7-4d74-4ee4-8f5e-b46d917a638e",
+        "task_status": "RUNNING",
+        "submit_time": "2026-12-10 17:44:49.695",
+        "scheduled_time": "2026-12-10 17:44:49.787",
+        "task_metrics": {
+          "TOTAL": 1,
+          "SUCCEEDED": 0,
+          "FAILED": 0
+        }
+      }
+    }
+  },
+  "imageEditSucceeded": {
+    "status": 200,
+    "body": {
+      "request_id": "3c49cab3-3a71-94c7-bc24-60dbd95f410b",
+      "model": "wanx2.1-imageedit",
+      "output": {
+        "task_id": "5eaca0a7-4d74-4ee4-8f5e-b46d917a638e",
+        "task_status": "SUCCEEDED",
+        "submit_time": "2026-12-10 17:44:49.695",
+        "scheduled_time": "2026-12-10 17:44:49.787",
+        "end_time": "2026-12-10 17:45:00.729",
+        "results": [
+          {
+            "url": "https://dashscope-result.oss.example.com/result.png"
+          }
+        ],
+        "task_metrics": {
+          "TOTAL": 1,
+          "SUCCEEDED": 1,
+          "FAILED": 0
+        }
+      },
+      "usage": {
+        "image_count": 1
+      }
+    }
+  },
+  "videoCreated": {
+    "status": 200,
+    "body": {
+      "request_id": "2803e97b-588d-9c91-8144-5fff1e630c23",
+      "output": {
+        "task_id": "6a6b6929-0e45-44b0-a6f2-cbfe2a04c338",
+        "task_status": "PENDING"
+      }
+    }
+  },
+  "videoRunning": {
+    "status": 200,
+    "body": {
+      "request_id": "2a8b153b-7e9c-9401-b1d6-4499931985b6",
+      "model": "wan2.2-i2v-flash",
+      "output": {
+        "task_id": "6a6b6929-0e45-44b0-a6f2-cbfe2a04c338",
+        "task_status": "RUNNING",
+        "submit_time": "2026-12-10 17:45:39.291",
+        "scheduled_time": "2026-12-10 17:45:39.355"
+      }
+    }
+  },
+  "videoSucceeded": {
+    "status": 200,
+    "body": {
+      "request_id": "dfb9ec6f-322e-9e1c-960d-41a57534df85",
+      "model": "wan2.2-i2v-flash",
+      "output": {
+        "task_id": "6a6b6929-0e45-44b0-a6f2-cbfe2a04c338",
+        "task_status": "SUCCEEDED",
+        "submit_time": "2026-12-10 17:45:39.291",
+        "scheduled_time": "2026-12-10 17:45:39.355",
+        "end_time": "2026-12-10 17:46:11.860",
+        "orig_prompt": "镜头从中景缓慢平稳地推近到商品特写，突出材质和细节，背景保持稳定",
+        "video_url": "https://dashscope-result.oss.example.com/result.png",
+        "actual_prompt": "镜头从中景缓慢平稳地推近，聚焦于一个蓝色的feiAI真空保温杯，逐渐过渡到特写，清晰展现其金属质感的表面和细腻的纹理。杯身贴有白色标签，标注“feiAI 真空保温杯 500ml”，字体清晰可见。银色瓶盖与黑色密封圈细节分明，背景保持简洁稳定，突出产品设计与材质的精致感。"
+      },
+      "usage": {
+        "duration": 5,
+        "video_count": 1,
+        "SR": 720
+      }
+    }
+  }
+}

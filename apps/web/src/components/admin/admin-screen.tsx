@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { AdminApiTokenView } from "@/lib/types";
 import { AdminTokenList } from "../developer/token-list";
-import { Channels, type ChannelRow, type ProtocolOption } from "./channels";
+import { Channels, type ChannelRow, type ModelStatsRow, type ProtocolOption } from "./channels";
 import { Members, type MemberView } from "./members";
 
 const fmt = (n: number) => n.toLocaleString("zh-CN");
@@ -25,6 +25,7 @@ export interface AdminData {
   /** 用量表里的渠道名称（已删除的渠道只能显示 id） */
   providerName: Record<string, string>;
   channels: ChannelRow[];
+  stats: ModelStatsRow[];
   protocols: ProtocolOption[];
   secretReady: boolean;
   envChannel: { model: string } | null;
@@ -34,7 +35,7 @@ export interface AdminData {
 }
 
 /** 管理后台：用量概览、成员与额度、模型渠道。 */
-export function AdminScreen({ tab, selfId, usage, members, providerName, channels, protocols, secretReady, envChannel, mockVisible, tokens }: AdminData) {
+export function AdminScreen({ tab, selfId, usage, members, providerName, channels, stats, protocols, secretReady, envChannel, mockVisible, tokens }: AdminData) {
   const tabCls = (active: boolean) =>
     `inline-flex h-8 items-center rounded-lg px-3 text-[13px] transition-colors duration-150 ${
       active ? "bg-selected text-fg" : "text-fg-2 hover:bg-hover hover:text-fg"
@@ -69,6 +70,7 @@ export function AdminScreen({ tab, selfId, usage, members, providerName, channel
       ) : tab === "models" ? (
         <Channels
           channels={channels}
+          stats={stats}
           protocols={protocols}
           secretReady={secretReady}
           envChannel={envChannel}

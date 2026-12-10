@@ -1,7 +1,8 @@
 /**
  * 后台管理模型渠道和模型。Key 加密保存，任何接口都不会把明文返回给前端。
  */
-import { and, asc, channelModels, channels, eq, getDb, type Channel, type ChannelModel, type ProviderProtocol, type ToolKind } from "@feiai/db";
+import { and, asc, channelModels, channels, eq, getDb, gte, sql, tasks, type Channel, type ChannelModel, type ProviderProtocol, type ToolKind } from "@feiai/db";
+import { ProviderError } from "./providers/errors";
 import { PROTOCOLS } from "./providers/protocols";
 import { invalidateProviders } from "./providers/registry";
 import { decryptSecret, encryptSecret, keyHint } from "./secrets";
@@ -138,6 +139,98 @@ export async function discoverModels(channelId: string): Promise<string[]> {
   const apiKey = ch.apiKeyEnc ? decryptSecret(ch.apiKeyEnc) : "";
   if (apiKey === null) throw new AppError("invalid", "API Key 无法解密，请重新填写");
   return protocol.discover({ baseUrl: ch.baseUrl, apiKey });
+}
+
+export interface ChannelTestResult {
+  /** null：这个协议没有免费的测试接口，没有测 */
+  ok: boolean | null;
+  message: string;
+  latencyMs?: number;
+  /** 渠道里配置的模型是否出现在供应商返回的模型列表里 */
+  models?: { model: string; listed: boolean }[];
+}
+
+/**
+ * 测试渠道：调用供应商免费的模型列表接口，验证地址、Key 和地域，并核对已配置的模型名。
+ * 不会生成图片，不产生费用。没有免费接口的协议（方舟）返回 ok: null。
+ */
+export async function testChannel(channelId: string): Promise<ChannelTestResult> {
+  const db = getDb();
+  const [ch] = await db.select().from(channels).where(eq(channels.id, channelId));
+  if (!ch) throw new AppError("not_found", "渠道不存在");
+  const protocol = PROTOCOLS[ch.protocol];
+  if (!protocol.discover) return { ok: null, message: "这个协议没有免费的测试接口。可以在工作台用这个渠道的模型生成一张图试试" };
+  if (!ch.apiKeyEnc) return { ok: false, message: "还没有填写 API Key" };
+  const apiKey = decryptSecret(ch.apiKeyEnc);
+  if (apiKey === null) return { ok: false, message: "API Key 无法解密（FEIAI_SECRET 变了？），请重新填写" };
+  const started = Date.now();
+  let listed: string[];
+  try {
+    listed = await protocol.discover({ baseUrl: ch.baseUrl, apiKey });
+  } catch (err) {
+    if (!(err instanceof ProviderError)) throw err;
+    const hint = err.code === "auth" ? "（Key 无效，或者 Key 和服务地址不在同一地域）" : "";
+    return { ok: false, message: `连接失败：${err.message}${hint}`, latencyMs: Date.now() - started };
+  }
+  const latencyMs = Date.now() - started;
+  const configured = await db.select({ model: channelModels.model }).from(channelModels).where(eq(channelModels.channelId, channelId)).orderBy(asc(channelModels.sortOrder));
+  const set = new Set(listed);
+  const models = configured.map((m) => ({ model: m.model, listed: set.has(m.model) }));
+  const missing = models.filter((m) => !m.listed).length;
+  const message = missing
+    ? `连接正常，有 ${missing} 个模型不在供应商返回的列表里（模型名写错，或者这个 Key 没有开通；部分供应商的视频模型不在列表里，也可能仍然可用）`
+    : `连接正常，供应商返回 ${listed.length} 个模型`;
+  return { ok: true, message, latencyMs, models };
+}
+
+export interface ModelStats {
+  provider: string;
+  model: string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  /** 成功任务从开始执行到完成的平均秒数 */
+  avgSeconds: number | null;
+  /** 最常见的失败原因 */
+  errors: { code: string | null; message: string; count: number }[];
+}
+
+/** 最近 days 天每个渠道、每个模型的任务数、成功率、平均耗时和常见失败原因（按 provider = 渠道 id 分组）。 */
+export async function channelStats(days = 7): Promise<ModelStats[]> {
+  const db = getDb();
+  const since = new Date(Date.now() - days * 86_400_000);
+  const rows = await db
+    .select({
+      provider: tasks.provider,
+      model: tasks.model,
+      total: sql<number>`count(*)`.mapWith(Number),
+      succeeded: sql<number>`count(*) filter (where ${tasks.status} = 'succeeded')`.mapWith(Number),
+      failed: sql<number>`count(*) filter (where ${tasks.status} = 'failed')`.mapWith(Number),
+      avgSeconds: sql<number | null>`avg(extract(epoch from ${tasks.finishedAt} - ${tasks.startedAt})) filter (where ${tasks.status} = 'succeeded')`,
+    })
+    .from(tasks)
+    .where(gte(tasks.createdAt, since))
+    .groupBy(tasks.provider, tasks.model);
+  const errs = await db
+    .select({
+      provider: tasks.provider,
+      model: tasks.model,
+      code: tasks.errorCode,
+      message: sql<string>`left(coalesce(${tasks.error}, ''), 120)`,
+      count: sql<number>`count(*)`.mapWith(Number),
+    })
+    .from(tasks)
+    .where(and(gte(tasks.createdAt, since), eq(tasks.status, "failed")))
+    .groupBy(tasks.provider, tasks.model, tasks.errorCode, sql`left(coalesce(${tasks.error}, ''), 120)`)
+    .orderBy(sql`count(*) desc`);
+  return rows.map((r) => ({
+    ...r,
+    avgSeconds: r.avgSeconds === null ? null : Math.round(Number(r.avgSeconds) * 10) / 10,
+    errors: errs
+      .filter((e) => e.provider === r.provider && e.model === r.model)
+      .slice(0, 3)
+      .map(({ code, message, count }) => ({ code, message, count })),
+  }));
 }
 
 /** 后台表单用的协议列表。 */
