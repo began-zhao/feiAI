@@ -18,7 +18,7 @@
 
 - Docker 24+ 和 Docker Compose v2.20+（`docker compose version` 查看）
 - 2 核 CPU、2GB 内存起步（Worker 自动抠图默认的 U²-Net 模型多占约 0.45GB；内存紧张时用 `CUTOUT_MODEL=u2netp`，约 0.1GB）
-- 磁盘：镜像约 1GB，加上生成的图片和视频。文件多了以后可以改用对象存储（`STORAGE_DRIVER=s3`）
+- 磁盘：web、worker 镜像各约 110MB（下载大小，压缩后），抠图模型第一次用到时下载到 `data` 卷（默认的 U²-Net 约 176MB），再加上生成的图片和视频。文件多了以后可以改用对象存储（`STORAGE_DRIVER=s3`）
 - 镜像支持 `linux/amd64` 和 `linux/arm64`
 
 镜像发布在 GitHub Container Registry：
