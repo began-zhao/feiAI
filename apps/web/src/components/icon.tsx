@@ -63,6 +63,7 @@ const PATHS = {
   ),
   sparkle: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />,
   plus: <path d="M12 5v14M5 12h14" />,
+  code: <path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16" />,
   search: (
     <>
       <circle cx="11" cy="11" r="7" />

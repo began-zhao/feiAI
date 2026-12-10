@@ -4,6 +4,7 @@
  * 和 apps/web 里对应的服务端页面查出来的数据一致。
  */
 import type { AdminData } from "@/components/admin/admin-screen";
+import type { DeveloperData } from "@/components/developer/developer-screen";
 import type { AssetFilters } from "@/components/assets/asset-library";
 import type { ShellUser } from "@/components/app-shell";
 import type { ProductsData } from "@/components/products/products-screen";
@@ -82,6 +83,7 @@ export interface PageData {
     fonts: string[];
   };
   admin: AdminData;
+  developer: DeveloperData;
 }
 
 export type PageName = keyof PageData;

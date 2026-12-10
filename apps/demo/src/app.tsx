@@ -26,6 +26,7 @@ const EditPage = page("EditPage");
 const LayoutsPage = page("LayoutsPage");
 const LayoutPage = page("LayoutPage");
 const AdminPage = page("AdminPage");
+const DeveloperPage = page("DeveloperPage");
 
 type Route = { pattern: RegExp; keys: string[]; render: (p: Record<string, string>) => ReactNode };
 const route = (path: string, render: Route["render"]): Route => {
@@ -49,6 +50,7 @@ const APP_ROUTES: Route[] = [
   route("/layouts", () => <LayoutsPage />),
   route("/layouts/:id", (p) => <LayoutPage id={p.id!} />),
   route("/admin", () => <AdminPage />),
+  route("/developer", () => <DeveloperPage />),
 ];
 
 function match(pathname: string) {

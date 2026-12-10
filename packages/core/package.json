@@ -13,7 +13,8 @@
     "./validation": "./src/validation.ts",
     "./task-spec": "./src/task-spec.ts",
     "./product-import": "./src/product-import.ts",
-    "./edit-ops": "./src/edit/ops.ts"
+    "./edit-ops": "./src/edit/ops.ts",
+    "./openapi": "./src/api/openapi.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

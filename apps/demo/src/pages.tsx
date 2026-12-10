@@ -3,6 +3,7 @@
  */
 import { lazy, useEffect, useState } from "react";
 import { AdminScreen } from "@/components/admin/admin-screen";
+import { DeveloperScreen } from "@/components/developer/developer-screen";
 import { AssetLibrary } from "@/components/assets/asset-library";
 import { BatchList } from "@/components/batch/batch-list";
 import { BatchReview } from "@/components/batch/batch-review";
@@ -125,6 +126,11 @@ export function LayoutPage({ id }: { id: string }) {
     }
   }, [d?.fonts]);
   return d && <LayoutEditor layout={d.layout} products={d.products} />;
+}
+
+export function DeveloperPage() {
+  const d = usePageData("developer");
+  return d && <DeveloperScreen {...d} />;
 }
 
 export function AdminPage() {

@@ -7,6 +7,7 @@ import type { LayoutDoc } from "@feiai/core/layout";
 import { fileUrl } from "@feiai/core/shared";
 import { AppError } from "@feiai/core/task-spec";
 import {
+  createApiTokenSchema,
   adjustCreditsSchema,
   assetQuerySchema,
   createBatchSchema,
@@ -47,6 +48,7 @@ import { loadPage } from "./pages";
 import { advance, me, tasksWhere } from "./sim";
 import { resetState, withState, type DemoState } from "./store";
 import { taskView } from "./views";
+import * as T from "./tokens";
 
 type Ctx = { req: Request; url: URL; params: string[]; s: DemoState };
 type Handler = (c: Ctx) => Response | Promise<Response>;
@@ -468,6 +470,15 @@ on("POST", "/api/admin/users/:id/password", ({ params, s }) => {
   if (uid === admin.id) throw new HttpError(400, "请在右上角菜单里修改自己的密码");
   if (!s.data.users.some((u) => u.id === uid)) throw new AppError("not_found", "成员不存在");
   return json({ password: L.demoPassword() });
+});
+
+// ---------------------------------------------------------------- API Token
+
+on("GET", "/api/tokens", ({ s }) => json({ tokens: T.myTokens(s) }));
+on("POST", "/api/tokens", async ({ req, s }) => json(T.createToken(s, createApiTokenSchema.parse(await req.json())), 201));
+on("DELETE", "/api/tokens/:id", ({ params, s }) => {
+  T.revokeToken(s, id(params[0]));
+  return json({ ok: true });
 });
 
 // 模型渠道：演示站只能查看

@@ -66,6 +66,31 @@ export const sessions = pgTable(
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
 
+/**
+ * 个人 API Token（开放接口、MCP 用）。数据库只存 token 的 SHA-256，明文只在创建时显示一次。
+ * 用 token 发起的任务记在 token 主人名下、扣主人的额度。主人或管理员可以吊销；账号停用后 token 也失效。
+ */
+export const apiTokens = pgTable(
+  "api_tokens",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** token 的 SHA-256（hex） */
+    tokenHash: text("token_hash").notNull(),
+    /** 明文开头几位，列表里用来辨认（如 feiai_AbC1…） */
+    prefix: text("prefix").notNull(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    /** 为空表示永不过期 */
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    /** 谁吊销的（主人自己或管理员） */
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("api_tokens_hash_idx").on(t.tokenHash), index("api_tokens_user_idx").on(t.userId, t.createdAt)],
+);
+
 export const creditLedger = pgTable(
   "credit_ledger",
   {
@@ -353,6 +378,8 @@ export const tasks = pgTable(
     canvasId: uuid("canvas_id").references(() => canvases.id, { onDelete: "set null" }),
     /** 图片编辑：在哪张结果上编辑的（编辑记录按它串起来）。原图是上传的图或商品图时为空。 */
     sourceResultId: uuid("source_result_id").references((): AnyPgColumn => results.id, { onDelete: "set null" }),
+    /** 通过开放接口（API Token）发起的任务。删除 token 后保留任务。 */
+    apiTokenId: uuid("api_token_id").references(() => apiTokens.id, { onDelete: "set null" }),
     /** 越小越先执行。工作台单次生成为 0，批量为 10，避免批量任务堵住交互。 */
     priority: integer("priority").notNull().default(0),
     input: jsonb("input").$type<TaskInput>().notNull(),
@@ -377,6 +404,7 @@ export const tasks = pgTable(
     index("tasks_canvas_idx").on(t.canvasId, t.createdAt),
     index("tasks_user_idx").on(t.userId, t.createdAt),
     index("tasks_source_idx").on(t.sourceResultId).where(sql`${t.sourceResultId} is not null`),
+    index("tasks_api_token_idx").on(t.apiTokenId, t.createdAt).where(sql`${t.apiTokenId} is not null`),
   ],
 );
 
@@ -418,6 +446,7 @@ export type BatchKind = (typeof batchKind.enumValues)[number];
 export type Upload = typeof uploads.$inferSelect;
 export type Layout = typeof layouts.$inferSelect;
 export type Result = typeof results.$inferSelect;
+export type ApiToken = typeof apiTokens.$inferSelect;
 export type Channel = typeof channels.$inferSelect;
 export type ChannelModel = typeof channelModels.$inferSelect;
 export type ProviderProtocol = (typeof providerProtocol.enumValues)[number];

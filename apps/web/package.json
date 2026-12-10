@@ -13,6 +13,8 @@
   "dependencies": {
     "@feiai/core": "workspace:*",
     "@feiai/db": "workspace:*",
+    "@feiai/mcp": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@xyflow/react": "^12.12.1",
     "fflate": "^0.8.4",
     "fontkit": "^2.0.4",

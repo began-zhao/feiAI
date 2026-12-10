@@ -51,6 +51,8 @@ export interface CreateBatchArgs {
   aspectRatio: TaskInput["aspectRatio"];
   countPerItem: number;
   userPrompt?: string;
+  /** 通过开放接口提交时记下是哪个 token */
+  apiTokenId?: string;
 }
 
 /** 批量只能选没归档的商品（归档的商品不出现在选择器里，这里防止直接调接口）。 */
@@ -106,7 +108,7 @@ export async function createBatch(args: CreateBatchArgs): Promise<Batch> {
         templateIds,
       })
       .returning();
-    await enqueueTasks(tx, args.userId, specs, { batchId: batch!.id, priority: BATCH_PRIORITY });
+    await enqueueTasks(tx, args.userId, specs, { batchId: batch!.id, priority: BATCH_PRIORITY, apiTokenId: args.apiTokenId });
     return batch!;
   });
 }
@@ -117,6 +119,7 @@ export interface CreateWorkflowBatchArgs {
   workflowId: string;
   productIds: string[];
   values: FieldValues;
+  apiTokenId?: string;
 }
 
 type SnapshotGraph = { nodes: GraphNode[]; edges: GraphEdge[] };
@@ -164,7 +167,7 @@ export async function createWorkflowBatch(args: CreateWorkflowBatchArgs): Promis
       tx,
       args.userId,
       compiled.flatMap((c) => c.specs),
-      { batchId: batch!.id, priority: BATCH_PRIORITY },
+      { batchId: batch!.id, priority: BATCH_PRIORITY, apiTokenId: args.apiTokenId },
     );
     return batch!;
   });

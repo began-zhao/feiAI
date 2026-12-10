@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/client";
 import { Icon } from "./icon";
@@ -65,6 +66,10 @@ export function UserMenu({ name, email, role }: { name: string; email: string; r
             <Icon name="key" size={15} className="text-fg-3" />
             修改密码
           </button>
+          <Link href="/developer" role="menuitem" className={item} onClick={() => setOpen(false)}>
+            <Icon name="code" size={15} className="text-fg-3" />
+            API 与 MCP
+          </Link>
           <button type="button" role="menuitem" className={item} onClick={logout}>
             <Icon name="logout" size={15} className="text-fg-3" />
             退出登录

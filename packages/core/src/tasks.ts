@@ -94,7 +94,7 @@ export async function enqueueTasks(
   tx: DbTx,
   userId: string,
   specs: TaskSpec[],
-  opts: { batchId?: string; canvasId?: string; priority?: number } = {},
+  opts: { batchId?: string; canvasId?: string; priority?: number; apiTokenId?: string } = {},
 ): Promise<Task[]> {
   const total = specs.reduce((n, s) => n + s.cost, 0);
   const charged = await tx
@@ -107,7 +107,14 @@ export async function enqueueTasks(
   const rows = await tx
     .insert(tasks)
     .values(
-      specs.map((s) => ({ ...s, userId, batchId: opts.batchId, canvasId: opts.canvasId, priority: opts.priority ?? 0 })),
+      specs.map((s) => ({
+        ...s,
+        userId,
+        batchId: opts.batchId,
+        canvasId: opts.canvasId,
+        apiTokenId: opts.apiTokenId,
+        priority: opts.priority ?? 0,
+      })),
     )
     .returning();
   await tx
@@ -145,13 +152,16 @@ export async function resolveReferences(
   return keys;
 }
 
-export async function createTask(args: CreateTaskArgs & { firstFrame?: ReferenceRef }): Promise<Task> {
+/** apiTokenId：通过开放接口提交时记下是哪个 token。 */
+export async function createTask(args: CreateTaskArgs & { firstFrame?: ReferenceRef; apiTokenId?: string }): Promise<Task> {
+  const { apiTokenId, ...rest } = args;
+  args = rest;
   if (args.firstFrame) {
     const keys = await resolveReferences(args.userId, [args.firstFrame]);
     args = { ...args, referenceKeys: [keys.get(args.firstFrame.id)!] };
   }
   const [spec] = await prepareTasks([args]);
-  const [task] = await getDb().transaction((tx) => enqueueTasks(tx, args.userId, [spec!]));
+  const [task] = await getDb().transaction((tx) => enqueueTasks(tx, args.userId, [spec!], { apiTokenId }));
   return task!;
 }
 

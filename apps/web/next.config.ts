@@ -7,7 +7,7 @@ const rootEnv = resolve(import.meta.dirname, "../../.env");
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 const config: NextConfig = {
-  transpilePackages: ["@feiai/core", "@feiai/db"],
+  transpilePackages: ["@feiai/core", "@feiai/db", "@feiai/mcp"],
   serverExternalPackages: ["postgres"],
   // 不自动生成 AGENTS.md
   agentRules: false,

@@ -1,13 +1,15 @@
 /**
  * 数据库行 → 前端视图的纯映射。服务端页面和演示站的模拟服务端共用，不访问数据库。
  */
-import type { AssetRow, BatchSummary, LayoutSummary, ModelOption, TaskWithResults, WorkflowSummary } from "@feiai/core";
+import type { AdminApiTokenRow, ApiTokenRow, AssetRow, BatchSummary, LayoutSummary, ModelOption, TaskWithResults, WorkflowSummary } from "@feiai/core";
 import { isGen, nodeRatio, type GraphEdge, type GraphNode } from "@feiai/core/canvas-graph";
 import { EDIT_META } from "@feiai/core/edit-ops";
 import { SAMPLE_PRODUCT, fieldDefault, fieldId, instantiate, type WorkflowForm } from "@feiai/core/canvas-workflow";
 import { cellKeyOf, describeErrorCode, fileUrl, latestPerCell } from "@feiai/core/shared";
 import type { Batch, Product, Result, Template } from "@feiai/db";
 import type {
+  AdminApiTokenView,
+  ApiTokenView,
   AssetView,
   BatchDetailView,
   BatchSummaryView,
@@ -248,4 +250,25 @@ export function toModelView(m: ModelOption): ModelView {
     supportsReference: m.supportsReference,
     editOps: m.editOps ?? [],
   };
+}
+
+const iso = (d: Date | null) => d?.toISOString() ?? null;
+
+export function toApiTokenView(t: ApiTokenRow): ApiTokenView {
+  return {
+    id: t.id,
+    name: t.name,
+    prefix: t.prefix,
+    status: t.status,
+    createdAt: t.createdAt.toISOString(),
+    lastUsedAt: iso(t.lastUsedAt),
+    expiresAt: iso(t.expiresAt),
+    revokedAt: iso(t.revokedAt),
+    tasks: t.tasks,
+    credits: t.credits,
+  };
+}
+
+export function toAdminApiTokenView(t: AdminApiTokenRow): AdminApiTokenView {
+  return { ...toApiTokenView(t), owner: t.owner };
 }

@@ -7,6 +7,7 @@
 import { fetchStatic } from "./files";
 import { files, kv } from "./idb";
 import { reviveDates, type DemoDataset } from "./dataset";
+import type { DemoToken } from "./tokens";
 
 /** 预置结果池里的一张图 / 一条视频：模拟生成时从这里挑 */
 export interface PoolItem {
@@ -35,6 +36,8 @@ export interface DemoState {
   counters: Record<string, number>;
   /** 编辑任务完成后还没画出来的结果（见 edits.ts 的 renderPending） */
   renders?: { resultId: string; taskId: string; index: number }[];
+  /** 新建的 API Token（见 tokens.ts） */
+  tokens?: DemoToken[];
 }
 
 const STATE_KEY = "state";
