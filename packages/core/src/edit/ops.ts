@@ -3,6 +3,7 @@
  *
  * 哪个模型能做哪些操作由协议决定（editOpsFor），管理员只需要给模型勾上「图片编辑」：
  * - 百炼 wanx2.1-imageedit：消除、局部重绘、扩图、高清放大、指令编辑、去文字（原生接口）
+ * - 百炼 qwen-image、wan2.6 / 2.7-image：指令编辑、去文字
  * - OpenAI gpt-image：消除、局部重绘（带蒙版的 edits）、扩图（补边后当成局部重绘）、指令编辑、去文字
  * - 其余能接收参考图的出图模型（Seedream、Gemini 等）：指令编辑、去文字（用一句指令完成）
  * - 抠图：worker 本机的 U²-Net（见 @feiai/cutout），不调用外部接口、不扣额度
@@ -113,9 +114,10 @@ export function editPrompt(op: EditOp, userPrompt: string | undefined): string {
     case "inpaint":
       return `${text}。只修改涂抹的区域，与周围的光照、透视和风格保持一致`;
     case "outpaint":
+      // 实测（百炼 wanx2.1-imageedit）：只说「补全背景和环境」时，模型会在扩出来的区域里再画几个同样的商品
       return text
-        ? `向四周自然延展画面：${text}。保持原图内容、光照和透视不变`
-        : "向四周自然延展画面，补全背景和环境，保持原图内容、光照和透视不变，不要添加文字";
+        ? `向四周自然延展画面：${text}。保持原图内容、光照和透视不变，扩出的区域不要出现新的商品`
+        : "沿用原图的背景向四周自然延展，扩出的区域只有背景，不要添加新的商品、物体或文字，保持原图内容、光照和透视不变";
     case "upscale":
       return "高清放大，补充细节，保持内容不变";
     case "instruct":
@@ -133,7 +135,9 @@ export function editOpsFor(protocol: string, model: string): EditOp[] {
     case "mock":
       return ["erase", "inpaint", "outpaint", "upscale", "instruct", "remove_text"];
     case "dashscope":
-      return /imageedit/i.test(model) ? ["erase", "inpaint", "outpaint", "upscale", "instruct", "remove_text"] : [];
+      if (/imageedit/i.test(model)) return ["erase", "inpaint", "outpaint", "upscale", "instruct", "remove_text"];
+      // 千问 / 万相出图模型（和 protocols/dashscope.ts 的 isImageModel 一致）
+      return /^(qwen-image|wan2\.[6-9]-image)/i.test(model) ? ["instruct", "remove_text"] : [];
     case "openai-images":
       return /gpt-image/i.test(model) ? ["erase", "inpaint", "outpaint", "instruct", "remove_text"] : ["instruct", "remove_text"];
     case "openai-chat-image":

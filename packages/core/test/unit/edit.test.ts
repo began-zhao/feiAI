@@ -48,6 +48,8 @@ describe("编辑操作", () => {
   it("各协议支持的操作", () => {
     expect(editOpsFor("dashscope", "wanx2.1-imageedit")).toContain("upscale");
     expect(editOpsFor("dashscope", "wan2.6-i2v")).toEqual([]);
+    expect(editOpsFor("dashscope", "qwen-image-3.0")).toEqual(["instruct", "remove_text"]);
+    expect(editOpsFor("dashscope", "wan2.7-image-pro")).toEqual(["instruct", "remove_text"]);
     expect(editOpsFor("openai-images", "gpt-image-1")).toEqual(["erase", "inpaint", "outpaint", "instruct", "remove_text"]);
     expect(editOpsFor("openai-images", "flux-kontext")).toEqual(["instruct", "remove_text"]);
     expect(editOpsFor("ark", "doubao-seedream-4-0")).toEqual(["instruct", "remove_text"]);

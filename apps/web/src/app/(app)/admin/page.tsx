@@ -1,4 +1,4 @@
-import { listAllApiTokens, listChannels, listMembers, listProviders, mockProvider, protocolOptions, usageOverview } from "@feiai/core";
+import { channelStats, listAllApiTokens, listChannels, listMembers, listProviders, mockProvider, protocolOptions, usageOverview } from "@feiai/core";
 import { AdminScreen } from "@/components/admin/admin-screen";
 import { requireAdmin } from "@/lib/session";
 import { toAdminApiTokenView } from "@/lib/view-model";
@@ -7,12 +7,13 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const admin = await requireAdmin();
   const t = (await searchParams).tab;
   const tab = t === "members" || t === "models" || t === "tokens" ? t : "overview";
-  const [usage, members, channels, providers, tokens] = await Promise.all([
+  const [usage, members, channels, providers, tokens, stats] = await Promise.all([
     usageOverview(),
     listMembers(),
     listChannels(),
     listProviders(),
     tab === "tokens" ? listAllApiTokens() : Promise.resolve([]),
+    tab === "models" ? channelStats() : Promise.resolve([]),
   ]);
   const providerName: Record<string, string> = Object.fromEntries([
     ["volcengine", "火山方舟"],
@@ -47,6 +48,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
           enabled: m.enabled,
         })),
       }))}
+      stats={stats}
       protocols={protocolOptions()}
       secretReady={(process.env.FEIAI_SECRET ?? "").length >= 16}
       envChannel={process.env.ARK_API_KEY ? { model: process.env.ARK_IMAGE_MODEL || "doubao-seedream-4-0-250828" } : null}

@@ -27,6 +27,7 @@ import {
   MAX_BATCH_IMAGES,
   canEditLayout,
   canvasTaskIds,
+  channelStats,
   getLayout,
   listAssets,
   listBatches,
@@ -238,6 +239,7 @@ const loaders: { [N in PageName]: Loader<N> } = {
       members: listMembers(s).map((m) => ({ ...m, lastLoginAt: m.lastLoginAt?.toISOString() ?? null })),
       providerName: s.data.admin.providerName,
       channels: s.data.admin.channels,
+      stats: t === "models" ? channelStats(s) : [],
       protocols: s.data.admin.protocols,
       // 演示站不保存 Key，「加密密钥」视为已配置，不显示配置提示
       secretReady: true,

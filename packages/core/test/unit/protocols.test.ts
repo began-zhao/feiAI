@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import sharp from "sharp";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ProviderError } from "../../src/providers/errors";
@@ -113,6 +114,15 @@ describe("http 工具", () => {
     expect((await caught(loadImage({ url: "https://cdn/text" }))).message).toContain("不是 PNG");
     expect((await caught(loadImage({ url: "https://cdn/gone" }))).message).toContain("HTTP 404");
     expect((await caught(loadImage({}))).message).toBe("供应商没有返回图片");
+  });
+
+  it("下载结果时读响应体超时，报成可重试的 upstream 错误并说明原因", async () => {
+    // 响应头很快回来，但响应体读到一半超时（实测百炼的结果存储有时只有十几 KB/s）
+    serve([/slow\.png$/, () => ({ ok: true, status: 200, headers: new Headers(), arrayBuffer: () => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError")) }) as unknown as Response]);
+    const e = await caught(loadImage({ url: "https://cdn/slow.png" }));
+    expect(e.code).toBe("upstream");
+    expect(e.retryable).toBe(true);
+    expect(e.message).toBe("下载生成结果失败：180 秒内没有下载完，供应商的存储可能太慢");
   });
 
   it("loadVideo：只接受 MP4", async () => {
@@ -260,8 +270,98 @@ describe("百炼万相视频", () => {
     expect([e.code, e.message]).toEqual(["invalid_request", "图片尺寸不符合要求"]);
   });
 
-  it("不能直接出图（只有视频和图像编辑）", async () => {
-    expect((await caught(dashscopeProtocol.submit(dash, req()))).code).toBe("invalid_request");
+  it("不是出图模型时不能出图", async () => {
+    const e = await caught(dashscopeProtocol.submit(dash, req({ model: "wan2.6-i2v" })));
+    expect([e.code, e.message]).toEqual(["invalid_request", "wan2.6-i2v 不是百炼的出图模型（支持 qwen-image、wan2.6-image、wan2.7-image）"]);
+  });
+});
+
+describe("百炼千问 / 万相出图", () => {
+  const dash = { baseUrl: "https://dashscope.example.com/api/v1", apiKey: "dk" };
+  const choices = (...urls: string[]) => ({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: urls.map((image) => ({ type: "image", image })) } }] });
+  let TRANSPARENT: Buffer;
+  beforeAll(async () => {
+    TRANSPARENT = await sharp({ create: { width: 8, height: 8, channels: 4, background: { r: 0, g: 0, b: 255, alpha: 0 } } }).png().toBuffer();
+  });
+
+  it("异步模型：商品图铺白底转 JPEG，按比例传像素尺寸，n 等于张数", async () => {
+    serve([/image-generation\/generation$/, () => json({ output: { task_id: "g1", task_status: "PENDING" }, request_id: "r" })]);
+    const out = await dashscopeProtocol.submit(
+      dash,
+      req({ model: "wan2.7-image", prompt: "木桌上的杯子", count: 3, seed: 2147483650, references: [{ data: TRANSPARENT, mime: "image/png" }, { data: PNG, mime: "image/png" }] }),
+    );
+    expect(out).toEqual({ kind: "pending", providerTaskId: "gen:1248*1664:g1", pollAfterMs: 5000 });
+    expect(calls[0]!.url).toBe("https://dashscope.example.com/api/v1/services/aigc/image-generation/generation");
+    expect(calls[0]!.headers["x-dashscope-async"]).toBe("enable");
+    const content = calls[0]!.json.input.messages[0].content;
+    expect(calls[0]!.json.input.messages[0].role).toBe("user");
+    expect(content).toHaveLength(3);
+    expect(content[0].image).toMatch(/^data:image\/jpeg;base64,/);
+    expect(content[2]).toEqual({ text: "木桌上的杯子" });
+    expect(calls[0]!.json.parameters).toEqual({ n: 3, size: "1248*1664", watermark: false, seed: 3 });
+    // 透明处铺成了白色
+    const flat = await sharp(Buffer.from(content[0].image.split(",")[1], "base64")).raw().toBuffer({ resolveWithObject: true });
+    expect(flat.info.channels).toBe(3);
+    expect([...flat.data.subarray(0, 3)].every((v) => v > 245)).toBe(true);
+  });
+
+  it("轮询：下载所有图片；审核失败归为 content_policy；还在跑时继续等", async () => {
+    serve(
+      [/tasks\/run$/, () => json({ output: { task_id: "run", task_status: "RUNNING" } })],
+      [/tasks\/ok$/, () => json({ output: { task_id: "ok", task_status: "SUCCEEDED", finished: true, ...choices("https://oss/a.png", "https://oss/a.png") }, usage: { image_count: 2 } })],
+      [/tasks\/bad$/, () => json({ output: { task_id: "bad", task_status: "FAILED", code: "DataInspectionFailed", message: "Input data may contain inappropriate content." } })],
+      [/a\.png$/, () => new Response(new Uint8Array(PNG))],
+    );
+    expect(await dashscopeProtocol.poll!(dash, "gen:1472*1472:run", req())).toEqual({ kind: "pending", providerTaskId: "gen:1472*1472:run", pollAfterMs: 3000 });
+    const done = await dashscopeProtocol.poll!(dash, "gen:1472*1472:ok", req());
+    expect(done.kind === "done" && done.files.map((f) => f.mime)).toEqual(["image/png", "image/png"]);
+    expect((await caught(dashscopeProtocol.poll!(dash, "gen:1472*1472:bad", req()))).code).toBe("content_policy");
+  });
+
+  it("qwen-image-2.0 走同步接口，直接返回图片；支持 data URL 结果", async () => {
+    serve([/multimodal-generation\/generation$/, () => json({ output: choices(`data:image/png;base64,${PNG.toString("base64")}`), usage: { image_count: 1 } })]);
+    const out = await dashscopeProtocol.submit(dash, req({ model: "qwen-image-2.0-pro", aspectRatio: "16:9" }));
+    expect(out.kind === "done" && out.files).toHaveLength(1);
+    expect(calls[0]!.headers["x-dashscope-async"]).toBeUndefined();
+    expect(calls[0]!.json.parameters.size).toBe("1968*1104");
+    // 没有参考图时 content 只有文字
+    expect(calls[0]!.json.input.messages[0].content).toEqual([{ text: "一只杯子" }]);
+  });
+
+  it("qwen-image-3.0 走异步；同步接口报错时带上百炼的错误码", async () => {
+    serve([/image-generation\/generation$/, () => json({ output: { task_id: "g3" } })]);
+    await dashscopeProtocol.submit(dash, req({ model: "qwen-image-3.0-pro" }));
+    expect(calls[0]!.url).toMatch(/image-generation\/generation$/);
+
+    serve([/multimodal-generation/, () => json({ code: "InvalidApiKey", message: "Invalid API-key provided.", request_id: "r" }, 401)]);
+    const e = await caught(dashscopeProtocol.submit(dash, req({ model: "qwen-image-2.0" })));
+    expect([e.code, e.message]).toEqual(["auth", "Invalid API-key provided."]);
+  });
+
+  it("张数超过模型上限时直接报错", async () => {
+    const e = await caught(dashscopeProtocol.submit(dash, req({ model: "wan2.7-image-pro", count: 5 })));
+    expect(e.message).toBe("wan2.7-image-pro 一次最多生成 4 张");
+  });
+
+  it("指令编辑：传原图和指令，输出按原图比例，只出 1 张；不支持涂抹类编辑", async () => {
+    serve([/image-generation\/generation$/, () => json({ output: { task_id: "e" } })]);
+    await dashscopeProtocol.submit(dash, editReq({ op: "instruct", width: 2000, height: 1000 }, { model: "qwen-image-3.0", prompt: "把背景换成海边", count: 2 }));
+    const body = calls[0]!.json;
+    expect(body.input.messages[0].content).toEqual([{ image: expect.stringMatching(/^data:image\/png;base64,/) }, { text: "把背景换成海边" }]);
+    expect(body.parameters).toMatchObject({ n: 1, size: "2080*1040" });
+
+    serve([/image-generation\/generation$/, () => json({ output: { task_id: "e" } })]);
+    await dashscopeProtocol.submit(dash, editReq({ op: "remove_text" }, { model: "wan2.7-image", prompt: "" }));
+    expect(calls[0]!.json.input.messages[0].content[1].text).toContain("文字");
+
+    expect((await caught(dashscopeProtocol.submit(dash, editReq({ op: "erase", mask: PNG }, { model: "wan2.7-image" })))).code).toBe("invalid_request");
+  });
+
+  it("拉取模型列表：走 OpenAI 兼容接口，只保留出图、出视频相关的模型", async () => {
+    serve([/compatible-mode\/v1\/models$/, () => json({ data: [{ id: "qwen-plus" }, { id: "wan2.7-image" }, { id: "qwen-image-2.0" }, { id: "wan2.6-i2v" }] })]);
+    expect(await dashscopeProtocol.discover!(dash)).toEqual(["qwen-image-2.0", "wan2.6-i2v", "wan2.7-image"]);
+    expect(calls[0]!.url).toBe("https://dashscope.example.com/compatible-mode/v1/models");
+    expect(calls[0]!.headers.authorization).toBe("Bearer dk");
   });
 });
 
@@ -365,5 +465,73 @@ describe("方舟的编辑", () => {
     expect(editSize(1000, 1500)).toBe("1680x2512");
     expect(calls[0]!.json.image).toMatch(/^data:image\/png/);
     expect((await caught(arkProtocol.submit({ baseUrl: "https://ark.example.com", apiKey: "k" }, editReq({ op: "upscale" }))))).toBeInstanceOf(ProviderError);
+  });
+});
+
+// ---------- 回放真实百炼响应（test/recorded/dashscope.json，2026-12-10 用真实 Key 录制） ----------
+
+describe("百炼契约：回放真实响应", () => {
+  const rec = JSON.parse(readFileSync(new URL("../recorded/dashscope.json", import.meta.url), "utf8")) as Record<string, { status: number; body: unknown }>;
+  const reply = (name: string) => () => json(rec[name]!.body, rec[name]!.status);
+  const oss = [/dashscope-result\.oss\.example\.com/, () => new Response(new Uint8Array(PNG))] as Route;
+  const dash = { baseUrl: "https://dashscope.aliyuncs.com/api/v1", apiKey: "dk" };
+
+  it("模型列表：只留下出图、出视频的模型", async () => {
+    serve([/compatible-mode\/v1\/models$/, reply("models")]);
+    const models = await dashscopeProtocol.discover!(dash);
+    expect(models).toContain("qwen-image-2.0");
+    expect(models).toContain("wan2.7-image-pro");
+    expect(models.some((m) => /MiniMax|qwen-plus|deepseek/i.test(m))).toBe(false);
+  });
+
+  it("Key 无效：两种错误格式都归为 auth；模型不存在归为参数错误", async () => {
+    serve([/models$/, reply("badKeyCompat")]);
+    expect((await caught(dashscopeProtocol.discover!(dash))).code).toBe("auth");
+    serve([/multimodal-generation/, reply("badKeyNative")]);
+    expect((await caught(dashscopeProtocol.submit(dash, req({ model: "qwen-image-2.0" })))).code).toBe("auth");
+    serve([/multimodal-generation/, reply("modelNotExist")]);
+    const e = await caught(dashscopeProtocol.submit(dash, req({ model: "qwen-image-0.0-nope" })));
+    expect(e.code).toBe("invalid_request");
+    expect(e.message).toContain("Model not exist");
+  });
+
+  it("qwen-image-2.0 同步出图", async () => {
+    serve([/multimodal-generation\/generation$/, reply("qwenSyncSucceeded")], oss);
+    const out = await dashscopeProtocol.submit(dash, req({ model: "qwen-image-2.0", references: [{ data: PNG, mime: "image/png" }] }));
+    expect(out.kind === "done" && out.files.map((f) => f.mime)).toEqual(["image/png"]);
+  });
+
+  it("wan2.7-image 异步：创建 → 运行中 → 成功", async () => {
+    serve([/image-generation\/generation$/, reply("imageAsyncCreated")]);
+    const sub = await dashscopeProtocol.submit(dash, req({ model: "wan2.7-image", aspectRatio: "1:1" }));
+    expect(sub).toEqual({ kind: "pending", providerTaskId: "gen:1472*1472:63008f1f-815c-44a5-ac47-965c02e69bd2", pollAfterMs: 5000 });
+    serve([/tasks\//, reply("imageAsyncRunning")]);
+    expect((await dashscopeProtocol.poll!(dash, "gen:1472*1472:x", req())).kind).toBe("pending");
+    serve([/tasks\//, reply("imageAsyncSucceeded")], oss);
+    const done = await dashscopeProtocol.poll!(dash, "gen:1472*1472:x", req());
+    expect(done.kind === "done" && done.files).toHaveLength(1);
+  });
+
+  it("万相图像编辑：创建 → 运行中 → 成功（结果在 output.results）", async () => {
+    serve([/image-synthesis$/, reply("imageEditCreated")]);
+    const sub = await dashscopeProtocol.submit(dash, editReq({ op: "erase", mask: PNG }, { model: "wanx2.1-imageedit" }));
+    expect(sub).toEqual({ kind: "pending", providerTaskId: "img:5eaca0a7-4d74-4ee4-8f5e-b46d917a638e", pollAfterMs: 5000 });
+    serve([/tasks\//, reply("imageEditRunning")]);
+    expect((await dashscopeProtocol.poll!(dash, "img:x", req())).kind).toBe("pending");
+    serve([/tasks\//, reply("imageEditSucceeded")], oss);
+    const done = await dashscopeProtocol.poll!(dash, "img:x", req());
+    expect(done.kind === "done" && done.files).toHaveLength(1);
+  });
+
+  it("图生视频：创建 → 运行中 → 成功（视频在 output.video_url）", async () => {
+    const video = { duration: 5, audio: false };
+    serve([/video-synthesis$/, reply("videoCreated")]);
+    const sub = await dashscopeProtocol.submit(dash, req({ model: "wan2.2-i2v-flash", video, references: [{ data: PNG, mime: "image/png" }] }));
+    expect(sub.kind === "pending" && sub.providerTaskId).toBe("6a6b6929-0e45-44b0-a6f2-cbfe2a04c338");
+    serve([/tasks\//, reply("videoRunning")]);
+    expect((await dashscopeProtocol.poll!(dash, "v", req({ video }))).kind).toBe("pending");
+    serve([/tasks\//, reply("videoSucceeded")], [/dashscope-result\.oss\.example\.com/, () => new Response(new Uint8Array(MP4))]);
+    const done = await dashscopeProtocol.poll!(dash, "v", req({ video }));
+    expect(done.kind === "done" && done.files[0]!.mime).toBe("video/mp4");
   });
 });

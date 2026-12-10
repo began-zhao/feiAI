@@ -903,6 +903,35 @@ export function usageOverview(s: DemoState) {
   };
 }
 
+/** 后台「模型渠道」里每个模型最近 7 天的任务统计（和 core 的 channelStats 一致）。 */
+export function channelStats(s: DemoState, days = 7) {
+  const since = new Date(Date.now() - days * 86_400_000);
+  const by = new Map<string, { provider: string; model: string; total: number; succeeded: number; failed: number; secs: number[]; errs: Map<string, { code: string | null; message: string; count: number }> }>();
+  for (const t of s.data.tasks) {
+    if (new Date(t.createdAt) < since) continue;
+    const k = `${t.provider}\u0000${t.model}`;
+    const row = by.get(k) ?? { provider: t.provider, model: t.model, total: 0, succeeded: 0, failed: 0, secs: [] as number[], errs: new Map() };
+    row.total++;
+    if (t.status === "succeeded") {
+      row.succeeded++;
+      if (t.startedAt && t.finishedAt) row.secs.push((new Date(t.finishedAt).getTime() - new Date(t.startedAt).getTime()) / 1000);
+    }
+    if (t.status === "failed") {
+      row.failed++;
+      const message = (t.error ?? "").slice(0, 120);
+      const e = row.errs.get(`${t.errorCode}\u0000${message}`) ?? { code: t.errorCode, message, count: 0 };
+      e.count++;
+      row.errs.set(`${t.errorCode}\u0000${message}`, e);
+    }
+    by.set(k, row);
+  }
+  return [...by.values()].map(({ secs, errs, ...r }) => ({
+    ...r,
+    avgSeconds: secs.length ? Math.round((secs.reduce((a, b) => a + b, 0) / secs.length) * 10) / 10 : null,
+    errors: [...errs.values()].sort((a, b) => b.count - a.count).slice(0, 3),
+  }));
+}
+
 /** 演示里生成的「密码」只是示意，演示站没有登录。 */
 export function demoPassword(): string {
   const abc = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";

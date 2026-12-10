@@ -95,17 +95,31 @@ export async function loadImage(source: { b64?: string; url?: string }): Promise
   const dataUrl = /^data:image\/[a-z+.-]+;base64,(.+)$/i.exec(url);
   if (dataUrl) return toFile(Buffer.from(dataUrl[1]!, "base64"));
   if (!/^https?:\/\//i.test(url)) throw new ProviderError("upstream", "供应商没有返回图片");
-  let res: Response;
-  try {
-    res = await fetch(url, { signal: AbortSignal.timeout(60_000), redirect: "follow" });
-  } catch (err) {
-    throw new ProviderError("upstream", `下载生成结果失败：${(err as Error).message}`);
-  }
-  if (!res.ok) throw new ProviderError("upstream", `下载生成结果失败：HTTP ${res.status}`);
-  if (Number(res.headers.get("content-length") ?? 0) > MAX_IMAGE_BYTES) throw new ProviderError("upstream", "生成结果太大");
-  const data = Buffer.from(await res.arrayBuffer());
-  if (data.length > MAX_IMAGE_BYTES) throw new ProviderError("upstream", "生成结果太大");
+  const data = await download(url, IMAGE_DOWNLOAD_MS, MAX_IMAGE_BYTES, "生成结果");
   return toFile(data);
+}
+
+/**
+ * 图片下载的总超时（含读完响应体）。供应商的结果存储有时很慢（实测百炼万相图像编辑的结果桶从海外下载只有约 15KB/s），
+ * 超时后任务会重新查询、重新下载，不会重新提交，所以宁可放宽一些。
+ */
+const IMAGE_DOWNLOAD_MS = 180_000;
+const VIDEO_DOWNLOAD_MS = 600_000;
+
+async function download(url: string, timeoutMs: number, maxBytes: number, what: string): Promise<Buffer> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: "follow" });
+    if (!res.ok) throw new ProviderError("upstream", `下载${what}失败：HTTP ${res.status}`);
+    if (Number(res.headers.get("content-length") ?? 0) > maxBytes) throw new ProviderError("upstream", `${what}太大`);
+    const data = Buffer.from(await res.arrayBuffer());
+    if (data.length > maxBytes) throw new ProviderError("upstream", `${what}太大`);
+    return data;
+  } catch (err) {
+    if (err instanceof ProviderError) throw err;
+    const e = err as Error;
+    const reason = e.name === "TimeoutError" ? `${timeoutMs / 1000} 秒内没有下载完，供应商的存储可能太慢` : e.message;
+    throw new ProviderError("upstream", `下载${what}失败：${reason}`);
+  }
 }
 
 const MAX_VIDEO_BYTES = 300 * 1024 * 1024;
@@ -113,16 +127,7 @@ const MAX_VIDEO_BYTES = 300 * 1024 * 1024;
 /** 下载供应商生成的视频（链接一般 24 小时内有效，要马上转存）。 */
 export async function loadVideo(url: string | undefined): Promise<GeneratedFile> {
   if (!url || !/^https?:\/\//i.test(url)) throw new ProviderError("upstream", "供应商没有返回视频");
-  let res: Response;
-  try {
-    res = await fetch(url, { signal: AbortSignal.timeout(300_000), redirect: "follow" });
-  } catch (err) {
-    throw new ProviderError("upstream", `下载生成的视频失败：${(err as Error).message}`);
-  }
-  if (!res.ok) throw new ProviderError("upstream", `下载生成的视频失败：HTTP ${res.status}`);
-  if (Number(res.headers.get("content-length") ?? 0) > MAX_VIDEO_BYTES) throw new ProviderError("upstream", "生成的视频太大");
-  const data = Buffer.from(await res.arrayBuffer());
-  if (data.length > MAX_VIDEO_BYTES) throw new ProviderError("upstream", "生成的视频太大");
+  const data = await download(url, VIDEO_DOWNLOAD_MS, MAX_VIDEO_BYTES, "生成的视频");
   if (data.length > 12 && data.toString("latin1", 4, 8) === "ftyp") return { data, mime: "video/mp4" };
   throw new ProviderError("upstream", "供应商返回的不是 MP4 视频");
 }
