@@ -35,7 +35,9 @@ import {
   defaultData,
   exportInputs,
   isActive,
+  isGen,
   isMultiInput,
+  nodeRatio,
   nodeState,
   planRun,
   portOf,
@@ -69,6 +71,7 @@ const ICONS: Record<NodeKind, IconName> = {
   prompt: "type",
   image: "image",
   generate: "sparkle",
+  edit: "wand",
   video: "video",
   export: "download",
 };
@@ -98,7 +101,7 @@ function toGraph(nodes: FlowNode[], edges: Edge[]) {
 
 /** 运行记录不参与撤销：撤销改的是图，不是把已经跑过的任务藏起来。 */
 function stripRun(n: FlowNode): FlowNode {
-  if (n.type !== "generate" && n.type !== "video") return n;
+  if (!isGen(n)) return n;
   const { taskIds: _t, cursor: _c, selected: _s, ...rest } = n.data;
   return { ...n, data: { ...rest, taskIds: [] } } as FlowNode;
 }
@@ -226,7 +229,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
 
   useEffect(() => {
     const ids = [
-      ...new Set(nodesRef.current.flatMap((n) => (n.type === "generate" || n.type === "video" ? [...n.data.taskIds].reverse() : []))),
+      ...new Set(nodesRef.current.flatMap((n) => (isGen(n) ? [...n.data.taskIds].reverse() : []))),
     ].slice(0, 100);
     if (ids.length === 0) return;
     void api<{ tasks: TaskView[] }>(`/api/tasks?ids=${ids.join(",")}`).then((r) => r.ok && mergeTasks(r.data.tasks));
@@ -312,7 +315,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
       setNodes(
         snap.nodes.map((n) => {
           const cur = current.get(n.id);
-          if ((n.type === "generate" || n.type === "video") && cur?.type === n.type) {
+          if (isGen(n) && cur?.type === n.type) {
             const { taskIds, cursor, selected } = cur.data;
             return { ...n, data: { ...n.data, taskIds, cursor, selected } } as FlowNode;
           }
@@ -539,7 +542,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
       setNodes((cur) =>
         cur.map((n) => {
           const taskId = ran.get(n.id);
-          if (!taskId || (n.type !== "generate" && n.type !== "video")) return n;
+          if (!taskId || !isGen(n)) return n;
           const data = {
             ...n.data,
             taskIds: [...n.data.taskIds, taskId].slice(-MAX_HISTORY),
@@ -621,7 +624,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
       else if (key === "d") {
         if (copy()) paste();
       } else if (key === "enter") {
-        const sel = nodesRef.current.filter((n) => n.selected && (n.type === "generate" || n.type === "video")).map((n) => n.id);
+        const sel = nodesRef.current.filter((n) => n.selected && isGen(n)).map((n) => n.id);
         if (sel.length === 0) return;
         void submit("nodes", sel);
       } else return;
@@ -715,6 +718,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
     update,
     inputsOf,
     stateOf,
+    nodeRatio: (id) => nodeRatio(id, nodesRef.current, edgesRef.current),
     run: (id) => void submit("nodes", [id]),
     submitting,
     exportCount,
@@ -935,7 +939,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
             ) : (
               menuNode && (
                 <>
-                  {(menuNode.type === "generate" || menuNode.type === "video") && (
+                  {isGen(menuNode) && (
                     <MenuItem icon="sparkle" onClick={() => (setMenu(null), void submit("nodes", [menuNode.id]))}>
                       运行这个节点
                     </MenuItem>

@@ -9,6 +9,7 @@
  * 数据库里的配置缓存 5 秒；后台修改后会立即让本进程的缓存失效，worker 最多 5 秒后生效。
  */
 import { asc, channelModels, channels, eq, getDb, type ToolKind } from "@feiai/db";
+import { editOpsFor } from "../edit/ops";
 import { decryptSecret } from "../secrets";
 import { mockProvider } from "./mock";
 import { PROTOCOLS } from "./protocols";
@@ -22,7 +23,8 @@ function bind(id: string, name: string, protocol: Protocol, cfg: ChannelConfig, 
   return {
     id,
     name,
-    models,
+    // 勾选了「图片编辑」的模型，能做哪些操作由协议和模型名决定
+    models: models.map((m) => (m.tools.includes("edit") ? { ...m, editOps: editOpsFor(protocol.id, m.id) } : m)),
     submit: (req) => protocol.submit(cfg, req),
     poll: protocol.poll ? (taskId, req) => protocol.poll!(cfg, taskId, req) : undefined,
   };
@@ -39,7 +41,7 @@ function envChannel(): ImageProvider | null {
   };
   const model = process.env.ARK_IMAGE_MODEL || "doubao-seedream-4-0-250828";
   return bind("volcengine", "火山方舟", arkProtocol, cfg, [
-    { id: model, name: "Seedream", tools: ["scene", "white_bg", "free"], creditsPerImage: 8, supportsReference: true },
+    { id: model, name: "Seedream", tools: ["scene", "white_bg", "free", "edit"], creditsPerImage: 8, supportsReference: true },
   ]);
 }
 
@@ -89,10 +91,51 @@ function mockVisible(real: ImageProvider[]): boolean {
   return !real.some((p) => p.models.length > 0);
 }
 
+// ---------------------------------------------------------------- 本机处理（抠图）
+
+/** 自动抠图是否开启：CUTOUT_MODEL 不是 off（默认 u2net）。商品自动抠图和编辑里的「抠图」都看它。 */
+export function cutoutEnabled(): boolean {
+  return (process.env.CUTOUT_MODEL ?? "").trim().toLowerCase() !== "off";
+}
+
+export const LOCAL_PROVIDER_ID = "local";
+const LOCAL_MODEL: ModelInfo = {
+  id: "cutout",
+  name: "本机抠图",
+  tools: ["edit"],
+  creditsPerImage: 0,
+  supportsReference: true,
+  editOps: ["cutout"],
+};
+const globalLocal = globalThis as unknown as { __feiaiLocalSubmit?: ImageProvider["submit"] };
+
+/**
+ * worker 载入 @feiai/cutout 后注册抠图的实现（core 不依赖模型运行时，网站进程也不载入它）。
+ * 没注册实现的进程不领取本机任务（claimTask 的 skipLocal）。
+ */
+export function registerLocalProvider(submit: ImageProvider["submit"]): void {
+  globalLocal.__feiaiLocalSubmit = submit;
+}
+export const hasLocalProvider = () => !!globalLocal.__feiaiLocalSubmit;
+
+function localProvider(): ImageProvider {
+  return {
+    id: LOCAL_PROVIDER_ID,
+    name: "本机",
+    models: [LOCAL_MODEL],
+    submit: (req) => {
+      const impl = globalLocal.__feiaiLocalSubmit;
+      if (!impl) throw new Error("这个 worker 没有开启抠图");
+      return impl(req);
+    },
+  };
+}
+
 /** 界面上可以选的供应商。 */
 export async function listProviders(): Promise<ImageProvider[]> {
   const real = await realProviders();
-  return mockVisible(real) ? [...real, mockProvider] : real;
+  const local = cutoutEnabled() ? [localProvider()] : [];
+  return [...real, ...local, ...(mockVisible(real) ? [mockProvider] : [])];
 }
 
 /**
@@ -101,6 +144,7 @@ export async function listProviders(): Promise<ImageProvider[]> {
  */
 export async function getProvider(id: string): Promise<ImageProvider | undefined> {
   if (id === mockProvider.id) return mockProvider;
+  if (id === LOCAL_PROVIDER_ID) return localProvider();
   const cached = (await realProviders()).find((p) => p.id === id);
   if (cached) return cached;
   invalidateProviders();

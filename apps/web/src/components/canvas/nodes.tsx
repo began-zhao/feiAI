@@ -6,7 +6,11 @@ import { memo, useRef, useState } from "react";
 import { Icon, type IconName } from "../icon";
 import { VideoTile } from "../video-tile";
 import { useCanvas } from "./context";
+import { EDIT_META, UPSCALE_FACTORS } from "@feiai/core/edit-ops";
 import {
+  CANVAS_EDIT_OPS,
+  DEFAULT_EXPAND,
+  EXPAND_PRESETS,
   MAX_COUNT,
   MAX_VIDEO_COUNT,
   NODE_META,
@@ -14,6 +18,8 @@ import {
   VIDEO_DURATIONS,
   currentTask,
   isActive,
+  type CanvasEditOp,
+  type EditNodeData,
   type FlowNode,
   type GenerateNodeData,
   type ImageNodeData,
@@ -21,6 +27,7 @@ import {
   type PortType,
   type ProductNodeData,
   type PromptNodeData,
+  type RunData,
   type TemplateNodeData,
   type VideoNodeData,
 } from "./graph";
@@ -31,10 +38,11 @@ const ICONS: Record<NodeKind, IconName> = {
   prompt: "type",
   image: "image",
   generate: "sparkle",
+  edit: "wand",
   video: "video",
   export: "download",
 };
-const TOOL_LABEL = { scene: "场景图", white_bg: "白底图", free: "自由生成", video: "商品视频" } as const;
+const TOOL_LABEL = { scene: "场景图", white_bg: "白底图", free: "自由生成", edit: "图片编辑", video: "商品视频" } as const;
 const PORT_LABEL: Record<PortType, string> = { product: "商品", template: "模板", text: "提示词", image: "参考图", video: "视频" };
 
 const textareaCls =
@@ -322,7 +330,7 @@ function Mini<T extends string | number>({
           role="radio"
           aria-checked={o === value}
           onClick={() => onChange(o)}
-          className={`h-6 rounded-md text-[11px] transition-colors ${o === value ? "bg-selected text-fg" : "text-fg-2 hover:text-fg"}`}
+          className={`h-6 min-w-6 rounded-md px-1.5 text-[11px] whitespace-nowrap transition-colors ${o === value ? "bg-selected text-fg" : "text-fg-2 hover:text-fg"}`}
         >
           {format ? format(o) : o}
         </button>
@@ -344,36 +352,13 @@ const AUDIO = ["无声", "配音"] as const;
 
 /** 生成节点和视频节点：同一套运行记录、结果翻页和运行按钮，视频多了时长和声音。 */
 function GenNode({ id, kind, data: d, selected }: { id: string; kind: "generate" | "video"; data: GenerateNodeData | VideoNodeData; selected: boolean }) {
-  const { models, tasks, update, inputsOf, stateOf, run, submitting, preview, productById, templateById, detachResult } = useCanvas();
+  const { models, update, inputsOf, run, productById, templateById } = useCanvas();
   const video = kind === "video" ? (d as VideoNodeData) : null;
   const info = inputsOf(id);
-  const state = stateOf(id);
-  const task = currentTask(d, tasks);
-  const view = task ? tasks.get(task.id) : undefined;
-  const active = isActive(task);
-  const busy = submitting.has(id);
   const toolModels = models.filter((m) => m.tools.includes(info.tool));
-  const pos = d.taskIds.length ? Math.min(d.cursor ?? d.taskIds.length - 1, d.taskIds.length - 1) : -1;
-  const outId = view?.status === "succeeded" ? (view.results.find((r) => r.id === d.selected) ?? view.results[0])?.id : undefined;
-  const [w, h] = d.ratio.split(":").map(Number) as [number, number];
-
-  const status =
-    view?.status === "blocked" ? (
-      <span className="text-[11px] text-fg-3">等待上游</span>
-    ) : active ? (
-      <span className="text-[11px] text-accent-text">{view?.status === "queued" ? "排队中" : "生成中…"}</span>
-    ) : view?.status === "failed" ? (
-      <span className="text-[11px] text-danger">失败</span>
-    ) : state === "stale" ? (
-      <span className="text-[11px] text-accent-text" title="输入改过了，结果不是最新的；运行全部时会重新生成">
-        输入已改动
-      </span>
-    ) : view?.status === "succeeded" ? (
-      <span className="text-[11px] text-success-text">完成</span>
-    ) : null;
 
   return (
-    <Shell id={id} kind={kind} selected={selected} status={status} width={288}>
+    <Shell id={id} kind={kind} selected={selected} status={<RunStatus id={id} d={d} />} width={288}>
       <div className="-mt-0.5 flex flex-col">
         <In port="product" filled={!!info.productId}>
           {info.productId ? productById.get(info.productId)?.sku : ""}
@@ -442,6 +427,43 @@ function GenNode({ id, kind, data: d, selected }: { id: string; kind: "generate"
         </div>
       )}
 
+      <RunOutput id={id} d={d} ratio={d.ratio} runLabel="生成" />
+      <Out port={video ? "video" : "image"} />
+    </Shell>
+  );
+}
+
+/** 运行状态：等待上游、排队、生成中、失败、输入已改动、完成。 */
+function RunStatus({ id, d }: { id: string; d: RunData }) {
+  const { tasks, stateOf } = useCanvas();
+  const task = currentTask(d, tasks);
+  const view = task ? tasks.get(task.id) : undefined;
+  if (view?.status === "blocked") return <span className="text-[11px] text-fg-3">等待上游</span>;
+  if (isActive(task)) return <span className="text-[11px] text-accent-text">{view?.status === "queued" ? "排队中" : "生成中…"}</span>;
+  if (view?.status === "failed") return <span className="text-[11px] text-danger">失败</span>;
+  if (stateOf(id) === "stale")
+    return (
+      <span className="text-[11px] text-accent-text" title="输入改过了，结果不是最新的；运行全部时会重新生成">
+        输入已改动
+      </span>
+    );
+  if (view?.status === "succeeded") return <span className="text-[11px] text-success-text">完成</span>;
+  return null;
+}
+
+/** 结果格子、历史翻页、问题提示和运行按钮（生成、编辑、视频节点共用）。 */
+function RunOutput({ id, d, ratio, runLabel }: { id: string; d: RunData; ratio: string; runLabel: string }) {
+  const { tasks, update, inputsOf, run, submitting, preview, detachResult } = useCanvas();
+  const info = inputsOf(id);
+  const task = currentTask(d, tasks);
+  const view = task ? tasks.get(task.id) : undefined;
+  const active = isActive(task);
+  const busy = submitting.has(id);
+  const pos = d.taskIds.length ? Math.min(d.cursor ?? d.taskIds.length - 1, d.taskIds.length - 1) : -1;
+  const outId = view?.status === "succeeded" ? (view.results.find((r) => r.id === d.selected) ?? view.results[0])?.id : undefined;
+  const [w, h] = ratio.split(":").map(Number) as [number, number];
+  return (
+    <>
       {/* 结果 */}
       {view && (
         <div>
@@ -453,7 +475,7 @@ function GenNode({ id, kind, data: d, selected }: { id: string; kind: "generate"
             </div>
           ) : view.status === "failed" ? (
             <p className="rounded-lg border border-danger-line bg-danger-soft px-2.5 py-2 text-[11.5px] text-danger">
-              {view.errorLabel ?? "生成失败"}，额度已退回
+              {view.errorLabel ?? `${runLabel}失败`}，额度已退回
             </p>
           ) : (
             <div className="grid grid-cols-2 gap-1.5">
@@ -476,7 +498,7 @@ function GenNode({ id, kind, data: d, selected }: { id: string; kind: "generate"
                   <button
                     type="button"
                     onClick={() => update(id, { selected: r.id })}
-                    onDoubleClick={() => preview(r.url, `生成结果 ${i + 1}`)}
+                    onDoubleClick={() => preview(r.url, `${runLabel}结果 ${i + 1}`)}
                     aria-pressed={r.id === outId}
                     aria-label={`结果 ${i + 1}${r.id === outId ? "（传给下游）" : ""}，双击查看大图`}
                     className={`nodrag checker fade-in relative block w-full overflow-hidden rounded-lg transition-shadow ${
@@ -542,10 +564,115 @@ function GenNode({ id, kind, data: d, selected }: { id: string; kind: "generate"
           ? "提交中…"
           : `${view ? "再来一次" : "运行"}${info.upstream ? `（含上游 ${info.upstream} 个）` : ""} · ${info.total} 点`}
       </button>
-      <Out port={video ? "video" : "image"} />
-    </Shell>
+    </>
   );
 }
+
+// ---------- 编辑 ----------
+
+const EDIT_ICONS: Record<CanvasEditOp, IconName> = { outpaint: "expand", upscale: "upscale", instruct: "wand", remove_text: "textOff", cutout: "scissors" };
+
+export const EditNode = memo(function EditNode({ id, data, selected }: NodeProps<FlowNode & { type: "edit" }>) {
+  const { models, update, inputsOf, run, nodeRatio } = useCanvas();
+  const d = data as EditNodeData;
+  const info = inputsOf(id);
+  const meta = EDIT_META[d.op];
+  const opModels = models.filter((m) => m.tools.includes("edit") && m.editOps?.includes(d.op));
+  const preset = EXPAND_PRESETS.find((p) => JSON.stringify(p.expand) === JSON.stringify(d.expand ?? DEFAULT_EXPAND))?.id ?? "custom";
+
+  return (
+    <Shell id={id} kind="edit" selected={selected} status={<RunStatus id={id} d={d} />} width={268}>
+      <div className="-mt-0.5 flex flex-col">
+        <In port="image" label="原图" filled={info.refs.length > 0}>
+          {info.refs.length ? "已连接" : ""}
+        </In>
+        {meta.prompt !== "none" && (
+          <In port="text" filled={info.linkedTexts > 0}>
+            {info.linkedTexts > 0 ? `${info.linkedTexts} 段` : ""}
+          </In>
+        )}
+      </div>
+
+      <div role="radiogroup" aria-label="编辑操作" className="nodrag grid grid-cols-5 gap-0.5 rounded-lg border border-border bg-card p-0.5">
+        {CANVAS_EDIT_OPS.map((op) => (
+          <button
+            key={op}
+            type="button"
+            role="radio"
+            aria-checked={op === d.op}
+            aria-label={EDIT_META[op].label}
+            title={`${EDIT_META[op].label}：${EDIT_META[op].hint}`}
+            onClick={() => update(id, { op, modelKey: undefined })}
+            className={`grid h-7 place-items-center rounded-md transition-colors ${op === d.op ? "bg-selected text-fg" : "text-fg-2 hover:text-fg"}`}
+          >
+            <Icon name={EDIT_ICONS[op]} size={14} />
+          </button>
+        ))}
+      </div>
+      <p className="-mt-1 text-[11px] leading-relaxed text-fg-3">
+        <span className="font-medium text-fg-2">{meta.label}</span> · {meta.hint}
+      </p>
+
+      {d.op === "outpaint" && (
+        <select
+          aria-label="扩图方向"
+          value={preset}
+          onChange={(e) => update(id, { expand: EXPAND_PRESETS.find((p) => p.id === e.target.value)?.expand })}
+          className={fieldCls}
+        >
+          {EXPAND_PRESETS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+          {preset === "custom" && <option value="custom">自定义</option>}
+        </select>
+      )}
+      {d.op === "upscale" && (
+        <Mini label="放大倍数" options={UPSCALE_FACTORS} value={(d.scale ?? 2) as 2 | 3 | 4} format={(v) => `${v} 倍`} onChange={(v) => update(id, { scale: v })} />
+      )}
+      {meta.prompt !== "none" && (
+        <textarea
+          aria-label="提示词"
+          value={d.prompt ?? ""}
+          maxLength={800}
+          rows={2}
+          placeholder={d.op === "instruct" ? "怎么改，例如：背景换成海边日落" : "扩出来的部分画什么（可选），例如：木质桌面延伸"}
+          onChange={(e) => update(id, { prompt: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              run(id);
+            }
+          }}
+          className={textareaCls}
+        />
+      )}
+
+      <div className={`grid gap-1.5 ${meta.multi ? "grid-cols-[1fr_auto]" : ""}`}>
+        <select
+          aria-label="模型"
+          value={info.model ? `${info.model.providerId}::${info.model.id}` : ""}
+          onChange={(e) => update(id, { modelKey: e.target.value })}
+          className={fieldCls}
+        >
+          {opModels.length === 0 && <option value="">没有支持「{meta.label}」的模型</option>}
+          {opModels.map((m) => (
+            <option key={`${m.providerId}::${m.id}`} value={`${m.providerId}::${m.id}`}>
+              {m.name}（{m.creditsPerImage ? `${m.creditsPerImage} 点/张` : "免费"}）
+            </option>
+          ))}
+        </select>
+        {meta.multi && <Mini label="张数" options={EDIT_COUNTS} value={d.count} onChange={(v) => update(id, { count: v })} />}
+      </div>
+
+      <RunOutput id={id} d={d} ratio={nodeRatio(id)} runLabel="编辑" />
+      <Out port="image" />
+    </Shell>
+  );
+});
+
+const EDIT_COUNTS = [1, 2, 4];
 
 // ---------- 导出 ----------
 
@@ -558,7 +685,7 @@ export const ExportNode = memo(function ExportNode({ id, selected }: NodeProps<F
         {n ? `${n} 个` : ""}
       </In>
       <In port="video" />
-      <p className="text-[11px] leading-relaxed text-fg-3">连接生成或视频节点，导出它当前那次运行的全部结果；图片按平台尺寸打包，视频原样导出，按 SKU 分目录。</p>
+      <p className="text-[11px] leading-relaxed text-fg-3">连接生成、编辑或视频节点，导出它当前那次运行的全部结果；图片按平台尺寸打包，视频原样导出，按 SKU 分目录。</p>
       <button
         type="button"
         disabled={n === 0}
@@ -578,6 +705,7 @@ export const nodeTypes = {
   prompt: PromptNode,
   image: ImageNode,
   generate: GenerateNode,
+  edit: EditNode,
   video: VideoNode,
   export: ExportNode,
 };

@@ -1,5 +1,5 @@
 import { AppError, EXPORT_PRESETS, canvasTaskIds, getCanvas, workflowForCanvas } from "@feiai/core";
-import { MAX_HISTORY } from "@feiai/core/canvas-graph";
+import { MAX_HISTORY, isGenKind } from "@feiai/core/canvas-graph";
 import { asc, desc, getDb, products, templates } from "@feiai/db";
 import { notFound } from "next/navigation";
 import { CanvasEditor } from "@/components/canvas/editor";
@@ -33,7 +33,7 @@ export default async function CanvasPage({ params }: { params: Promise<{ id: str
   // 运行后没来得及保存就关掉页面时，节点会漏掉最近的任务；以任务表为准补回来
   const nodes = canvas.graph.nodes.map((n) => {
     const ran = history.get(n.id);
-    if ((n.type !== "generate" && n.type !== "video") || !ran) return n;
+    if (!isGenKind(n.type) || !ran) return n;
     const own = Array.isArray(n.data.taskIds) ? (n.data.taskIds as string[]) : [];
     const missing = ran.filter((t) => !own.includes(t));
     if (missing.length === 0) return n;
@@ -45,7 +45,7 @@ export default async function CanvasPage({ params }: { params: Promise<{ id: str
       canvas={{ id: canvas.id, name: canvas.name, graph: { ...canvas.graph, nodes } }}
       products={productRows.map(toProductView)}
       templates={templateRows.map(toTemplateView)}
-      models={await modelViews(["scene", "white_bg", "free", "video"])}
+      models={await modelViews(["scene", "white_bg", "free", "edit", "video"])}
       presets={EXPORT_PRESETS}
       workflow={
         workflow && {

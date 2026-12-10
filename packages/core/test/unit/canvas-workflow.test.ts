@@ -116,7 +116,7 @@ describe("结构", () => {
           ],
         }),
       ),
-    ).toEqual(expect.arrayContaining(["输出必须是生成或视频节点", "每个输出都要有名称", "输出的名称不能重复"]));
+    ).toEqual(expect.arrayContaining(["输出必须是生成、编辑或视频节点", "每个输出都要有名称", "输出的名称不能重复"]));
     expect(
       checkForm(
         g,

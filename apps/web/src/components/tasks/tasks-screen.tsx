@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { EDIT_META } from "@feiai/core/edit-ops";
 import type { TaskView } from "@/lib/types";
 
 const STATUS: Record<string, { label: string; cls: string }> = {
@@ -9,7 +10,7 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   failed: { label: "失败", cls: "text-danger" },
   canceled: { label: "已取消", cls: "text-fg-3" },
 };
-const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", video: "商品视频" };
+const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", edit: "图片编辑", video: "商品视频" };
 
 /** 任务中心：最近的任务，包括批量生产和画布里发起的。 */
 export function TasksScreen({ tasks }: { tasks: TaskView[] }) {
@@ -34,7 +35,7 @@ export function TasksScreen({ tasks }: { tasks: TaskView[] }) {
             {tasks.map((t) => (
               <tr key={t.id} className="border-t border-line">
                 <td className="px-4 py-3 whitespace-nowrap text-fg-2">{new Date(t.createdAt).toLocaleString("zh-CN")}</td>
-                <td className="px-4 py-3">{TOOL_LABEL[t.tool] ?? t.tool}</td>
+                <td className="px-4 py-3 whitespace-nowrap">{t.edit ? `${TOOL_LABEL.edit} · ${EDIT_META[t.edit.op].label}` : (TOOL_LABEL[t.tool] ?? t.tool)}</td>
                 <td className="px-4 py-3 whitespace-nowrap">
                   {t.batchId ? (
                     <Link href={`/batch/${t.batchId}`} className="text-accent-text underline-offset-2 hover:underline">

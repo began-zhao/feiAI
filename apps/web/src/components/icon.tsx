@@ -165,6 +165,57 @@ const PATHS = {
     </>
   ),
   tag: <path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM8 8h.01" />,
+  // 图片编辑
+  wand: (
+    <>
+      <path d="m4 20 11-11M13 7l4 4" />
+      <path d="M18 3v3M16.5 4.5h3M20 9v2M19 10h2M10 3v2M9 4h2" />
+    </>
+  ),
+  brush: (
+    <>
+      <path d="M18.5 3.5a2.1 2.1 0 0 1 3 3L12 16l-3-3z" />
+      <path d="M9 13c-2 0-3.5 1.5-3.5 3.5 0 1.2-.8 2.3-2 2.5 1 1 2.5 1.5 4 1.5 2.5 0 4.5-2 4.5-4.5" />
+    </>
+  ),
+  eraser: (
+    <>
+      <path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l10-10a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L11 21z" />
+      <path d="M21 21H7M5.5 12.5l6 6" />
+    </>
+  ),
+  expand: (
+    <>
+      <rect x="8" y="8" width="8" height="8" rx="1" />
+      <path d="M3 8V4a1 1 0 0 1 1-1h4M16 3h4a1 1 0 0 1 1 1v4M21 16v4a1 1 0 0 1-1 1h-4M8 21H4a1 1 0 0 1-1-1v-4" />
+    </>
+  ),
+  upscale: (
+    <>
+      <rect x="3" y="11" width="10" height="10" rx="1" />
+      <path d="M14 3h7v7M21 3l-8 8" />
+    </>
+  ),
+  textOff: <path d="M4 7V5h11M10 5v14M8 19h4M14 13h6M17 13v6M3 3l18 18" />,
+  scissors: (
+    <>
+      <circle cx="6" cy="6" r="3" />
+      <circle cx="6" cy="18" r="3" />
+      <path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12" />
+    </>
+  ),
+  inpaint: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M8 14c1.5-3 3-4 5-4M14 15.5l3.5-3.5 1.5 1.5-3.5 3.5-2 .5z" />
+    </>
+  ),
+  compare: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M12 2v20" />
+    </>
+  ),
 } as const;
 
 export type IconName = keyof typeof PATHS;

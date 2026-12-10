@@ -1,4 +1,4 @@
-import type { ToolKind } from "@feiai/db";
+import type { EditOp, TaskEdit, ToolKind } from "@feiai/db";
 
 export type AspectRatio = "1:1" | "3:4" | "9:16" | "16:9";
 export const ASPECT_RATIOS: AspectRatio[] = ["1:1", "3:4", "9:16", "16:9"];
@@ -12,6 +12,8 @@ export interface ModelInfo {
   creditsPerImage: number;
   /** 是否支持传入参考图（商品图）。 */
   supportsReference: boolean;
+  /** 勾选了「图片编辑」时，这个模型能做哪些编辑操作（由协议和模型名决定，见 edit/ops.ts） */
+  editOps?: EditOp[];
 }
 
 export interface ReferenceImage {
@@ -29,6 +31,24 @@ export interface GenerateImageRequest {
   references: ReferenceImage[];
   /** 有这个字段就是图生视频任务 */
   video?: VideoOptions;
+  /** 有这个字段就是图片编辑任务；references 里只有这张原图 */
+  edit?: EditRequest;
+}
+
+/**
+ * 编辑请求。image 已经转正、铺白底、缩放到 width×height（抠图除外：原样保留透明通道）；
+ * mask 是同样尺寸的灰度 PNG，白色是要改的区域。结果的贴回、对齐由 worker 统一处理（edit/image.ts）。
+ */
+export interface EditRequest {
+  op: EditOp;
+  image: ReferenceImage;
+  width: number;
+  height: number;
+  mask?: Buffer;
+  /** 扩图：四边各扩多少（相对 width / height 的比例） */
+  expand?: TaskEdit["expand"];
+  /** 高清放大倍数 */
+  scale?: number;
 }
 
 export interface VideoOptions {
@@ -47,6 +67,8 @@ export interface GeneratedFile {
   durationMs?: number;
   /** 视频封面（JPEG），由 worker 用首帧生成 */
   poster?: Buffer;
+  /** false：不是生成式模型的产物（本机抠图），不写 AI 生成标识 */
+  aigc?: false;
 }
 
 /**

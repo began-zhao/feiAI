@@ -6,6 +6,7 @@ import {
   exportInputs,
   generateOrder,
   isMultiInput,
+  nodeRatio,
   nodeState,
   outputOf,
   planRun,
@@ -206,6 +207,80 @@ describe("resolveInputs", () => {
     const g = node("g", "generate", { prompt: "x", modelKey: "mock::img2" });
     expect(resolveInputs("g", [g], [], lk([], [imageModel, other])).model?.id).toBe("img2");
     expect(resolveInputs("g", [g], [], lk([], [imageModel])).model?.id).toBe("img");
+  });
+});
+
+describe("编辑节点", () => {
+  const editModel: ModelLike = { ...imageModel, id: "edit", tools: ["edit"], editOps: ["outpaint", "upscale", "instruct", "remove_text"] };
+  const cutoutModel: ModelLike = { providerId: "local", id: "cutout", tools: ["edit"], creditsPerImage: 0, supportsReference: true, editOps: ["cutout"] };
+  const models = [imageModel, videoModel, editModel, cutoutModel];
+
+  function editChain(data: Partial<NodeDataMap["edit"]> = {}) {
+    y = 0;
+    const nodes = [node("p", "product", { productId: "P1" }), node("t", "template", { templateId: "scene" }), node("g1", "generate", { ratio: "3:4" }), node("e", "edit", data)];
+    const edges = [edge("p", "g1", "product"), edge("t", "g1", "template"), edge("g1", "e", "image")];
+    return { nodes, edges };
+  }
+
+  it("原图只能连一张；按操作挑能做的模型；不需要提示词的操作忽略提示词", () => {
+    expect(isMultiInput("image", "edit")).toBe(false);
+    const { nodes, edges } = editChain({ op: "upscale", prompt: "随便写的", scale: 3 });
+    const inp = resolveInputs("e", nodes, edges, lk([], models), new Set(["g1"]));
+    expect(inp.tool).toBe("edit");
+    expect(inp.model?.id).toBe("edit");
+    expect(inp.text).toBe("");
+    expect(inp.refs).toEqual([{ node: "g1" }]);
+    expect(inp.problems).toEqual([]);
+
+    const cut = resolveInputs("e", nodes.map((n) => (n.id === "e" ? node("e", "edit", { op: "cutout" }) : n)), edges, lk([], models), new Set(["g1"]));
+    expect(cut.model?.id).toBe("cutout");
+    expect(cut.cost).toBe(0);
+  });
+
+  it("单张输出的操作按 1 张计费；扩图按张数", () => {
+    const up = editChain({ op: "upscale", count: 4 });
+    expect(resolveInputs("e", up.nodes, up.edges, lk([], models), new Set(["g1"]))).toMatchObject({ count: 1, cost: 8 });
+    const out = editChain({ op: "outpaint", count: 2 });
+    expect(resolveInputs("e", out.nodes, out.edges, lk([], models), new Set(["g1"]))).toMatchObject({ count: 2, cost: 16 });
+  });
+
+  it("缺原图、指令改图没写提示词、没有模型时报问题", () => {
+    y = 0;
+    const lone = [node("e", "edit", { op: "instruct" })];
+    expect(resolveInputs("e", lone, [], lk([], models)).problems).toEqual(["连一张要编辑的图", "写上要怎么改"]);
+    const { nodes, edges } = editChain({ op: "cutout" });
+    expect(resolveInputs("e", nodes, edges, lk([], [imageModel]), new Set(["g1"])).problems).toContain("没有支持「抠图」的模型");
+  });
+
+  it("签名带操作参数、不带比例；上游出图后才有签名", () => {
+    const { nodes, edges } = editChain({ op: "upscale", scale: 2 });
+    expect(resolveInputs("e", nodes, edges, lk([], models), new Set(["g1"])).sig).toBeNull();
+    const g1 = nodes.find((n) => n.id === "g1")!;
+    (g1.data as { taskIds: string[] }).taskIds = ["t1"];
+    const tasks = [done("t1", null)];
+    const a = resolveInputs("e", nodes, edges, lk(tasks, models)).sig;
+    expect(a).toBe(
+      taskSignature({ tool: "edit", providerId: "mock", modelId: "edit", ratio: "", count: 1, text: "", refIds: ["t1-r0"], extra: "upscale:2" }),
+    );
+    const scaled = nodes.map((n) => (n.id === "e" ? node("e", "edit", { op: "upscale", scale: 4 }) : n));
+    expect(resolveInputs("e", scaled, edges, lk(tasks, models)).sig).not.toBe(a);
+  });
+
+  it("编辑节点的输出可以接给下游生成节点，计划里排在它后面", () => {
+    const { nodes, edges } = editChain({ op: "remove_text" });
+    nodes.push(node("g2", "generate", { prompt: "换成夜景" }));
+    edges.push(edge("e", "g2", "image"));
+    expect(generateOrder(nodes, edges)).toEqual(["g1", "e", "g2"]);
+    expect(planRun(nodes, edges, lk([], models), "all").run).toEqual(["g1", "e", "g2"]);
+    expect(resolveInputs("g2", nodes, edges, lk([], models), new Set(["g1", "e"])).refs).toEqual([{ node: "e" }]);
+  });
+
+  it("nodeRatio：跟着上游走，扩图按扩出的边换算", () => {
+    const up = editChain({ op: "upscale" });
+    expect(nodeRatio("e", up.nodes, up.edges)).toBe("3:4");
+    const wide = editChain({ op: "outpaint", expand: { top: 0, bottom: 0, left: 0.5, right: 0.5 } });
+    // 3:4 左右各扩 50% → 6:4，最接近 16:9
+    expect(nodeRatio("e", wide.nodes, wide.edges)).toBe("16:9");
   });
 });
 

@@ -4,9 +4,10 @@
 import { assetQuerySchema, productQuerySchema } from "@feiai/core/validation";
 import { docFonts, type LayoutDoc } from "@feiai/core/layout";
 import { EXPORT_PRESETS, fileUrl } from "@feiai/core/shared";
-import { MAX_HISTORY } from "@feiai/core/canvas-graph";
+import { MAX_HISTORY, isGenKind } from "@feiai/core/canvas-graph";
 import type { WorkflowForm } from "@feiai/core/canvas-workflow";
 import type { AssetFilters } from "@/components/assets/asset-library";
+import { parseEditSource } from "@/lib/edit-source";
 import {
   batchTemplateIds,
   buildBatchView,
@@ -37,6 +38,7 @@ import {
   ownCanvas,
   usageOverview,
 } from "./logic";
+import { loadEditHistory, loadEditSource } from "./edits";
 import { me, tasksWhere } from "./sim";
 import type { DemoState } from "./store";
 import { taskView } from "./views";
@@ -50,7 +52,7 @@ const templates = (s: DemoState) => C.allTemplates(s).map(toTemplateView);
 const activeProducts = (s: DemoState) => C.activeProducts(s).map(toProductView);
 const activeTemplates = (s: DemoState) => C.activeTemplates(s).map(toTemplateView);
 const modelViews = (s: DemoState, tools: string[]) => s.data.models.filter((m) => m.tools.some((t) => tools.includes(t))).map(toModelView);
-const ALL_TOOLS = ["scene", "white_bg", "free", "video"];
+const ALL_TOOLS = ["scene", "white_bg", "free", "edit", "video"];
 
 function needId(q: URLSearchParams, message: string): string {
   const id = q.get("id") ?? "";
@@ -58,7 +60,7 @@ function needId(q: URLSearchParams, message: string): string {
   return id;
 }
 
-type Loader<N extends PageName> = (s: DemoState, q: URLSearchParams) => PageData[N];
+type Loader<N extends PageName> = (s: DemoState, q: URLSearchParams) => PageData[N] | Promise<PageData[N]>;
 
 const loaders: { [N in PageName]: Loader<N> } = {
   me: (s) => {
@@ -159,7 +161,7 @@ const loaders: { [N in PageName]: Loader<N> } = {
     const history = canvasTaskIds(s, canvas.id);
     const nodes = canvas.graph.nodes.map((n) => {
       const ran = history.get(n.id);
-      if ((n.type !== "generate" && n.type !== "video") || !ran) return n;
+      if (!isGenKind(n.type) || !ran) return n;
       const own = Array.isArray(n.data.taskIds) ? (n.data.taskIds as string[]) : [];
       const missing = ran.filter((t) => !own.includes(t));
       if (missing.length === 0) return n;
@@ -175,6 +177,29 @@ const loaders: { [N in PageName]: Loader<N> } = {
       workflow: wf
         ? { id: wf.id, name: wf.name, description: wf.description, version: wf.version, form: wf.form as WorkflowForm, graph: wf.graph }
         : null,
+    };
+  },
+
+  // 对应 apps/web/src/app/(app)/edit/page.tsx
+  edit: async (s, q) => {
+    const src = q.get("src") ?? undefined;
+    const ref = parseEditSource(src);
+    const source = ref ? await loadEditSource(s, ref) : null;
+    const meId = s.data.meId;
+    const recent = source
+      ? []
+      : tasksWhere(s, (t) => t.userId === meId)
+          .flatMap((t) => t.results.filter((r) => r.type === "image" && r.storageKey))
+          .sort(byCreatedDesc)
+          .slice(0, 18)
+          .map((r) => ({ id: r.id, url: fileUrl(r.storageKey)!, width: r.width ?? 0, height: r.height ?? 0 }));
+    return {
+      src: src ?? "",
+      source,
+      missing: !!src && !source,
+      history: source?.kind === "result" ? loadEditHistory(s, source.id) : null,
+      models: modelViews(s, ["edit"]),
+      recent,
     };
   },
 
@@ -220,7 +245,7 @@ const loaders: { [N in PageName]: Loader<N> } = {
   },
 };
 
-export function loadPage(s: DemoState, name: string, q: URLSearchParams): unknown {
+export function loadPage(s: DemoState, name: string, q: URLSearchParams): unknown | Promise<unknown> {
   const loader = (loaders as Record<string, Loader<PageName> | undefined>)[name];
   if (!loader) throw new HttpError(404, "页面不存在");
   return loader(s, q);

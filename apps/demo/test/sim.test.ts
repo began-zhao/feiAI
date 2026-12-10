@@ -139,3 +139,53 @@ describe("演示站的模拟队列", () => {
     expect(s.data.tasks.find((t) => t.id === "down")!.status).toBe("queued");
   });
 });
+
+describe("演示站的图片编辑", () => {
+  const edit = (input: Partial<TaskSpec["input"]>): TaskSpec =>
+    spec({ tool: "edit", cost: 8 }, { productId: undefined, templateId: undefined, ...input });
+
+  it("编辑任务不挑预置结果：登记要画的图，尺寸按原图和操作估算", () => {
+    const s = state();
+    const [t] = enqueueTasks(s, [
+      edit({ count: 2, referenceImageKeys: ["uploads/u1/a.png"], edit: { op: "outpaint", expand: { top: 0, bottom: 0, left: 0.5, right: 0.5 }, width: 600, height: 400 } }),
+    ]);
+    vi.advanceTimersByTime(10_000);
+    advance(s);
+    const rs = resultsOf(s, [t!.id]).get(t!.id)!;
+    expect(t!.status).toBe("succeeded");
+    expect(rs.map((r) => [r.storageKey, r.width, r.height])).toEqual([
+      [`edits/out/${t!.id}-0.jpg`, 1200, 400],
+      [`edits/out/${t!.id}-1.jpg`, 1200, 400],
+    ]);
+    expect(s.renders).toEqual(rs.map((r, index) => ({ resultId: r.id, taskId: t!.id, index })));
+  });
+
+  it("放大超过演示上限时按上限估算", () => {
+    const s = state();
+    const [t] = enqueueTasks(s, [edit({ referenceImageKeys: ["k"], edit: { op: "upscale", scale: 4, width: 2000, height: 1000 } })]);
+    vi.advanceTimersByTime(10_000);
+    advance(s);
+    const [r] = resultsOf(s, [t!.id]).get(t!.id)!;
+    expect([r!.width, r!.height]).toEqual([4096, 2048]);
+  });
+
+  it("画布里等上游的编辑：上游完成后补上原图和来源", () => {
+    const s = state();
+    const [up, down] = enqueueTasks(s, [
+      spec({ id: "up" }),
+      edit({ refPlan: [{ task: "up" }], referenceImageKeys: [], edit: { op: "remove_text" } }),
+    ]);
+    down!.status = "blocked";
+    vi.advanceTimersByTime(10_000);
+    advance(s);
+    const [src] = resultsOf(s, [up!.id]).get(up!.id)!;
+    expect(down!.sourceResultId).toBe(src!.id);
+    expect(down!.input.referenceImageKeys).toEqual([src!.storageKey]);
+    expect(down!.input.sig).toBeTruthy();
+    vi.advanceTimersByTime(10_000);
+    advance(s);
+    expect(down!.status).toBe("succeeded");
+    // 原图尺寸从上游结果里取
+    expect(resultsOf(s, [down!.id]).get(down!.id)!.map((r) => [r.width, r.height])).toEqual([[800, 800]]);
+  });
+});

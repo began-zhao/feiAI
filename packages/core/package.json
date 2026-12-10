@@ -12,7 +12,8 @@
     "./shared": "./src/shared/index.ts",
     "./validation": "./src/validation.ts",
     "./task-spec": "./src/task-spec.ts",
-    "./product-import": "./src/product-import.ts"
+    "./product-import": "./src/product-import.ts",
+    "./edit-ops": "./src/edit/ops.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

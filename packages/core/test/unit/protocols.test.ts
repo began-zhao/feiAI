@@ -2,10 +2,10 @@ import sharp from "sharp";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ProviderError } from "../../src/providers/errors";
 import { apiUrl, classify, loadImage, loadVideo, requestJson, sniffImage } from "../../src/providers/http";
-import { arkProtocol } from "../../src/providers/protocols/ark";
+import { arkProtocol, editSize } from "../../src/providers/protocols/ark";
 import { dashscopeProtocol } from "../../src/providers/protocols/dashscope";
 import { openaiChatImageProtocol, openaiImagesProtocol } from "../../src/providers/protocols/openai";
-import type { GenerateImageRequest } from "../../src/providers/types";
+import type { EditRequest, GenerateImageRequest } from "../../src/providers/types";
 
 // ---------- 假的 fetch：按顺序匹配路由，记录每次请求 ----------
 
@@ -260,7 +260,110 @@ describe("百炼万相视频", () => {
     expect([e.code, e.message]).toEqual(["invalid_request", "图片尺寸不符合要求"]);
   });
 
-  it("这个渠道只能做视频", async () => {
+  it("不能直接出图（只有视频和图像编辑）", async () => {
     expect((await caught(dashscopeProtocol.submit(dash, req()))).code).toBe("invalid_request");
+  });
+});
+
+// ---------- 图片编辑 ----------
+
+const editReq = (edit: Partial<EditRequest> & Pick<EditRequest, "op">, over: Partial<GenerateImageRequest> = {}): GenerateImageRequest => {
+  const e: EditRequest = { image: { data: PNG, mime: "image/png" }, width: 4, height: 4, ...edit };
+  return req({ references: [e.image], edit: e, ...over });
+};
+
+describe("百炼万相图像编辑", () => {
+  const dash = { baseUrl: "https://dashscope.example.com/api/v1", apiKey: "dk" };
+
+  it("各操作对应的 function 和参数；蒙版和原图都是 data URL", async () => {
+    serve([/image-synthesis$/, () => json({ output: { task_id: "e1", task_status: "PENDING" } })]);
+    const out = await dashscopeProtocol.submit(dash, editReq({ op: "erase", mask: PNG }, { model: "wanx2.1-imageedit", prompt: "移除", count: 2 }));
+    expect(out).toEqual({ kind: "pending", providerTaskId: "img:e1", pollAfterMs: 5000 });
+    expect(calls[0]!.url).toBe("https://dashscope.example.com/api/v1/services/aigc/image2image/image-synthesis");
+    expect(calls[0]!.headers["x-dashscope-async"]).toBe("enable");
+    expect(calls[0]!.json).toMatchObject({
+      model: "wanx2.1-imageedit",
+      input: { function: "description_edit_with_mask", prompt: "移除" },
+      parameters: { n: 2, watermark: false },
+    });
+    expect(calls[0]!.json.input.base_image_url).toMatch(/^data:image\/png;base64,/);
+    expect(calls[0]!.json.input.mask_image_url).toMatch(/^data:image\/png;base64,/);
+
+    serve([/image-synthesis$/, () => json({ output: { task_id: "e2" } })]);
+    await dashscopeProtocol.submit(dash, editReq({ op: "outpaint", expand: { top: 0.5, bottom: 0, left: 0.25, right: 1.5 } }));
+    expect(calls[0]!.json.input.function).toBe("expand");
+    expect(calls[0]!.json.parameters).toMatchObject({ top_scale: 1.5, bottom_scale: 1, left_scale: 1.25, right_scale: 2 });
+
+    serve([/image-synthesis$/, () => json({ output: { task_id: "e3" } })]);
+    await dashscopeProtocol.submit(dash, editReq({ op: "upscale", scale: 4 }, { count: 3 }));
+    expect(calls[0]!.json.input.function).toBe("super_resolution");
+    expect(calls[0]!.json.parameters).toMatchObject({ upscale_factor: 4, n: 1 });
+
+    serve([/image-synthesis$/, () => json({ output: { task_id: "e4" } })]);
+    await dashscopeProtocol.submit(dash, editReq({ op: "remove_text" }, { prompt: "" }));
+    expect(calls[0]!.json.input).toMatchObject({ function: "remove_watermark" });
+    expect(calls[0]!.json.input.prompt.length).toBeGreaterThan(0);
+
+    expect((await caught(dashscopeProtocol.submit(dash, editReq({ op: "cutout" })))).code).toBe("invalid_request");
+  });
+
+  it("轮询图片任务：下载成功的图；全部失败时带上百炼的原因", async () => {
+    serve(
+      [/tasks\/run$/, () => json({ output: { task_status: "RUNNING" } })],
+      [/tasks\/ok$/, () => json({ output: { task_status: "SUCCEEDED", results: [{ url: "https://oss/a.png" }, { code: "DataInspectionFailed", message: "x" }] } })],
+      [/tasks\/bad$/, () => json({ output: { task_status: "SUCCEEDED", results: [{ code: "DataInspectionFailed", message: "输出图片可能包含敏感内容" }] } })],
+      [/a\.png$/, () => new Response(new Uint8Array(PNG))],
+    );
+    const r = editReq({ op: "instruct" });
+    expect((await dashscopeProtocol.poll!(dash, "img:run", r)).kind).toBe("pending");
+    const done = await dashscopeProtocol.poll!(dash, "img:ok", r);
+    expect(done.kind === "done" && done.files.length).toBe(1);
+    expect((await caught(dashscopeProtocol.poll!(dash, "img:bad", r))).code).toBe("content_policy");
+  });
+});
+
+describe("OpenAI 兼容的编辑", () => {
+  it("gpt-image：带蒙版走 edits，蒙版转成透明格式，尺寸 auto", async () => {
+    serve([/images\/edits$/, () => json({ data: [{ b64_json: PNG.toString("base64") }] })]);
+    const mask = await sharp({ create: { width: 4, height: 4, channels: 3, background: "#ffffff" } }).png().toBuffer();
+    const out = await openaiImagesProtocol.submit(cfg, editReq({ op: "inpaint", mask }, { model: "gpt-image-1", count: 2 }));
+    expect(out.kind === "done" && out.files).toHaveLength(2);
+    const form = calls[0]!.form!;
+    expect([form.get("size"), form.get("response_format"), form.get("n")]).toEqual(["auto", null, "1"]);
+    const sent = Buffer.from(await (form.get("mask") as Blob).arrayBuffer());
+    const { data } = await sharp(sent).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect(data[3]).toBe(0);
+  });
+
+  it("扩图：原图放进扩大的画布再当局部重绘；不是 gpt-image 时不支持带蒙版的操作", async () => {
+    serve([/images\/edits$/, () => json({ data: [{ b64_json: PNG.toString("base64") }] })]);
+    await openaiImagesProtocol.submit(cfg, editReq({ op: "outpaint", expand: { top: 0, bottom: 0, left: 0.5, right: 0.5 } }, { model: "gpt-image-1" }));
+    const img = Buffer.from(await (calls[0]!.form!.get("image") as Blob).arrayBuffer());
+    expect((await sharp(img).metadata()).width).toBe(8);
+    expect(calls[0]!.form!.get("mask")).toBeInstanceOf(Blob);
+    expect((await caught(openaiImagesProtocol.submit(cfg, editReq({ op: "erase", mask: PNG }, { model: "flux-kontext" })))).code).toBe("invalid_request");
+    // 指令编辑：只传原图，按原图比例传像素尺寸
+    serve([/images\/edits$/, () => json({ data: [{ b64_json: PNG.toString("base64") }] })]);
+    await openaiImagesProtocol.submit(cfg, editReq({ op: "instruct", width: 1600, height: 900 }, { model: "flux-kontext" }));
+    expect([calls[0]!.form!.get("size"), calls[0]!.form!.get("mask")]).toEqual(["2560x1440", null]);
+  });
+
+  it("Chat 出图：指令编辑带上原图，比例跟随原图；带蒙版的操作拒绝", async () => {
+    serve([/chat\/completions$/, () => json({ choices: [{ message: { images: [{ image_url: { url: `data:image/png;base64,${PNG.toString("base64")}` } }] } }] })]);
+    await openaiChatImageProtocol.submit(cfg, editReq({ op: "instruct", width: 900, height: 1600 }));
+    expect(calls[0]!.json.image_config).toEqual({ aspect_ratio: "9:16" });
+    expect(calls[0]!.json.messages[0].content[1].image_url.url).toMatch(/^data:image\/png/);
+    expect((await caught(openaiChatImageProtocol.submit(cfg, editReq({ op: "erase", mask: PNG }))))).toBeInstanceOf(ProviderError);
+  });
+});
+
+describe("方舟的编辑", () => {
+  it("指令编辑：原图作为参考图，尺寸按原图比例（总像素约 2048²）", async () => {
+    serve([/images\/generations$/, () => json({ data: [{ b64_json: PNG.toString("base64") }] })]);
+    await arkProtocol.submit({ baseUrl: "https://ark.example.com/api/v3", apiKey: "k" }, editReq({ op: "remove_text", width: 1000, height: 1500 }));
+    expect(calls[0]!.json.size).toBe(editSize(1000, 1500));
+    expect(editSize(1000, 1500)).toBe("1680x2512");
+    expect(calls[0]!.json.image).toMatch(/^data:image\/png/);
+    expect((await caught(arkProtocol.submit({ baseUrl: "https://ark.example.com", apiKey: "k" }, editReq({ op: "upscale" }))))).toBeInstanceOf(ProviderError);
   });
 });

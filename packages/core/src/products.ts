@@ -30,9 +30,8 @@ import type { CreateProductBody, ImportItem, ProductQuery, UpdateProductBody } f
 export const MAX_PRODUCT_IMAGE_BYTES = 10 * 1024 * 1024;
 
 /** 自动抠图：CUTOUT_MODEL=off 关闭，其余值见 @feiai/cutout 的模型列表（默认 u2net）。 */
-export function cutoutEnabled(): boolean {
-  return (process.env.CUTOUT_MODEL ?? "").trim().toLowerCase() !== "off";
-}
+import { cutoutEnabled } from "./providers/registry";
+export { cutoutEnabled };
 
 export interface ImageInput {
   data: Buffer;

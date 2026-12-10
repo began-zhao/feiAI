@@ -12,12 +12,12 @@ import { VideoTile, formatDuration } from "../video-tile";
 
 export interface AssetFilters {
   scope: "mine" | "team";
-  tool: "" | "scene" | "white_bg" | "free" | "video";
+  tool: "" | "scene" | "white_bg" | "free" | "edit" | "video";
   q: string;
   picked: boolean;
 }
 
-const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", video: "商品视频" };
+const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", edit: "图片编辑", video: "商品视频" };
 const MAX_EXPORT = 500;
 
 function toQuery(f: AssetFilters, cursor?: string | null, api = false) {
@@ -156,6 +156,7 @@ export function AssetLibrary({
           <option value="white_bg">白底图</option>
           <option value="scene">场景图</option>
           <option value="free">自由生成</option>
+          <option value="edit">图片编辑</option>
           <option value="video">商品视频</option>
         </select>
         <form
@@ -419,6 +420,12 @@ function Lightbox({
             <Icon name="download" size={14} />
             {asset.type === "video" ? "下载视频" : "原图"}
           </a>
+          {asset.type !== "video" && (
+            <Link href={`/edit?src=result:${asset.id}`} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/15 px-3 text-xs text-white hover:bg-white/25">
+              <Icon name="wand" size={14} />
+              编辑
+            </Link>
+          )}
           {asset.type !== "video" && (
             <button type="button" onClick={onExport} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-fg hover:opacity-90">
               导出平台尺寸

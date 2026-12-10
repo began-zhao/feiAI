@@ -16,6 +16,7 @@ import { useMemo } from "react";
 import type { TemplateView } from "@/lib/types";
 import { Icon } from "../icon";
 import { ErrorNote, btnPrimary, inputCls } from "../ui";
+import { EDIT_META } from "@feiai/core/edit-ops";
 import { NODE_META, generateOrder, isGen, type GraphEdge, type GraphNode, type Lookups } from "./graph";
 
 export interface WorkflowDraft {
@@ -189,7 +190,14 @@ export function WorkflowPanel({
               {generates.map((id) => {
                 const out = form.outputs.find((o) => o.node === id);
                 const n = byId.get(id);
-                const meta = !n || !isGen(n) ? "" : n.type === "video" ? `${n.data.ratio} · ${n.data.count} 条 ${n.data.duration} 秒视频` : `${n.data.ratio} · ${n.data.count} 张`;
+                const meta =
+                  !n || !isGen(n)
+                    ? ""
+                    : n.type === "video"
+                      ? `${n.data.ratio} · ${n.data.count} 条 ${n.data.duration} 秒视频`
+                      : n.type === "edit"
+                        ? `${EDIT_META[n.data.op].label} · ${EDIT_META[n.data.op].multi ? n.data.count : 1} 张`
+                        : `${n.data.ratio} · ${n.data.count} 张`;
                 return (
                   <li key={id} className="flex items-center gap-2 rounded-lg px-1 py-1 hover:bg-hover">
                     <input

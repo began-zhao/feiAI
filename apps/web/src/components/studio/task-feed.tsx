@@ -1,12 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState, useSyncExternalStore } from "react";
+import { EDIT_META } from "@feiai/core/edit-ops";
 import type { ProductView, TaskView, TemplateView } from "@/lib/types";
 import { Icon } from "../icon";
 import { VideoTile } from "../video-tile";
 
-const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", video: "商品视频" };
-type Filter = "all" | "scene" | "white_bg" | "free" | "video";
+const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", edit: "图片编辑", video: "商品视频" };
+const toolTitle = (t: TaskView) => (t.edit ? `${TOOL_LABEL.edit} · ${EDIT_META[t.edit.op].label}` : (TOOL_LABEL[t.tool] ?? t.tool));
+type Filter = "all" | "scene" | "white_bg" | "free" | "edit" | "video";
 
 function relativeTime(iso: string, now: number): string {
   const s = Math.round((now - new Date(iso).getTime()) / 1000);
@@ -64,7 +67,7 @@ export function TaskFeed({
     <main className="flex min-w-0 flex-1 flex-col gap-6 px-7 py-5 max-sm:px-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-2 text-lg font-semibold">生成记录</h1>
-        {(["all", "scene", "white_bg", "free", "video"] as const).map((f) => (
+        {(["all", "scene", "white_bg", "free", "edit", "video"] as const).map((f) => (
           <button
             key={f}
             type="button"
@@ -103,7 +106,7 @@ export function TaskFeed({
 
 function TaskGroup({ task, product, template }: { task: TaskView; product?: ProductView; template?: TemplateView }) {
   const running = task.status === "queued" || task.status === "running";
-  const title = [template?.name ?? TOOL_LABEL[task.tool], task.userPrompt].filter(Boolean).join(" · ");
+  const title = [template?.name ?? toolTitle(task), task.userPrompt].filter(Boolean).join(" · ");
   const aspect = task.aspectRatio.replace(":", " / ");
 
   if (task.status === "failed") {
@@ -153,6 +156,16 @@ function TaskGroup({ task, product, template }: { task: TaskView; product?: Prod
               <img src={r.url} alt={`${title} 第 ${i + 1} 张`} className="size-full object-cover" />
             )}
             <div className="pointer-events-none absolute inset-0 flex items-end justify-end gap-1 bg-gradient-to-b from-transparent from-55% to-black/50 p-2.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+              {r.type === "image" && (
+                <Link
+                  href={`/edit?src=result:${r.id}`}
+                  aria-label="编辑这张图"
+                  title="编辑：消除、扩图、放大……"
+                  className="pointer-events-auto grid size-[30px] place-items-center rounded-lg bg-black/60 text-white hover:bg-black/80"
+                >
+                  <Icon name="wand" size={14} />
+                </Link>
+              )}
               <a
                 href={r.url}
                 target="_blank"

@@ -22,9 +22,39 @@ export interface TaskView {
   canvasId: string | null;
   /** 画布任务的输入签名，用来判断结果是否过期 */
   sig: string | null;
+  /** 图片编辑任务的参数 */
+  edit: EditInfoView | null;
   createdAt: string;
   results: ResultView[];
 }
+
+export interface EditInfoView {
+  op: EditOpName;
+  /** 在哪张结果上编辑的（原图是上传图 / 商品图时为空） */
+  sourceResultId: string | null;
+  scale: number | null;
+  expand: { top: number; bottom: number; left: number; right: number } | null;
+}
+
+/** 编辑器里的一张图：作品库结果、上传图或商品图。 */
+export interface EditImageView {
+  kind: "result" | "upload" | "product";
+  id: string;
+  /** 商品：原图还是透明图 */
+  image?: "original" | "cutout";
+  url: string;
+  width: number;
+  height: number;
+  label: string;
+}
+
+/** 编辑记录：最初的那张图，和之后的所有编辑任务（按时间） */
+export interface EditHistoryView {
+  root: EditImageView | null;
+  versions: TaskView[];
+}
+
+export type EditOpName = "cutout" | "erase" | "inpaint" | "outpaint" | "upscale" | "instruct" | "remove_text";
 
 export interface ResultView {
   id: string;
@@ -89,6 +119,8 @@ export interface ModelView {
   tools: string[];
   creditsPerImage: number;
   supportsReference: boolean;
+  /** 勾选了「图片编辑」时能做的操作 */
+  editOps: EditOpName[];
 }
 
 export type BatchKind = "matrix" | "workflow";

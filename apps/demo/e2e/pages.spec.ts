@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures";
 
-const APP_PAGES = ["/studio", "/products", "/assets", "/tasks", "/batch", "/batch/new", "/canvas", "/layouts", "/admin", "/admin?tab=members", "/admin?tab=models"];
+const APP_PAGES = ["/studio", "/products", "/assets", "/edit", "/tasks", "/batch", "/batch/new", "/canvas", "/layouts", "/admin", "/admin?tab=members", "/admin?tab=models"];
 
 test("首页进入演示，所有页面都能打开且没有报错", async ({ demo, page }) => {
   await page.goto("/");
@@ -41,7 +41,7 @@ test("不存在的页面和 id 显示提示", async ({ demo, page }) => {
 
 test.describe("手机宽度", () => {
   test.use({ viewport: { width: 390, height: 844 } });
-  for (const path of ["/", "/studio", "/products", "/templates", "/batch", "/canvas", "/assets", "/layouts"]) {
+  for (const path of ["/", "/studio", "/products", "/templates", "/batch", "/canvas", "/assets", "/edit", "/layouts"]) {
     test(`${path} 没有横向滚动`, async ({ demo, page }) => {
       if (path === "/") await page.goto(path);
       else await demo.open(path);

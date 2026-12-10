@@ -9,6 +9,8 @@ import { BatchReview } from "@/components/batch/batch-review";
 import { NewBatchForm } from "@/components/batch/new-batch-form";
 import { CanvasList } from "@/components/canvas/canvas-list";
 import { LayoutList } from "@/components/layout/layout-list";
+import { ImageEditor } from "@/components/edit/image-editor";
+import { editorKey } from "@/lib/edit-source";
 import { ProductsScreen } from "@/components/products/products-screen";
 import { TemplatesScreen } from "@/components/templates/templates-screen";
 import { Studio } from "@/components/studio/studio";
@@ -97,6 +99,11 @@ export function CanvasListPage() {
 export function CanvasPage({ id }: { id: string }) {
   const d = usePageData("canvas", { id });
   return d && <CanvasEditor {...d} />;
+}
+
+export function EditPage() {
+  const d = usePageData("edit");
+  return d && <ImageEditor key={editorKey(d.source, d.history, d.src)} source={d.source} missing={d.missing} history={d.history} models={d.models} recent={d.recent} />;
 }
 
 export function LayoutsPage() {

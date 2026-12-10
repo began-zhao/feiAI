@@ -2,7 +2,8 @@
  * 任务参数校验和提示词拼装（纯函数，不访问数据库）。
  * 服务端提交任务时用它，演示站的模拟服务端也用它，保证校验、提示词和额度一致。
  */
-import type { Product, TaskInput, TaskStatus, Template, ToolKind } from "@feiai/db";
+import type { EditOp, Product, TaskEdit, TaskInput, TaskStatus, Template, ToolKind } from "@feiai/db";
+import { EDIT_META, MAX_EXPAND, UPSCALE_FACTORS, editOutputSize, editPrompt, expandIsEmpty, nearestRatio, type Expand } from "./edit/ops";
 import { buildPrompt } from "./prompt";
 import type { ModelOption } from "./providers/registry";
 import { taskCost } from "./shared";
@@ -63,6 +64,76 @@ export interface TaskSpec {
   model: string;
   input: TaskInput;
   cost: number;
+  /** 图片编辑：在哪张结果上编辑的 */
+  sourceResultId?: string;
+}
+
+export interface EditSpecArgs {
+  op: EditOp;
+  providerId: string;
+  modelId: string;
+  /** 原图的存储 key。画布里原图来自还没出图的上游时为空（linkedSource） */
+  sourceKey?: string;
+  sourceResultId?: string;
+  /** 原图是上传图 / 商品图时，它的来源 */
+  origin?: TaskEdit["origin"];
+  linkedSource?: boolean;
+  /** 归档用：原图属于哪个商品 */
+  productId?: string;
+  maskKey?: string;
+  expand?: Expand;
+  scale?: number;
+  userPrompt?: string;
+  count: number;
+  width?: number;
+  height?: number;
+  seed?: number;
+}
+
+/** 校验图片编辑的参数，返回待入库的任务。 */
+export function buildEditSpec(args: EditSpecArgs, models: ModelOption[]): TaskSpec {
+  const meta = EDIT_META[args.op];
+  const model = models.find((m) => m.providerId === args.providerId && m.id === args.modelId);
+  if (!model) throw new AppError("invalid", "模型不可用，请检查供应商配置");
+  if (!model.tools.includes("edit") || !model.editOps?.includes(args.op)) throw new AppError("invalid", `这个模型不支持「${meta.label}」`);
+  if (!args.sourceKey && !args.linkedSource) throw new AppError("invalid", "请选择要编辑的图片");
+  const text = args.userPrompt?.trim() ?? "";
+  if (meta.prompt === "required" && !text) throw new AppError("invalid", args.op === "inpaint" ? "写上涂抹的区域要换成什么" : "写上要怎么改");
+  if (meta.mask && !args.maskKey) throw new AppError("invalid", "先在图上涂抹要修改的区域");
+  if (args.op === "outpaint") {
+    const e = args.expand;
+    if (!e || expandIsEmpty(e)) throw new AppError("invalid", "扩图至少要往一个方向扩");
+    if ([e.top, e.bottom, e.left, e.right].some((v) => v < 0 || v > MAX_EXPAND)) throw new AppError("invalid", `每边最多扩出原图的 ${MAX_EXPAND * 100}%`);
+  }
+  if (args.op === "upscale" && !(UPSCALE_FACTORS as readonly number[]).includes(args.scale ?? 2)) throw new AppError("invalid", "放大倍数只能是 2、3、4 倍");
+  if (args.count < 1 || args.count > 4) throw new AppError("invalid", "一次最多 4 张");
+  const count = meta.multi ? args.count : 1;
+  const size = args.width && args.height ? editOutputSize(args.op, args.width, args.height, { expand: args.expand, scale: args.scale }) : null;
+  return {
+    tool: "edit",
+    provider: args.providerId,
+    model: args.modelId,
+    cost: taskCost(model, "edit", count),
+    sourceResultId: args.sourceResultId,
+    input: {
+      prompt: editPrompt(args.op, text),
+      userPrompt: meta.prompt === "none" ? undefined : text || undefined,
+      productId: args.productId,
+      aspectRatio: size ? nearestRatio(size.width, size.height) : "1:1",
+      count,
+      seed: args.seed,
+      referenceImageKeys: args.sourceKey ? [args.sourceKey] : [],
+      edit: {
+        op: args.op,
+        ...(meta.mask ? { maskKey: args.maskKey } : {}),
+        ...(args.op === "outpaint" ? { expand: args.expand } : {}),
+        ...(args.op === "upscale" ? { scale: args.scale ?? 2 } : {}),
+        ...(args.origin ? { origin: args.origin } : {}),
+        width: args.width,
+        height: args.height,
+      },
+    },
+  };
 }
 
 export type Lookup = { products: Map<string, Product>; templates: Map<string, Template>; models: ModelOption[] };

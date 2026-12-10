@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { api, apiForm, fileForm } from "@/lib/client";
 import type { ProductView } from "@/lib/types";
@@ -160,6 +161,12 @@ function EditorBody({
               <Icon name="refresh" size={12} />
               {p.cutoutStatus === "manual" ? "改为自动抠图" : "重新抠图"}
             </button>
+          )}
+          {p.originalUrl && (
+            <Link href={`/edit?src=product:${p.id}:${view === "cutout" && p.cutoutUrl ? "cutout" : "original"}`} className={btnSmall}>
+              <Icon name="wand" size={12} />
+              编辑图片
+            </Link>
           )}
           {p.cutoutUrl && (
             <button

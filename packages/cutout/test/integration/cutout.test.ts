@@ -51,3 +51,26 @@ describe("processCutout（测试引擎）", () => {
     expect((await getProduct(s.p1.id)).cutoutStatus).toBe("pending");
   });
 });
+
+describe("图片编辑里的抠图（本机供应商）", () => {
+  it("注册后 worker 领取抠图任务，输出和原图一样大的透明 PNG；只支持抠图", async () => {
+    const { createEditTask, registerLocalProvider, saveUpload } = await import("@feiai/core");
+    const { cutoutSubmit } = await import("../../src");
+    const { drain } = await import("../../../core/test/integration/helpers");
+    const { eq, getDb, results } = await import("@feiai/db");
+    registerLocalProvider((req) => cutoutSubmit(req));
+    const up = await saveUpload(s.member.id, await productImage("#3d6b8c", false), "image/jpeg");
+    const t = await createEditTask(s.member.id, { source: { kind: "upload", id: up.id }, op: "cutout", providerId: "local", modelId: "cutout", count: 1 });
+    await drain();
+    const [r] = await getDb().select().from(results).where(eq(results.taskId, t.id));
+    expect(r).toBeDefined();
+    const png = (await getStorage().get(r!.storageKey!))!.data;
+    const meta = await sharp(png).metadata();
+    expect([meta.format, meta.hasAlpha]).toEqual(["png", true]);
+    // 编辑里的抠图保持原图尺寸（商品透明图才裁到主体），背景变透明
+    expect([meta.width, meta.height]).toEqual([up.width, up.height]);
+    const { data: px } = await sharp(png).extractChannel(3).raw().toBuffer({ resolveWithObject: true });
+    expect(px[0]).toBeLessThan(16);
+    await expect(cutoutSubmit({ model: "cutout", prompt: "", aspectRatio: "1:1", count: 1, references: [] })).rejects.toThrow("本机只支持抠图");
+  });
+});

@@ -2,11 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { EDIT_META, editOpsFor } from "@feiai/core/edit-ops";
 import { api } from "@/lib/client";
 import { Icon } from "../icon";
 import { Dialog, ErrorNote, Field, btnPrimary, btnSecondary, btnSmall, inputCls } from "../ui";
 
-export type Tool = "scene" | "white_bg" | "free" | "video";
+export type Tool = "scene" | "white_bg" | "free" | "edit" | "video";
 type Media = "image" | "video";
 export interface ModelRow {
   id: string;
@@ -41,6 +42,7 @@ const TOOLS: { id: Tool; label: string }[] = [
   { id: "scene", label: "场景图" },
   { id: "white_bg", label: "白底图" },
   { id: "free", label: "自由生成" },
+  { id: "edit", label: "图片编辑" },
   { id: "video", label: "商品视频" },
 ];
 const IMAGE_TOOLS: Tool[] = ["scene", "white_bg", "free"];
@@ -48,6 +50,11 @@ const IMAGE_TOOLS: Tool[] = ["scene", "white_bg", "free"];
 const defaultTools = (media: Media[]): Tool[] => (media.includes("image") ? IMAGE_TOOLS : ["video"]);
 const isVideoModel = (tools: string[]) => tools.includes("video");
 const toolLabel = (t: string) => TOOLS.find((x) => x.id === t)?.label ?? t;
+/** 勾了「图片编辑」时这个模型实际能做的操作（由协议和模型名决定） */
+const editOpsText = (protocol: string, model: string) =>
+  editOpsFor(protocol, model)
+    .map((op) => EDIT_META[op].label)
+    .join("、");
 
 type Modal =
   | { kind: "channel"; channel?: ChannelRow }
@@ -169,11 +176,18 @@ export function Channels({
                         <td className="px-3 py-2.5 font-mono text-[11.5px] text-fg-2">{m.model}</td>
                         <td className="px-3 py-2.5">
                           <span className="flex flex-wrap gap-1">
-                            {m.tools.map((t) => (
-                              <span key={t} className="rounded bg-chip px-1.5 py-0.5 text-[11px] text-fg-2">
-                                {toolLabel(t)}
-                              </span>
-                            ))}
+                            {m.tools.map((t) => {
+                              const ops = t === "edit" ? editOpsText(ch.protocol, m.model) : null;
+                              return (
+                                <span
+                                  key={t}
+                                  title={ops === null ? undefined : ops ? `可用：${ops}` : "这个模型不支持图片编辑，编辑页不会列出它"}
+                                  className={`rounded px-1.5 py-0.5 text-[11px] ${ops === "" ? "bg-danger-soft text-danger" : "bg-chip text-fg-2"}`}
+                                >
+                                  {toolLabel(t)}
+                                </span>
+                              );
+                            })}
                           </span>
                         </td>
                         <td className="px-3 py-2.5 text-right tabular-nums">
@@ -322,7 +336,20 @@ function ChannelDialog({ protocols, channel, onClose }: { protocols: ProtocolOpt
 }
 
 /** 视频和图片工具互斥：视频模型按秒计费。只显示协议支持的工具。 */
-function ToolChecks({ value, onChange, media }: { value: Tool[]; onChange: (v: Tool[]) => void; media: Media[] }) {
+function ToolChecks({
+  value,
+  onChange,
+  media,
+  protocol,
+  model,
+}: {
+  value: Tool[];
+  onChange: (v: Tool[]) => void;
+  media: Media[];
+  protocol: string;
+  /** 模型名；批量添加时为空，提示按协议给出 */
+  model?: string;
+}) {
   const shown = TOOLS.filter((t) => media.includes(t.id === "video" ? "video" : "image"));
   const toggle = (t: Tool, on: boolean) => {
     if (!on) return onChange(value.filter((x) => x !== t));
@@ -342,13 +369,25 @@ function ToolChecks({ value, onChange, media }: { value: Tool[]; onChange: (v: T
           {t.label}
         </label>
       ))}
+      {value.includes("edit") && <EditOpsHint protocol={protocol} model={model} />}
     </div>
+  );
+}
+
+function EditOpsHint({ protocol, model }: { protocol: string; model?: string }) {
+  if (protocol === "dashscope" && !model) return <p className="basis-full text-[11.5px] text-fg-3">百炼只有 wanx2.1-imageedit 这类编辑模型能用于图片编辑。</p>;
+  const ops = editOpsText(protocol, model ?? "");
+  return (
+    <p className={`basis-full text-[11.5px] ${ops ? "text-fg-3" : "text-danger"}`}>
+      {ops ? `图片编辑里可用：${ops}${protocol === "openai-images" && !model ? "（gpt-image 还能消除、局部重绘、扩图）" : ""}` : "这个模型不支持图片编辑，编辑页不会列出它。百炼请用 wanx2.1-imageedit。"}
+    </p>
   );
 }
 
 function ModelDialog({ channel, model, media, onClose }: { channel: ChannelRow; model?: ModelRow; media: Media[]; onClose: () => void }) {
   const router = useRouter();
   const [tools, setTools] = useState<Tool[]>((model?.tools as Tool[]) ?? defaultTools(media));
+  const [modelName, setModelName] = useState(model?.model ?? "");
   const video = isVideoModel(tools);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -377,13 +416,13 @@ function ModelDialog({ channel, model, media, onClose }: { channel: ChannelRow; 
     <Dialog open onClose={onClose} title={model ? `编辑模型 · ${model.name}` : `添加模型 · ${channel.name}`} width={460}>
       <form onSubmit={submit} className="flex flex-col gap-4">
         <Field label="模型名" hint={media.includes("image") ? "调用时传给供应商，例如 gpt-image-1" : "调用时传给供应商，例如 wan2.6-i2v"}>
-          <input name="model" required maxLength={200} defaultValue={model?.model} disabled={!!model} className={`${inputCls} font-mono text-[12px] disabled:opacity-60`} />
+          <input name="model" required maxLength={200} value={modelName} onChange={(e) => setModelName(e.target.value)} disabled={!!model} className={`${inputCls} font-mono text-[12px] disabled:opacity-60`} />
         </Field>
         <Field label="显示名称" hint="成员在模型下拉框里看到的名字">
           <input name="name" required maxLength={40} defaultValue={model?.name} className={inputCls} />
         </Field>
         <Field label="可用于">
-          <ToolChecks value={tools} onChange={setTools} media={media} />
+          <ToolChecks value={tools} onChange={setTools} media={media} protocol={channel.protocol} model={modelName.trim()} />
         </Field>
         <div className="grid grid-cols-2 items-end gap-3">
           <Field label={video ? "每秒消耗" : "每张消耗"} hint={video ? "点，5 秒视频按 5 倍扣" : "点"}>
@@ -486,7 +525,7 @@ function DiscoverDialog({ channel, media, onClose }: { channel: ChannelRow; medi
             </ul>
             <div className="grid grid-cols-[1fr_120px] items-end gap-3">
               <Field label="可用于">
-                <ToolChecks value={tools} onChange={setTools} media={media} />
+                <ToolChecks value={tools} onChange={setTools} media={media} protocol={channel.protocol} />
               </Field>
               <Field label={isVideoModel(tools) ? "每秒消耗" : "每张消耗"} hint="点">
                 <input type="number" min={0} max={10000} value={credits} onChange={(e) => setCredits(Math.max(0, Math.floor(Number(e.target.value) || 0)))} className={inputCls} />

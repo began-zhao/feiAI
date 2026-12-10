@@ -9,6 +9,7 @@ import type { GenerateImageRequest, ReferenceImage, SubmitOutcome } from "./prov
 import { getStorage } from "./storage";
 import { MAX_ATTEMPTS, completeTask, failTask, markPending, recordAttempt, retryLater } from "./tasks";
 import { finishVideoFiles, prepareFirstFrame } from "./video";
+import { EditInputError, prepareEdit, type PreparedEdit } from "./edit/image";
 
 export type TaskLog = (task: Task, msg: string) => void;
 
@@ -33,6 +34,23 @@ async function loadReferences(task: Task): Promise<ReferenceImage[]> {
   return refs;
 }
 
+async function loadEdit(task: Task): Promise<PreparedEdit> {
+  const edit = task.input.edit;
+  if (!edit) throw new EditInputError("缺少编辑参数");
+  const storage = getStorage();
+  const key = task.input.referenceImageKeys?.[0];
+  const source = key ? await storage.get(key) : null;
+  if (!source) throw new EditInputError("原图已被删除");
+  const mask = edit.maskKey ? await storage.get(edit.maskKey) : null;
+  if (edit.maskKey && !mask) throw new EditInputError("蒙版已被删除");
+  try {
+    return await prepareEdit(edit, source.data, mask?.data);
+  } catch (err) {
+    if (err instanceof EditInputError) throw err;
+    throw new EditInputError(`原图无法处理：${(err as Error).message}`);
+  }
+}
+
 export async function processTask(task: Task, log: TaskLog = () => {}): Promise<void> {
   const provider = await getProvider(task.provider);
   if (!provider) {
@@ -41,14 +59,17 @@ export async function processTask(task: Task, log: TaskLog = () => {}): Promise<
   }
 
   try {
+    // 图片编辑：原图转正、缩放，蒙版二值化；结果出来后再贴回原图（见 edit/image.ts）
+    const edit = task.tool === "edit" ? await loadEdit(task) : undefined;
     const req: GenerateImageRequest = {
       model: task.model,
       prompt: task.input.prompt,
       aspectRatio: task.input.aspectRatio,
       count: task.input.count,
       seed: task.input.seed,
-      references: await loadReferences(task),
+      references: edit ? [edit.edit.image] : await loadReferences(task),
       ...(task.tool === "video" ? { video: { duration: task.input.duration ?? 5, audio: task.input.audio ?? false } } : {}),
+      ...(edit ? { edit: edit.edit } : {}),
     };
     let outcome: SubmitOutcome;
     if (task.providerTaskId && provider.poll) {
@@ -63,11 +84,16 @@ export async function processTask(task: Task, log: TaskLog = () => {}): Promise<
       await markPending(task.id, outcome.providerTaskId, outcome.pollAfterMs);
       return;
     }
-    const files = req.video ? await finishVideoFiles(outcome.files, req.references[0]) : outcome.files;
+    const files = req.video ? await finishVideoFiles(outcome.files, req.references[0]) : edit ? await edit.finish(outcome.files) : outcome.files;
     await completeTask(task, files);
     log(task, `完成，${outcome.files.length} 个文件`);
   } catch (err) {
-    const pe = err instanceof ProviderError ? err : new ProviderError("upstream", (err as Error).message);
+    const pe =
+      err instanceof ProviderError
+        ? err
+        : err instanceof EditInputError
+          ? new ProviderError("invalid_request", err.message)
+          : new ProviderError("upstream", (err as Error).message);
     // 供应商那边的任务还在跑，只是这次查询失败：稍后接着查，而不是重新提交
     const startedAt = task.startedAt?.getTime() ?? Date.now();
     if (task.providerTaskId && pe.retryable && Date.now() - startedAt < POLL_GRACE_MS) {

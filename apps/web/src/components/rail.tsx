@@ -6,6 +6,7 @@ import { Icon, type IconName } from "./icon";
 
 const ITEMS: { href: string; label: string; icon: IconName }[] = [
   { href: "/studio", label: "创作工作台", icon: "grid" },
+  { href: "/edit", label: "图片编辑", icon: "wand" },
   { href: "/products", label: "商品库", icon: "package" },
   { href: "/templates", label: "模板", icon: "sparkle" },
   { href: "/canvas", label: "画布", icon: "nodes" },

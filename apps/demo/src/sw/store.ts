@@ -33,6 +33,8 @@ export interface DemoState {
   finishAt: Record<string, number>;
   /** 同样的条件多次生成时轮流挑不同的预置结果 */
   counters: Record<string, number>;
+  /** 编辑任务完成后还没画出来的结果（见 edits.ts 的 renderPending） */
+  renders?: { resultId: string; taskId: string; index: number }[];
 }
 
 const STATE_KEY = "state";

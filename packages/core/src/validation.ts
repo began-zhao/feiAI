@@ -19,6 +19,26 @@ export const createTaskSchema = z.object({
   firstFrame: z.object({ kind: z.enum(["result", "upload"]), id: z.uuid("id 无效") }).optional(),
 });
 
+const ratio = z.number().min(0).max(1);
+
+/** 图片编辑。蒙版（消除、局部重绘）作为文件和这些字段一起提交。 */
+export const createEditSchema = z.object({
+  source: z.object({
+    kind: z.enum(["result", "upload", "product"]),
+    id: z.uuid("id 无效"),
+    /** 商品：编辑原图还是透明图 */
+    image: z.enum(["original", "cutout"]).optional(),
+  }),
+  op: z.enum(["cutout", "erase", "inpaint", "outpaint", "upscale", "instruct", "remove_text"]),
+  providerId: z.string().min(1),
+  modelId: z.string().min(1),
+  prompt: z.string().max(800).optional(),
+  count: z.number().int().min(1).max(4).default(1),
+  expand: z.object({ top: ratio, bottom: ratio, left: ratio, right: ratio }).optional(),
+  scale: z.number().int().min(2).max(4).optional(),
+});
+export type CreateEditBody = z.infer<typeof createEditSchema>;
+
 export const createProductSchema = z.object({
   sku: z
     .string()
@@ -174,7 +194,7 @@ export const exportAssetsSchema = exportOptionsSchema.extend({
 
 export const assetQuerySchema = z.object({
   scope: z.enum(["mine", "team"]).default("mine"),
-  tool: z.enum(["scene", "white_bg", "free", "video"], "未知的类型").optional(),
+  tool: z.enum(["scene", "white_bg", "free", "edit", "video"], "未知的类型").optional(),
   /** 默认只返回图片（画布、排版里选图用）；作品库传 all */
   media: z.enum(["image", "video", "all"]).default("image"),
   q: z.string().trim().max(100).optional(),
@@ -209,6 +229,23 @@ const graphNode = z.discriminatedUnion("type", [
       modelKey: z.string().max(200).optional(),
       ratio: z.enum(["1:1", "3:4", "9:16", "16:9"]),
       count: z.number().int().min(1).max(4),
+      taskIds: z.array(uuid).max(20),
+      cursor: z.number().int().min(0).max(19).optional(),
+      selected: uuid.optional(),
+    }),
+  }),
+  z.object({
+    ...nodeBase,
+    type: z.literal("edit"),
+    data: z.object({
+      op: z.enum(["outpaint", "upscale", "instruct", "remove_text", "cutout"]),
+      prompt: promptText.optional(),
+      modelKey: z.string().max(200).optional(),
+      count: z.number().int().min(1).max(4),
+      expand: z
+        .object({ top: z.number().min(0).max(1), bottom: z.number().min(0).max(1), left: z.number().min(0).max(1), right: z.number().min(0).max(1) })
+        .optional(),
+      scale: z.union([z.literal(2), z.literal(3), z.literal(4)]).optional(),
       taskIds: z.array(uuid).max(20),
       cursor: z.number().int().min(0).max(19).optional(),
       selected: uuid.optional(),
@@ -277,7 +314,10 @@ export const updateChannelSchema = createChannelSchema.partial();
 const modelFields = {
   model: z.string().trim().min(1, "请填写模型名").max(200),
   name: z.string().trim().min(1, "请填写显示名称").max(40),
-  tools: z.array(z.enum(["scene", "white_bg", "free", "video"])).min(1, "至少选一个可用的工具"),
+  tools: z
+    .array(z.enum(["scene", "white_bg", "free", "edit", "video"]))
+    .min(1, "至少选一个可用的工具")
+    .refine((t) => !t.includes("video") || t.length === 1, "视频模型不能同时用于图片工具"),
   creditsPerImage: z.number().int().min(0).max(10_000),
   supportsReference: z.boolean(),
   enabled: z.boolean().optional(),

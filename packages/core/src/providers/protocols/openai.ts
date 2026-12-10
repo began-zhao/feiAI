@@ -1,5 +1,8 @@
+import { alphaMask, outpaintCanvas } from "../../edit/image";
+import { nearestRatio } from "../../edit/ops";
+import { ProviderError } from "../errors";
 import { apiUrl, classify, loadImage, requestJson, toDataUrl } from "../http";
-import type { AspectRatio, GeneratedFile, GenerateImageRequest, Protocol } from "../types";
+import type { AspectRatio, EditRequest, GeneratedFile, GenerateImageRequest, Protocol } from "../types";
 
 /**
  * OpenAI 兼容的两种出图方式（借鉴 infinite-canvas 的调用脚本）：
@@ -55,6 +58,40 @@ async function imagesOnce(cfg: { baseUrl: string; apiKey: string }, req: Generat
   return loadImage({ b64: item?.b64_json, url: item?.url });
 }
 
+/**
+ * 编辑走 /images/edits：消除、局部重绘带蒙版（OpenAI 的蒙版是透明处要改）；
+ * 扩图先把原图放进扩大后的画布，新增区域当成蒙版；指令编辑、去文字只传原图。
+ * gpt-image 的尺寸用 auto（跟随原图比例），其他模型按最接近的比例传像素尺寸。
+ */
+async function editOnce(cfg: { baseUrl: string; apiKey: string }, req: GenerateImageRequest, edit: EditRequest): Promise<GeneratedFile> {
+  const gpt = isGptImage(req.model);
+  let image = edit.image;
+  let mask = edit.mask;
+  let w = edit.width;
+  let h = edit.height;
+  if (edit.op === "outpaint") {
+    const canvas = await outpaintCanvas(edit);
+    ({ image, mask } = canvas);
+    w = canvas.width;
+    h = canvas.height;
+  }
+  if ((edit.op === "erase" || edit.op === "inpaint" || edit.op === "outpaint") && !gpt) {
+    throw new ProviderError("invalid_request", "带蒙版的编辑只支持 gpt-image 系列模型");
+  }
+  if (edit.op === "upscale" || edit.op === "cutout") throw new ProviderError("invalid_request", "这个模型不支持该编辑操作");
+  const form = new FormData();
+  form.set("model", req.model);
+  form.set("prompt", req.prompt);
+  form.set("n", "1");
+  form.set("size", gpt ? "auto" : PIXEL_SIZES[nearestRatio(w, h)]);
+  if (!gpt) form.set("response_format", "b64_json");
+  form.append("image", new Blob([new Uint8Array(image.data)], { type: image.mime }), `image.${image.mime.split("/")[1]}`);
+  if (mask) form.append("mask", new Blob([new Uint8Array(await alphaMask(mask))], { type: "image/png" }), "mask.png");
+  const body = await requestJson<ImagesResponse>(apiUrl(cfg.baseUrl, "/images/edits"), { apiKey: cfg.apiKey, form, timeoutMs: 600_000 });
+  const item = body.data?.[0];
+  return loadImage({ b64: item?.b64_json, url: item?.url });
+}
+
 async function discover(cfg: { baseUrl: string; apiKey: string }): Promise<string[]> {
   const body = await requestJson<{ data?: { id?: string }[] }>(apiUrl(cfg.baseUrl, "/models"), { apiKey: cfg.apiKey, timeoutMs: 20_000 });
   return [...new Set((body.data ?? []).flatMap((m) => (m.id ? [m.id] : [])))].sort();
@@ -68,7 +105,8 @@ export const openaiImagesProtocol: Protocol = {
   hint: "调用 /images/generations，有参考图时调用 /images/edits。适用于 gpt-image，以及 new-api / one-api 等网关转发的图片模型。",
   async submit(cfg, req) {
     // 一张一个请求：不少网关不支持 n > 1
-    const files = await Promise.all(Array.from({ length: req.count }, () => imagesOnce(cfg, req)));
+    const one = req.edit ? () => editOnce(cfg, req, req.edit!) : () => imagesOnce(cfg, req);
+    const files = await Promise.all(Array.from({ length: req.count }, one));
     return { kind: "done", files };
   },
   discover,
@@ -110,6 +148,10 @@ export const openaiChatImageProtocol: Protocol = {
   defaultBaseUrl: "https://openrouter.ai/api/v1",
   hint: "调用 /chat/completions 并要求返回图片（modalities: image），比例通过 image_config.aspect_ratio 传递。适用于 Gemini 图片模型等通过聊天接口出图的模型。",
   async submit(cfg, req) {
+    if (req.edit && req.edit.op !== "instruct" && req.edit.op !== "remove_text") {
+      throw new ProviderError("invalid_request", "Chat 出图的模型只支持指令编辑和去文字");
+    }
+    const ratio = req.edit ? nearestRatio(req.edit.width, req.edit.height) : req.aspectRatio;
     const content = [{ type: "text", text: req.prompt }, ...req.references.map((r) => ({ type: "image_url", image_url: { url: toDataUrl(r) } }))];
     const one = async (): Promise<GeneratedFile> => {
       const body = await requestJson<ChatResponse>(apiUrl(cfg.baseUrl, "/chat/completions"), {
@@ -119,7 +161,7 @@ export const openaiChatImageProtocol: Protocol = {
           messages: [{ role: "user", content }],
           modalities: ["image", "text"],
           stream: false,
-          image_config: { aspect_ratio: req.aspectRatio },
+          image_config: { aspect_ratio: ratio },
         },
         timeoutMs: 600_000,
       });

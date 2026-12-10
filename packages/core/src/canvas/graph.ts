@@ -6,14 +6,17 @@
  * 端口类型：product（商品）、template（模板）、text（提示词）、image（图片）、video（视频）。
  * 只有同类型端口可以相连；生成节点输出 image，可以接到下一个生成节点作为参考图，也可以接到视频节点当首帧。
  * 视频节点（图生视频）和生成节点共用运行记录、签名、上游等待这一套，只是工具、端口和参数不同。
+ * 编辑节点（扩图、高清放大、指令编辑、去文字、抠图）也一样：连一张图进来，输出编辑后的图。
+ * 需要涂抹蒙版的消除、局部重绘只在图片编辑页里做。
  *
  * 借鉴 ComfyUI 的执行缓存：每次运行记录一个输入签名，「运行全部」只重跑签名变了的节点和它们的下游。
  */
+import { EDIT_META, editSigExtra, expandIsEmpty, expandedSize, nearestRatio, type Expand } from "../edit/ops";
 
 export type Ratio = "1:1" | "3:4" | "9:16" | "16:9";
 export const RATIOS: Ratio[] = ["1:1", "3:4", "9:16", "16:9"];
 export type PortType = "product" | "template" | "text" | "image" | "video";
-export type Tool = "scene" | "white_bg" | "free" | "video";
+export type Tool = "scene" | "white_bg" | "free" | "edit" | "video";
 
 /** 已经有图的参考：作品库里的结果，或者上传的图。 */
 export type ImageRef = { kind: "result" | "upload"; id: string; url?: string };
@@ -29,11 +32,11 @@ export type ProductNodeData = { productId?: string };
 export type TemplateNodeData = { templateId?: string };
 export type PromptNodeData = { text: string };
 export type ImageNodeData = { ref?: ImageRef };
-export type GenerateNodeData = {
+/** 会产生任务的节点共有的运行记录。 */
+export type RunData = {
   /** 节点自带的提示词；连进来的提示词节点会拼在后面 */
   prompt?: string;
   modelKey?: string;
-  ratio: Ratio;
   count: number;
   /** 这个节点每次运行产生的任务，最新的在最后（最多保留 MAX_HISTORY 次） */
   taskIds: string[];
@@ -42,11 +45,23 @@ export type GenerateNodeData = {
   /** 选中的输出图（传给下游），默认当前那次运行的第一张 */
   selected?: string;
 };
+export type GenerateNodeData = RunData & { ratio: Ratio };
 /** 视频节点：首帧是连进来的那张图（没有时用商品图），模板是镜头模板。 */
 export type VideoNodeData = GenerateNodeData & {
   /** 秒 */
   duration: number;
   audio?: boolean;
+};
+/** 画布里能用的编辑操作（不需要涂抹蒙版的那些） */
+export type CanvasEditOp = "outpaint" | "upscale" | "instruct" | "remove_text" | "cutout";
+export const CANVAS_EDIT_OPS: CanvasEditOp[] = ["outpaint", "upscale", "instruct", "remove_text", "cutout"];
+/** 编辑节点：输入一张图（连进来的图片或上游节点的输出），按操作输出编辑后的图。 */
+export type EditNodeData = RunData & {
+  op: CanvasEditOp;
+  /** 扩图：四边各扩出原图宽 / 高的多少（0–1） */
+  expand?: Expand;
+  /** 高清放大倍数 */
+  scale?: number;
 };
 export type ExportNodeData = Record<string, never>;
 
@@ -56,18 +71,21 @@ export interface NodeDataMap {
   prompt: PromptNodeData;
   image: ImageNodeData;
   generate: GenerateNodeData;
+  edit: EditNodeData;
   video: VideoNodeData;
   export: ExportNodeData;
 }
 export type NodeKind = keyof NodeDataMap;
-export const NODE_KINDS: NodeKind[] = ["product", "template", "prompt", "image", "generate", "video", "export"];
-/** 会产生任务的节点：生成（图片）和视频。 */
-export type GenKind = "generate" | "video";
-export const isGenKind = (kind: string | undefined): kind is GenKind => kind === "generate" || kind === "video";
+export const NODE_KINDS: NodeKind[] = ["product", "template", "prompt", "image", "generate", "edit", "video", "export"];
+/** 会产生任务的节点：生成（图片）、编辑和视频。 */
+export type GenKind = "generate" | "edit" | "video";
+export const isGenKind = (kind: string | undefined): kind is GenKind => kind === "generate" || kind === "edit" || kind === "video";
+/** 输出图片的节点（可以当下游的参考图、首帧或编辑原图）。 */
+export const outputsImage = (kind: string | undefined): kind is "generate" | "edit" => kind === "generate" || kind === "edit";
 
 type NodeOf<K extends NodeKind> = { id: string; type: K; position: { x: number; y: number }; data: NodeDataMap[K] };
 export type GraphNode = { [K in NodeKind]: NodeOf<K> }[NodeKind];
-export type GenNode = NodeOf<"generate"> | NodeOf<"video">;
+export type GenNode = NodeOf<"generate"> | NodeOf<"edit"> | NodeOf<"video">;
 export const isGen = (n: GraphNode | undefined): n is GenNode => isGenKind(n?.type);
 export interface GraphEdge {
   id: string;
@@ -91,6 +109,8 @@ export interface ModelLike {
   tools: string[];
   creditsPerImage: number;
   supportsReference: boolean;
+  /** 勾了「图片编辑」的模型能做的操作 */
+  editOps?: string[];
 }
 export interface Lookups {
   templates: Map<string, { tool: string }>;
@@ -110,6 +130,7 @@ export const NODE_META: Record<NodeKind, { label: string; hint: string }> = {
   prompt: { label: "提示词", hint: "可以复用的描述，能连到多个生成节点" },
   image: { label: "图片", hint: "上传参考图，或从作品库选" },
   generate: { label: "生成", hint: "按连进来的商品、模板、提示词和参考图出图" },
+  edit: { label: "编辑", hint: "对连进来的一张图扩图、高清放大、改图、去文字或抠图" },
   video: { label: "视频", hint: "图生视频：连一张图当首帧，再连镜头模板或写画面里的运动" },
   export: { label: "导出", hint: "把连进来的图按平台尺寸打包下载" },
 };
@@ -121,6 +142,7 @@ export const NODE_PORTS: Record<NodeKind, { inputs: PortType[]; output?: PortTyp
   prompt: { inputs: [], output: "text" },
   image: { inputs: [], output: "image" },
   generate: { inputs: ["product", "template", "text", "image"], output: "image" },
+  edit: { inputs: ["text", "image"], output: "image" },
   video: { inputs: ["product", "template", "text", "image"], output: "video" },
   export: { inputs: ["image", "video"] },
 };
@@ -132,6 +154,7 @@ export function defaultData<K extends NodeKind>(kind: K): NodeDataMap[K] {
     prompt: { text: "" },
     image: {},
     generate: { prompt: "", ratio: "1:1", count: 2, taskIds: [] },
+    edit: { op: "upscale", prompt: "", count: 1, scale: 2, taskIds: [] },
     video: { prompt: "", ratio: "3:4", count: 1, duration: 5, audio: false, taskIds: [] },
     export: {},
   };
@@ -143,10 +166,9 @@ export function portOf(handle: string | null | undefined): PortType | null {
   return handle === "product" || handle === "template" || handle === "text" || handle === "image" || handle === "video" ? handle : null;
 }
 
-/** 目标端口里只有 text、image、video 允许多条连线；商品、模板新连线会替换旧的。 */
-/** 端口能不能连多条线；视频节点的首帧只要一张图。 */
+/** 端口能不能连多条线：text、image、video 可以多条，商品、模板新连线会替换旧的；视频的首帧、编辑的原图只要一张图。 */
 export function isMultiInput(port: PortType, kind?: NodeKind) {
-  if (kind === "video" && port === "image") return false;
+  if ((kind === "video" || kind === "edit") && port === "image") return false;
   return port === "text" || port === "image" || port === "video";
 }
 
@@ -171,14 +193,14 @@ export function isActive(t: TaskLike | undefined) {
   return t?.status === "queued" || t?.status === "running" || t?.status === "blocked";
 }
 
-export function currentTask(data: GenerateNodeData, tasks: Map<string, TaskLike>): TaskLike | undefined {
+export function currentTask(data: RunData, tasks: Map<string, TaskLike>): TaskLike | undefined {
   if (data.taskIds.length === 0) return undefined;
   const i = Math.min(Math.max(data.cursor ?? data.taskIds.length - 1, 0), data.taskIds.length - 1);
   return tasks.get(data.taskIds[i]!);
 }
 
 /** 生成节点传给下游的图：用户选中的，否则当前那次运行的第一张。 */
-export function outputOf(data: GenerateNodeData, tasks: Map<string, TaskLike>) {
+export function outputOf(data: RunData, tasks: Map<string, TaskLike>) {
   const t = currentTask(data, tasks);
   if (!t || t.status !== "succeeded") return undefined;
   return t.results.find((r) => r.id === data.selected) ?? t.results[0];
@@ -194,6 +216,8 @@ export interface ResolvedInputs {
   /** 按连线顺序（源节点从上到下）排列的参考图 */
   refs: RefSlot[];
   model?: ModelLike;
+  /** 实际生成的张数（编辑里扩图以外的操作一次只出一张） */
+  count: number;
   cost: number;
   /** 输入签名；有还没出图的上游时为 null */
   sig: string | null;
@@ -223,7 +247,8 @@ export function resolveInputs(
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const self = byId.get(nodeId);
   const video = self?.type === "video";
-  const data: GenerateNodeData = isGen(self) ? self.data : defaultData("generate");
+  const edit = self?.type === "edit" ? self.data : undefined;
+  const data: RunData = isGen(self) ? self.data : defaultData("generate");
   const incoming = edges.filter((e) => e.target === nodeId).sort(byPosition(byId));
   const problems: string[] = [];
 
@@ -255,8 +280,8 @@ export function resolveInputs(
     } else if (port === "image" && src.type === "image") {
       if (src.data.ref) refs.push(src.data.ref);
       else problems.push("有图片节点还没有选图");
-    } else if (port === "image" && src.type === "generate") {
-      // 视频节点只能接图片输出（生成节点），视频不能再当参考图
+    } else if (port === "image" && outputsImage(src.type) && isGen(src)) {
+      // 只接图片输出（生成、编辑节点），视频不能再当参考图
       if (pending.has(src.id)) {
         refs.push({ node: src.id });
         unresolved = true;
@@ -271,6 +296,8 @@ export function resolveInputs(
       } else problems.push("上游生成节点还没有出图");
     }
   }
+
+  if (edit) return resolveEdit(edit, texts, linkedTexts, refs, unresolved, problems, lk);
 
   const template = templateId ? lk.templates.get(templateId) : undefined;
   const tool: Tool = video ? "video" : template?.tool === "scene" || template?.tool === "white_bg" ? template.tool : "free";
@@ -301,7 +328,7 @@ export function resolveInputs(
           tool,
           providerId: model.providerId,
           modelId: model.id,
-          ratio: data.ratio,
+          ratio: (data as GenerateNodeData).ratio,
           count: data.count,
           productId,
           templateId,
@@ -312,7 +339,73 @@ export function resolveInputs(
       : null;
 
   const cost = (model?.creditsPerImage ?? 0) * data.count * (vd ? vd.duration : 1);
-  return { tool, productId, templateId, text, linkedTexts, refs, model, cost, sig, problems };
+  return { tool, productId, templateId, text, linkedTexts, refs, model, count: data.count, cost, sig, problems };
+}
+
+/** 扩图的几种常用方向（画布里不知道原图尺寸，按原图边长的比例扩）。 */
+export const EXPAND_PRESETS: { id: string; label: string; expand: Expand }[] = [
+  { id: "around", label: "四周各扩 25%", expand: { top: 0.25, bottom: 0.25, left: 0.25, right: 0.25 } },
+  { id: "wide", label: "左右各扩 50%（变宽）", expand: { top: 0, bottom: 0, left: 0.5, right: 0.5 } },
+  { id: "tall", label: "上下各扩 50%（变高）", expand: { top: 0.5, bottom: 0.5, left: 0, right: 0 } },
+  { id: "top", label: "上方扩 50%（留标题区）", expand: { top: 0.5, bottom: 0, left: 0, right: 0 } },
+];
+export const DEFAULT_EXPAND = EXPAND_PRESETS[0]!.expand;
+
+function resolveEdit(
+  d: EditNodeData,
+  texts: string[],
+  linkedTexts: number,
+  refs: RefSlot[],
+  unresolved: boolean,
+  problems: string[],
+  lk: Lookups,
+): ResolvedInputs {
+  const meta = EDIT_META[d.op];
+  const expand = d.op === "outpaint" ? (d.expand ?? DEFAULT_EXPAND) : undefined;
+  const text = meta?.prompt === "none" ? "" : texts.join("，");
+  const candidates = lk.models.filter((m) => m.tools.includes("edit") && m.editOps?.includes(d.op));
+  const model = candidates.find((m) => modelKey(m) === d.modelKey) ?? candidates[0];
+  const count = meta?.multi ? d.count : 1;
+
+  if (refs.length === 0) problems.push("连一张要编辑的图");
+  if (refs.length > 1) problems.push("编辑节点只能连一张图");
+  if (meta?.prompt === "required" && !text) problems.push("写上要怎么改");
+  if (!meta?.canvas) problems.push("画布里不支持这个操作");
+  else if (expand && expandIsEmpty(expand)) problems.push("扩图至少要往一个方向扩");
+  if (meta && !model) problems.push(`没有支持「${meta.label}」的模型`);
+
+  const sig =
+    model && !unresolved
+      ? taskSignature({
+          tool: "edit",
+          providerId: model.providerId,
+          modelId: model.id,
+          // 编辑的输出尺寸跟着原图走，签名里不带比例
+          ratio: "",
+          count,
+          text,
+          refIds: refs.map((r) => ("id" in r ? r.id : "")),
+          extra: editSigExtra({ op: d.op, expand, scale: d.scale }),
+        })
+      : null;
+  return { tool: "edit", text, linkedTexts, refs, model, count, cost: (model?.creditsPerImage ?? 0) * count, sig, problems };
+}
+
+/**
+ * 节点输出的大致比例（占位格子、工作流输出列用）。编辑节点跟着原图走：
+ * 沿着图片连线往上找到生成节点的比例，扩图再按扩出的边换算；原图是上传图时不知道尺寸，按 1:1。
+ */
+export function nodeRatio(nodeId: string, nodes: GraphNode[], edges: GraphEdge[], seen = new Set<string>()): Ratio {
+  const n = nodes.find((x) => x.id === nodeId);
+  if (n?.type === "generate" || n?.type === "video") return n.data.ratio;
+  if (n?.type !== "edit" || seen.has(nodeId)) return "1:1";
+  seen.add(nodeId);
+  const e = edges.find((x) => x.target === nodeId && portOf(x.targetHandle) === "image");
+  const base = e ? nodeRatio(e.source, nodes, edges, seen) : "1:1";
+  if (n.data.op !== "outpaint") return base;
+  const [w, h] = base.split(":").map(Number) as [number, number];
+  const out = expandedSize(w * 100, h * 100, n.data.expand ?? DEFAULT_EXPAND);
+  return nearestRatio(out.width, out.height);
 }
 
 /** 视频任务的签名里额外带上时长和声音。 */
