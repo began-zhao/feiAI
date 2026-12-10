@@ -24,7 +24,8 @@ export default async function CanvasPage({ params }: { params: Promise<{ id: str
   const db = getDb();
   const [productRows, templateRows, history, workflow] = await Promise.all([
     db.select().from(products).orderBy(desc(products.createdAt)),
-    db.select().from(templates).orderBy(asc(templates.sortOrder)),
+    // 包括已归档的商品和模板：节点可能引用着，选择器里只列没归档的
+    db.select().from(templates).orderBy(asc(templates.sortOrder), asc(templates.createdAt)),
     canvasTaskIds(user.id, id),
     workflowForCanvas(user.id, id),
   ]);

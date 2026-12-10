@@ -22,6 +22,11 @@ export const creditReason = pgEnum("credit_reason", ["grant", "reserve", "refund
 /** 工作台里的工具，对应左侧工具格。 */
 export const toolKind = pgEnum("tool_kind", ["scene", "white_bg", "model", "video", "copy", "free"]);
 export const resultType = pgEnum("result_type", ["image", "video", "text"]);
+/**
+ * 商品透明图的状态。none：没有图或没开自动抠图；pending / running：排队、处理中（worker 用本地模型抠图）；
+ * done：自动抠图完成；failed：失败（cutoutError 有原因）；manual：用户自己上传的透明图，换原图前不会被覆盖。
+ */
+export const cutoutStatus = pgEnum("cutout_status", ["none", "pending", "running", "done", "failed", "manual"]);
 
 export const departments = pgTable("departments", {
   id: id(),
@@ -85,13 +90,24 @@ export const products = pgTable(
     /** 存储里的 key，不是 URL。 */
     originalImageKey: text("original_image_key"),
     cutoutImageKey: text("cutout_image_key"),
+    cutoutStatus: cutoutStatus("cutout_status").notNull().default("none"),
+    cutoutError: text("cutout_error"),
+    /** worker 领取抠图时写入；超时未完成视为 worker 崩溃，会被重新领取 */
+    cutoutLockedAt: timestamp("cutout_locked_at", { withTimezone: true }),
+    /** 归档的商品不出现在选择器里，已有的任务、批次、排版照常引用 */
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by").references(() => users.id),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("products_sku_idx").on(t.sku)],
+  (t) => [
+    uniqueIndex("products_sku_idx").on(t.sku),
+    index("products_list_idx").on(t.createdAt.desc(), t.id.desc()),
+    index("products_cutout_idx").on(t.cutoutStatus).where(sql`${t.cutoutStatus} in ('pending', 'running')`),
+  ],
 );
 
+/** 模板团队共享：所有人都能新建，创建者和管理员能修改、归档（内置模板没有创建者，只有管理员能改）。 */
 export const templates = pgTable("templates", {
   id: id(),
   tool: toolKind("tool").notNull(),
@@ -102,7 +118,11 @@ export const templates = pgTable("templates", {
   swatch: text("swatch"),
   coverKey: text("cover_key"),
   sortOrder: integer("sort_order").notNull().default(0),
+  createdBy: uuid("created_by").references(() => users.id),
+  /** 归档的模板不再出现在工作台和批量里，已有任务和批次照常显示它的名字 */
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
   createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 /** matrix：商品 × 模板；workflow：商品 × 工作流的输出。 */
@@ -378,3 +398,4 @@ export type ChannelModel = typeof channelModels.$inferSelect;
 export type ProviderProtocol = (typeof providerProtocol.enumValues)[number];
 export type ToolKind = (typeof toolKind.enumValues)[number];
 export type TaskStatus = (typeof taskStatus.enumValues)[number];
+export type CutoutStatus = (typeof cutoutStatus.enumValues)[number];

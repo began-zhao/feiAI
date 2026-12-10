@@ -31,8 +31,78 @@ export const createProductSchema = z.object({
   sellingPoints: z.array(z.string().trim().min(1).max(30)).max(8).default([]),
 });
 
+/** 编辑商品：只改传了的字段。archived 为 true 归档、false 恢复。 */
+export const updateProductSchema = createProductSchema
+  .extend({ category: z.string().trim().max(50).nullable(), archived: z.boolean() })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, "没有要修改的内容");
+
+export const PRODUCT_FILTERS = ["all", "no_image", "cutout_failed", "archived"] as const;
+
+export const productQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  category: z.string().trim().max(50).optional(),
+  filter: z.enum(PRODUCT_FILTERS).catch("all").default("all"),
+  cursor: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  /** 逗号分隔的商品 id：只返回这些（忽略其他筛选条件），页面用来刷新正在抠图的商品 */
+  ids: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v.split(",").filter(Boolean) : undefined))
+    .pipe(z.array(z.uuid("无效的 id")).max(200).optional()),
+});
+
+/** 批量导入前查哪些 SKU 已存在（不区分大小写）。 */
+export const productLookupSchema = z.object({ skus: z.array(z.string().trim().min(1).max(64)).max(20000) });
+
+/**
+ * 批量导入的一批商品（multipart 里的 items 字段，JSON）。image 是同一个请求里图片字段的名字。
+ * 已存在的 SKU 只更新传了的字段；不存在的新建，必须有 name。
+ */
+export const importItemsSchema = z
+  .array(
+    z.object({
+      sku: createProductSchema.shape.sku,
+      name: createProductSchema.shape.name.optional(),
+      category: z.string().trim().max(50).optional(),
+      sellingPoints: createProductSchema.shape.sellingPoints.optional(),
+      image: z.string().regex(/^f\d{1,4}$/).optional(),
+    }),
+  )
+  .min(1)
+  .max(50);
+
+export const productCutoutSchema = z.object({
+  /** 指定商品；不传时重试所有抠图失败的商品 */
+  ids: z.array(z.uuid()).max(500).optional(),
+});
+
+const templateTools = ["scene", "white_bg", "video"] as const;
+export const TEMPLATE_TOOLS = templateTools;
+
+const swatchColor = z.string().regex(/^#[0-9A-Fa-f]{6}$/, "颜色格式是 #RRGGBB");
+
+export const createTemplateSchema = z.object({
+  tool: z.enum(templateTools, "不支持的工具"),
+  name: z.string().trim().min(1, "请填写模板名称").max(30, "模板名称最多 30 字"),
+  prompt: z.string().trim().min(1, "请填写提示词").max(800, "提示词最多 800 字"),
+  swatch: z.tuple([swatchColor, swatchColor]).optional(),
+});
+
+export const updateTemplateSchema = createTemplateSchema
+  .omit({ tool: true })
+  .extend({ archived: z.boolean(), move: z.enum(["up", "down"]) })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, "没有要修改的内容");
+
 export type CreateTaskBody = z.infer<typeof createTaskSchema>;
 export type CreateProductBody = z.infer<typeof createProductSchema>;
+export type UpdateProductBody = z.infer<typeof updateProductSchema>;
+export type ProductQuery = z.infer<typeof productQuerySchema>;
+export type ImportItem = z.infer<typeof importItemsSchema>[number];
+export type CreateTemplateBody = z.infer<typeof createTemplateSchema>;
+export type UpdateTemplateBody = z.infer<typeof updateTemplateSchema>;
 
 const password = z.string().min(8, "密码至少 8 位").max(128);
 

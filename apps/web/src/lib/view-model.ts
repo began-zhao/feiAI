@@ -17,6 +17,7 @@ import type {
   ProductView,
   ResultView,
   TaskView,
+  TemplateRowView,
   TemplateView,
   WorkflowView,
 } from "./types";
@@ -109,11 +110,19 @@ export function toProductView(p: Product): ProductView {
     sellingPoints: p.sellingPoints,
     imageUrl: fileUrl(p.cutoutImageKey ?? p.originalImageKey),
     originalUrl: fileUrl(p.originalImageKey),
+    cutoutUrl: fileUrl(p.cutoutImageKey),
+    cutoutStatus: p.cutoutStatus,
+    cutoutError: p.cutoutStatus === "failed" ? p.cutoutError : null,
+    archived: !!p.archivedAt,
   };
 }
 
 export function toTemplateView(t: Template): TemplateView {
-  return { id: t.id, tool: t.tool, name: t.name, swatch: swatchOf(t) };
+  return { id: t.id, tool: t.tool, name: t.name, swatch: swatchOf(t), coverUrl: fileUrl(t.coverKey), archived: !!t.archivedAt };
+}
+
+export function toTemplateRowView(t: Template & { author: string | null; canEdit: boolean }): TemplateRowView {
+  return { ...toTemplateView(t), prompt: t.prompt, author: t.author, canEdit: t.canEdit, updatedAt: t.updatedAt.toISOString() };
 }
 
 export function toAssetView(a: AssetRow, viewerId: string): AssetView {

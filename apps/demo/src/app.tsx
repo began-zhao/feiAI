@@ -14,6 +14,7 @@ type Pages = Omit<typeof import("./pages"), "usePageData">;
 const page = <K extends keyof Pages>(name: K) => lazy(async () => ({ default: (await import("./pages"))[name] }));
 const StudioPage = page("StudioPage");
 const ProductsPage = page("ProductsPage");
+const TemplatesPage = page("TemplatesPage");
 const AssetsPage = page("AssetsPage");
 const TasksPage = page("TasksPage");
 const BatchListPage = page("BatchListPage");
@@ -35,6 +36,7 @@ const route = (path: string, render: Route["render"]): Route => {
 const APP_ROUTES: Route[] = [
   route("/studio", () => <StudioPage />),
   route("/products", () => <ProductsPage />),
+  route("/templates", () => <TemplatesPage />),
   route("/assets", () => <AssetsPage />),
   route("/tasks", () => <TasksPage />),
   route("/batch", () => <BatchListPage />),

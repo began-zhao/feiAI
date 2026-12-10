@@ -11,7 +11,7 @@ export async function resetDb(): Promise<void> {
   invalidateProviders();
 }
 
-async function productImage(color: string, alpha: boolean) {
+export async function productImage(color: string, alpha: boolean) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256">${alpha ? "" : `<rect width="256" height="256" fill="#f2efe9"/>`}<rect x="88" y="48" width="80" height="160" rx="16" fill="${color}"/></svg>`;
   const img = sharp(Buffer.from(svg));
   return alpha ? img.png().toBuffer() : img.jpeg().toBuffer();
@@ -39,7 +39,7 @@ export async function addProduct(sku: string, color = "#3d6b8c") {
   await storage.put(cutoutImageKey, await productImage(color, true), "image/png");
   const [updated] = await getDb()
     .update(products)
-    .set({ originalImageKey, cutoutImageKey })
+    .set({ originalImageKey, cutoutImageKey, cutoutStatus: "manual" })
     .where(inArray(products.id, [p!.id]))
     .returning();
   return updated!;

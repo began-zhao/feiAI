@@ -53,6 +53,17 @@ export interface CreateBatchArgs {
   userPrompt?: string;
 }
 
+/** 批量只能选没归档的商品（归档的商品不出现在选择器里，这里防止直接调接口）。 */
+async function assertActiveProducts(productIds: string[]): Promise<void> {
+  const found = await getDb()
+    .select({ id: products.id, sku: products.sku, archivedAt: products.archivedAt })
+    .from(products)
+    .where(inArray(products.id, productIds));
+  if (found.length !== productIds.length) throw new AppError("not_found", "有商品不存在或已被删除");
+  const archived = found.find((p) => p.archivedAt);
+  if (archived) throw new AppError("invalid", `商品 ${archived.sku} 已归档，恢复后才能用于批量生产`);
+}
+
 export async function createBatch(args: CreateBatchArgs): Promise<Batch> {
   const productIds = [...new Set(args.productIds)];
   const templateIds = [...new Set(args.templateIds)];
@@ -61,6 +72,7 @@ export async function createBatch(args: CreateBatchArgs): Promise<Batch> {
   if (images > MAX_BATCH_IMAGES) {
     throw new AppError("invalid", `单个批次最多 ${MAX_BATCH_IMAGES} 张，当前选择会生成 ${images} 张`);
   }
+  await assertActiveProducts(productIds);
 
   const specs = await prepareTasks(
     productIds.flatMap((productId) =>
@@ -123,8 +135,7 @@ export async function createWorkflowBatch(args: CreateWorkflowBatchArgs): Promis
     throw new AppError("invalid", (err as Error).message);
   }
 
-  const found = await getDb().select({ id: products.id }).from(products).where(inArray(products.id, productIds));
-  if (found.length !== productIds.length) throw new AppError("not_found", "有商品不存在或已被删除");
+  await assertActiveProducts(productIds);
 
   const graph = graphOf(wf);
   const lk = await graphLookups([instantiate(graph, form, productIds[0]!, values)]);

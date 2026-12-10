@@ -1,7 +1,7 @@
 /**
  * 页面数据，逐个对应 apps/web/src/app/(app) 下的服务端页面（查出来的数据一样，映射用同一份 view-model）。
  */
-import { assetQuerySchema } from "@feiai/core/validation";
+import { assetQuerySchema, productQuerySchema } from "@feiai/core/validation";
 import { docFonts, type LayoutDoc } from "@feiai/core/layout";
 import { EXPORT_PRESETS, fileUrl } from "@feiai/core/shared";
 import { MAX_HISTORY } from "@feiai/core/canvas-graph";
@@ -15,10 +15,12 @@ import {
   toLayoutSummaryView,
   toModelView,
   toProductView,
+  toTemplateRowView,
   toTemplateView,
   toWorkflowView,
 } from "@/lib/view-model";
 import type { PageData, PageName } from "../protocol";
+import * as C from "./catalog";
 import { HttpError } from "./http";
 import {
   MAX_BATCH_IMAGES,
@@ -42,8 +44,11 @@ import { taskView } from "./views";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const byCreatedDesc = <T extends { createdAt: Date }>(a: T, b: T) => b.createdAt.getTime() - a.createdAt.getTime();
+/** 全部商品 / 模板（包括已归档的）：画布、排版里可能引用着，选择器只列没归档的 */
 const products = (s: DemoState) => [...s.data.products].sort(byCreatedDesc).map(toProductView);
-const templates = (s: DemoState) => [...s.data.templates].sort((a, b) => a.sortOrder - b.sortOrder).map(toTemplateView);
+const templates = (s: DemoState) => C.allTemplates(s).map(toTemplateView);
+const activeProducts = (s: DemoState) => C.activeProducts(s).map(toProductView);
+const activeTemplates = (s: DemoState) => C.activeTemplates(s).map(toTemplateView);
 const modelViews = (s: DemoState, tools: string[]) => s.data.models.filter((m) => m.tools.some((t) => tools.includes(t))).map(toModelView);
 const ALL_TOOLS = ["scene", "white_bg", "free", "video"];
 
@@ -67,14 +72,28 @@ const loaders: { [N in PageName]: Loader<N> } = {
   studio: (s) => {
     const meId = s.data.meId;
     return {
-      products: products(s),
-      templates: templates(s),
+      products: activeProducts(s),
+      templates: activeTemplates(s),
       models: modelViews(s, ALL_TOOLS),
       initialTasks: tasksWhere(s, (t) => t.userId === meId && !t.batchId && !t.canvasId, 30).map(taskView),
     };
   },
 
-  products: (s) => ({ products: products(s) }),
+  products: (s, q) => {
+    const schema = productQuerySchema.pick({ q: true, category: true, filter: true });
+    const parsed = schema.safeParse(Object.fromEntries(q));
+    const p = parsed.success ? parsed.data : schema.parse({});
+    const page = C.listProducts(s, p);
+    return {
+      query: { q: p.q ?? "", category: p.category ?? "", filter: p.filter },
+      initialItems: page.items.map(toProductView),
+      initialNext: page.next,
+      stats: C.productStats(s),
+      cutoutEnabled: false,
+    };
+  },
+
+  templates: (s) => ({ templates: C.listTemplates(s, me(s)).map(toTemplateRowView), isAdmin: me(s).role === "admin" }),
 
   assets: (s, q) => {
     const raw = Object.fromEntries(q);
@@ -100,7 +119,7 @@ const loaders: { [N in PageName]: Loader<N> } = {
   batches: (s) => ({ batches: listBatches(s).map(toBatchSummaryView) }),
 
   "batch-new": (s, q) => ({
-    products: products(s),
+    products: activeProducts(s),
     templates: templates(s),
     models: modelViews(s, ALL_TOOLS),
     workflows: listWorkflows(s).map(toWorkflowView),

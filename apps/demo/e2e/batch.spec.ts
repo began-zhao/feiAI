@@ -3,7 +3,8 @@ import { expect, test } from "./fixtures";
 
 test("批量生产：界面上新建，全部完成后挑图、打包下载、重跑一格", async ({ demo, page }) => {
   await demo.open("/batch/new");
-  const items = page.locator("main ul li button").filter({ hasText: "DEMO-" });
+  // 跳过还没拍图的商品（演示站里没有它的预置结果，生成会失败）
+  const items = page.locator("main ul li button").filter({ hasText: "DEMO-" }).filter({ hasNotText: "待拍摄" });
   await items.nth(0).click();
   await items.nth(1).click();
   const submit = page.getByRole("button", { name: /开始生成/ });
@@ -44,7 +45,7 @@ test("工作流批次：每个商品跑整张图，下游等上游出图后自�
   const bn = await demo.pageData("batch-new");
   const wf = bn.workflows[0];
   const productIds = bn.products
-    .filter((p: any) => p.sku.startsWith("DEMO"))
+    .filter((p: any) => p.sku.startsWith("DEMO") && p.imageUrl)
     .slice(0, 2)
     .map((p: any) => p.id);
   const res = await demo.api("/api/batches", { body: { kind: "workflow", name: "演示工作流批次", workflowId: wf.id, productIds, values: {} } });

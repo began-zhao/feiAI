@@ -30,6 +30,8 @@ export function applyTestEnv(): void {
   process.env.MOCK_DELAY_MS = "0";
   process.env.FEIAI_SECRET = "integration-test-secret-0123456789";
   process.env.AIGC_PRODUCER = "feiAI 测试";
+  // 自动抠图用测试引擎（按背景色区分前景，不下载模型）
+  process.env.CUTOUT_MODEL = "mock";
   // .env 里配置的方舟渠道不能在测试里生效。设成空字符串而不是删除：读取 .env 时不会覆盖已有的变量
   process.env.ARK_API_KEY = "";
 }

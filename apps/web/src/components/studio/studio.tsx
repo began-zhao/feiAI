@@ -1,5 +1,6 @@
 "use client";
 
+import { TemplateSwatch } from "@/components/template-swatch";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -35,7 +36,8 @@ export function Studio(props: {
 }) {
   const router = useRouter();
   const [tool, setTool] = useState<Tool>("scene");
-  const [productId, setProductId] = useState<string | undefined>(props.products[0]?.id);
+  // 默认选第一个有商品图的（新建还没拍图的商品通常排在最前面）
+  const [productId, setProductId] = useState<string | undefined>((props.products.find((p) => p.imageUrl) ?? props.products[0])?.id);
   const [templateId, setTemplateId] = useState<string | undefined>(
     () => props.templates.find((t) => t.tool === "scene")?.id,
   );
@@ -199,11 +201,12 @@ export function Studio(props: {
                     aria-pressed={t.id === templateId}
                     className="text-left"
                   >
-                    <span
-                      className={`block aspect-square rounded-[10px] transition-[outline-color] duration-150 ${
-                        t.id === templateId ? "outline-2 outline-offset-2 outline-accent" : "outline-2 outline-transparent"
+                    <TemplateSwatch
+                      template={t}
+                      split
+                      className={`aspect-square rounded-[10px] outline-2 transition-[outline-color] duration-150 ${
+                        t.id === templateId ? "outline-offset-2 outline-accent" : "outline-transparent"
                       }`}
-                      style={{ background: `linear-gradient(180deg, ${t.swatch[0]} 0 62%, ${t.swatch[1]} 62%)` }}
                     />
                     <span className={`mt-1.5 block text-[11.5px] ${t.id === templateId ? "text-fg" : "text-fg-2"}`}>{t.name}</span>
                   </button>

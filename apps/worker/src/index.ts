@@ -1,8 +1,9 @@
 /**
  * 生成任务的执行进程。可以起多个实例，任务通过 Postgres 行锁分配，不会重复执行。
+ * 同时负责商品自动抠图（本地模型，CUTOUT_MODEL=off 关闭）。
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import { claimTask, processTask } from "@feiai/core";
+import { claimCutout, claimTask, cutoutEnabled, processTask } from "@feiai/core";
 import { closeDb, loadRootEnv, type Task } from "@feiai/db";
 
 loadRootEnv();
@@ -34,6 +35,45 @@ async function loop(n: number): Promise<void> {
   }
 }
 
+function cutoutLog(msg: string) {
+  console.log(`[${new Date().toISOString()}] 抠图 ${msg}`);
+}
+
+/** 抠图很吃 CPU 和内存，默认一个 worker 进程只同时处理一张。 */
+async function cutoutLoop(): Promise<void> {
+  const { prepareCutout, processCutout, releaseSegmenter } = await import("@feiai/cutout");
+  while (!stopping) {
+    try {
+      // 先确保模型文件就绪（第一次会下载，不载入内存）；失败时商品保持排队，过一会再试
+      await prepareCutout(cutoutLog);
+    } catch (err) {
+      console.error(`[抠图] ${err instanceof Error ? err.message : err}，60 秒后重试`);
+      await sleep(60_000);
+      continue;
+    }
+    let product = null;
+    try {
+      product = await claimCutout();
+    } catch (err) {
+      console.error("[抠图] 领取失败", err);
+      await sleep(3000);
+      continue;
+    }
+    if (!product) {
+      await sleep(IDLE_MS * 2);
+      continue;
+    }
+    try {
+      await processCutout(product, cutoutLog);
+    } catch (err) {
+      // 模型载入失败：商品已放回排队
+      console.error(`[抠图] ${err instanceof Error ? err.message : err}，60 秒后重试`);
+      await sleep(60_000);
+    }
+  }
+  await releaseSegmenter();
+}
+
 function shutdown() {
   if (stopping) return;
   stopping = true;
@@ -42,7 +82,8 @@ function shutdown() {
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
-console.log(`feiAI worker 已启动，并发 ${CONCURRENCY}`);
-await Promise.all(Array.from({ length: CONCURRENCY }, (_, i) => loop(i)));
+const cutout = cutoutEnabled() && process.env.WORKER_CUTOUT !== "off";
+console.log(`feiAI worker 已启动，并发 ${CONCURRENCY}${cutout ? "，自动抠图已开启" : ""}`);
+await Promise.all([...Array.from({ length: CONCURRENCY }, (_, i) => loop(i)), ...(cutout ? [cutoutLoop()] : [])]);
 await closeDb();
 console.log("worker 已停止");

@@ -10,6 +10,7 @@ import { NewBatchForm } from "@/components/batch/new-batch-form";
 import { CanvasList } from "@/components/canvas/canvas-list";
 import { LayoutList } from "@/components/layout/layout-list";
 import { ProductsScreen } from "@/components/products/products-screen";
+import { TemplatesScreen } from "@/components/templates/templates-screen";
 import { Studio } from "@/components/studio/studio";
 import { TasksScreen } from "@/components/tasks/tasks-screen";
 import { PageError } from "./page-error";
@@ -55,7 +56,12 @@ export function StudioPage() {
 
 export function ProductsPage() {
   const d = usePageData("products");
-  return d && <ProductsScreen products={d.products} />;
+  return d && <ProductsScreen key={JSON.stringify(d.query)} {...d} />;
+}
+
+export function TemplatesPage() {
+  const d = usePageData("templates");
+  return d && <TemplatesScreen {...d} />;
 }
 
 export function AssetsPage() {

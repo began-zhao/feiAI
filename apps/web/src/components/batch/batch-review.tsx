@@ -1,5 +1,6 @@
 "use client";
 
+import { TemplateSwatch } from "@/components/template-swatch";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -248,7 +249,7 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
                 >
                   <span className="inline-flex items-center gap-2">
                     {tpl.swatch ? (
-                      <span className="size-3.5 rounded" style={{ background: `linear-gradient(135deg, ${tpl.swatch[0]}, ${tpl.swatch[1]})` }} />
+                      <TemplateSwatch template={{ swatch: tpl.swatch }} className="size-3.5 rounded" />
                     ) : (
                       <span className="grid size-4 place-items-center rounded bg-accent-soft text-[10px] font-semibold text-accent-text">{col + 1}</span>
                     )}

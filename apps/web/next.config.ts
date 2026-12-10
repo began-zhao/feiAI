@@ -12,7 +12,12 @@ const config: NextConfig = {
   // 不自动生成 AGENTS.md
   agentRules: false,
   devIndicators: { position: "bottom-right" },
-  experimental: { agentUpgrade: false },
+  experimental: {
+    agentUpgrade: false,
+    // 有 proxy 时请求体默认最多 10MB，超出部分会被截断：单张 10MB 的图加上表单就会超。
+    // 批量导入前端每批控制在 40MB 以内
+    proxyClientMaxBodySize: "64mb",
+  },
 };
 
 export default config;

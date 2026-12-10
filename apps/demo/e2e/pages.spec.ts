@@ -41,7 +41,7 @@ test("不存在的页面和 id 显示提示", async ({ demo, page }) => {
 
 test.describe("手机宽度", () => {
   test.use({ viewport: { width: 390, height: 844 } });
-  for (const path of ["/", "/studio", "/batch", "/canvas", "/assets", "/layouts"]) {
+  for (const path of ["/", "/studio", "/products", "/templates", "/batch", "/canvas", "/assets", "/layouts"]) {
     test(`${path} 没有横向滚动`, async ({ demo, page }) => {
       if (path === "/") await page.goto(path);
       else await demo.open(path);
