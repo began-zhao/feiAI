@@ -122,3 +122,94 @@ jobs:
             apps/demo/playwright-report/
             apps/demo/test-results/
           retention-days: 7
+
+  docker:
+    name: Docker 镜像 · 一键部署 · 备份恢复
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: docker/setup-buildx-action@v4
+
+      # 两个镜像共用依赖和构建阶段：第二次构建直接用上一次的缓存
+      - name: 构建 web 镜像
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: web
+          tags: local/feiai-web:ci
+          build-args: FEIAI_VERSION=ci
+          load: true
+          cache-from: type=gha,scope=docker-ci
+          cache-to: type=gha,scope=docker-ci,mode=max
+      - name: 构建 worker 镜像
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: worker
+          tags: local/feiai-worker:ci
+          build-args: FEIAI_VERSION=ci
+          load: true
+          cache-from: type=gha,scope=docker-ci
+      - run: docker image ls local/*
+
+      - name: 用 deploy/docker-compose.yml 启动
+        working-directory: deploy
+        run: |
+          cat > .env <<'ENV'
+          FEIAI_REGISTRY=local
+          FEIAI_VERSION=ci
+          FEIAI_SECRET=ci-secret-0123456789abcdef
+          POSTGRES_PASSWORD=0123456789abcdef
+          ADMIN_PASSWORD=ci-admin-0123
+          MOCK_PROVIDER=on
+          CUTOUT_MODEL=u2netp
+          ENV
+          docker compose up -d
+          for i in $(seq 1 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q web)" 2>/dev/null)" = healthy ] && break
+            sleep 2
+          done
+          docker compose ps -a
+          docker compose logs migrate
+          curl -fsS http://127.0.0.1:3000/api/health
+
+      - name: 冒烟测试（登录、开放接口生成、下载、远程 MCP、自动抠图）
+        run: node scripts/smoke.mjs http://127.0.0.1:3000 admin@feiai.local ci-admin-0123 --cutout
+
+      - name: 备份、改动、恢复
+        working-directory: deploy
+        run: |
+          count() { docker compose exec -T postgres psql -U feiai -d feiai -tAc "select count(*) from $1"; }
+          files() { docker compose exec -T web sh -c 'find /data/storage -type f | wc -l'; }
+          ./backup.sh
+          ls -l backups
+          tasks=$(count tasks); products=$(count products); nfiles=$(files)
+          echo "备份时：任务 $tasks，商品 $products，文件 $nfiles"
+
+          # 备份之后再生成一次，恢复后应该回到备份时的状态
+          node ../scripts/smoke.mjs http://127.0.0.1:3000 admin@feiai.local ci-admin-0123
+          [ "$(count tasks)" -gt "$tasks" ]
+
+          ./restore.sh -y backups/feiai-db-*.dump backups/feiai-files-*.tar.gz
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:3000/api/health && break; sleep 2; done
+          echo "恢复后：任务 $(count tasks)，商品 $(count products)，文件 $(files)"
+          [ "$(count tasks)" = "$tasks" ] && [ "$(count products)" = "$products" ] && [ "$(files)" = "$nfiles" ]
+
+          # 恢复后还能正常生成
+          node ../scripts/smoke.mjs http://127.0.0.1:3000 admin@feiai.local ci-admin-0123
+
+      - name: 升级（重新 up，迁移可重复执行）
+        working-directory: deploy
+        run: |
+          docker compose up -d --force-recreate
+          docker compose logs migrate | tail -n 5
+          [ "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq migrate)")" = 0 ]
+
+      - name: 失败时输出日志
+        if: failure()
+        working-directory: deploy
+        run: docker compose logs --no-color --tail 200
