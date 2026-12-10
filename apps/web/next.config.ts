@@ -7,6 +7,8 @@ const rootEnv = resolve(import.meta.dirname, "../../.env");
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 const config: NextConfig = {
+  // Docker 镜像用 standalone 输出：只带上运行时真正用到的文件（见根目录的 Dockerfile）
+  ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" as const, outputFileTracingRoot: resolve(import.meta.dirname, "../..") } : {}),
   transpilePackages: ["@feiai/core", "@feiai/db", "@feiai/mcp"],
   serverExternalPackages: ["postgres"],
   // 不自动生成 AGENTS.md

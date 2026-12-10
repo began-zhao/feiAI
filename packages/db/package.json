@@ -13,6 +13,7 @@
     "generate": "drizzle-kit generate",
     "migrate": "tsx src/migrate.ts",
     "seed": "tsx src/seed.ts",
+    "db-setup": "tsx src/setup.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

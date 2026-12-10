@@ -1,0 +1,96 @@
+# feiAI 一键部署：Postgres + 初始化（迁移、创建管理员）+ 网页 + Worker
+#   cp .env.example .env    # 至少填 FEIAI_SECRET 和 POSTGRES_PASSWORD
+#   docker compose up -d
+#   docker compose logs migrate   # 没设 ADMIN_PASSWORD 时，这里有自动生成的管理员密码
+# 详细说明（升级、备份、HTTPS、对象存储）见 docs/deploy.md。
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://${POSTGRES_USER:-feiai}:${POSTGRES_PASSWORD:?请在 .env 里设置 POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-feiai}
+  FEIAI_SECRET: ${FEIAI_SECRET:?请在 .env 里设置 FEIAI_SECRET（至少 16 个字符，openssl rand -base64 32）}
+  FEIAI_PUBLIC_URL: ${FEIAI_PUBLIC_URL:-}
+  STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+  S3_ENDPOINT: ${S3_ENDPOINT:-}
+  S3_REGION: ${S3_REGION:-}
+  S3_BUCKET: ${S3_BUCKET:-}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+  S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+  S3_PREFIX: ${S3_PREFIX:-}
+  AIGC_PRODUCER: ${AIGC_PRODUCER:-}
+  MOCK_PROVIDER: ${MOCK_PROVIDER:-auto}
+  # 网页要知道抠图开没开（决定上传商品后是否排队抠图），所以网页和 Worker 都要设置
+  CUTOUT_MODEL: ${CUTOUT_MODEL:-u2net}
+  FONT_BASE_URL: ${FONT_BASE_URL:-}
+  ARK_API_KEY: ${ARK_API_KEY:-}
+  ARK_BASE_URL: ${ARK_BASE_URL:-https://ark.cn-beijing.volces.com/api/v3}
+  ARK_IMAGE_MODEL: ${ARK_IMAGE_MODEL:-doubao-seedream-4-0-250828}
+  ARK_WATERMARK: ${ARK_WATERMARK:-false}
+  TZ: ${TZ:-Asia/Shanghai}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-feiai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 里设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-feiai}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # 一次性任务：建库、执行迁移、创建管理员和默认模板，完成后退出。每次 up 都会跑一遍，已执行过的不会重复。
+  migrate:
+    image: ${FEIAI_REGISTRY:-ghcr.io/began-zhao}/feiai-web:${FEIAI_VERSION:-latest}
+    command: ["node", "setup/setup.mjs"]
+    restart: "no"
+    environment:
+      <<: *app-env
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@feiai.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # 不创建演示用的示例商品
+      FEIAI_SAMPLE_DATA: "off"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    image: ${FEIAI_REGISTRY:-ghcr.io/began-zhao}/feiai-web:${FEIAI_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+    ports:
+      - "${FEIAI_BIND:-127.0.0.1}:${FEIAI_PORT:-3000}:3000"
+    volumes:
+      - data:/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    image: ${FEIAI_REGISTRY:-ghcr.io/began-zhao}/feiai-worker:${FEIAI_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      WORKER_CUTOUT: ${WORKER_CUTOUT:-on}
+      CUTOUT_MODEL_PATH: ${CUTOUT_MODEL_PATH:-}
+      CUTOUT_MODEL_URL: ${CUTOUT_MODEL_URL:-}
+      CUTOUT_THREADS: ${CUTOUT_THREADS:-}
+      HF_ENDPOINT: ${HF_ENDPOINT:-}
+    volumes:
+      - data:/data
+    # 停止时等正在执行的任务做完（生成一张图通常几十秒）
+    stop_grace_period: 2m
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+  # 上传的图片、生成结果、字体和抠图模型（STORAGE_DRIVER=s3 时文件存在对象存储里，这里只剩字体和模型）
+  data:

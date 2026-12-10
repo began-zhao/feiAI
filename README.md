@@ -15,13 +15,29 @@
 - 排版编辑器：做一次版式（标题、卖点、价格条、Logo），文字绑定商品数据，导出时每个 SKU 自动套上自己的文字，并按平台尺寸自动重排
 - 开放接口与 MCP：用个人 Token 从脚本、自动化工具调用生成、编辑和批量生产（REST + OpenAPI 文档）；在 Claude、Cursor 等 AI 助手里接入 MCP，一句话让助手查商品、出图、改图
 - 成员账号与额度由管理员分配，后台可以看到按模型、按成员的用量
+- Docker 一键部署：`docker compose up -d` 自动建表、创建管理员；升级只换镜像版本，自带备份恢复脚本
 - 深色 / 浅色两套主题（Graphite Studio 设计规范）
 
-> **v0.4（开发中）**：测试体系与 CI、商品库管理（批量导入、自动抠图）、模板管理、图片编辑、开放接口与 MCP 已完成，接下来是 Docker 部署。
+> **v0.4**：商品库可以用表格 + 压缩包批量导入，上传的商品图在本机自动抠成透明图；新增图片编辑（消除、局部重绘、扩图、放大、一句话改图、去文字、抠图）；开放接口与 MCP 让脚本和 AI 助手也能出图；提供 Docker 镜像，`docker compose up -d` 就能部署。另外补上了单元、集成、端到端三层测试和 CI。从 v0.3 升级见[从旧版本升级](#从旧版本升级)。
 >
 > **v0.3**：节点画布（服务端执行、增量运行、撤销重做）、工作流批量生产、后台模型渠道、排版编辑器和图生视频都已可用；另有一个[纯静态的演示站](#演示站)，不用部署就能在浏览器里体验全部功能。
 
 ## 快速开始
+
+在服务器上给团队用，推荐 [Docker 部署](docs/deploy.md)：不需要装 Node.js，迁移和管理员账号在启动时自动完成。
+
+```bash
+mkdir -p /opt/feiai && cd /opt/feiai
+base=https://raw.githubusercontent.com/began-zhao/feiAI/master/deploy
+curl -fsSL -O $base/docker-compose.yml -O $base/.env.example -O $base/backup.sh -O $base/restore.sh
+chmod +x *.sh && cp .env.example .env    # 填上 FEIAI_SECRET 和 POSTGRES_PASSWORD
+docker compose up -d
+docker compose logs migrate              # 查看自动生成的管理员密码
+```
+
+HTTPS 反向代理、升级、备份恢复、内网离线部署见 [docs/deploy.md](docs/deploy.md)。
+
+### 从源码运行（开发）
 
 需要 Node.js 22+（推荐 24）、pnpm、Docker（用来跑 Postgres）。
 
@@ -299,10 +315,18 @@ v0.2 时在 `.env` 里填的 `ARK_API_KEY` 仍然有效，会在后台显示为�
 
 ### 从旧版本升级
 
-拉取新代码后执行 `pnpm install && pnpm db:setup`（会执行新的迁移，已有数据不受影响），然后重启 Web 和 Worker。
+Docker 部署：先 `./backup.sh`，改 `.env` 里的 `FEIAI_VERSION`，再 `docker compose pull && docker compose up -d`，迁移自动执行（见 [docs/deploy.md](docs/deploy.md#升级)）。
 
-- 升级到 v0.4：迁移会新增 API Token 表并给任务表加上来源 Token、编辑来源字段（`0008_image_edit`、`0009_api_tokens`）。要用图片编辑，在「模型渠道」里给能编辑的模型勾上「图片编辑」（Mock 和 `.env` 里的方舟模型默认已勾选）。
-  已经有透明图的商品标记为「手动上传」，不会被重新抠图。其余有原图的商品不会自动排队，在商品库点「补齐透明图」一次性加入抠图队列。Worker 第一次抠图时会下载模型（见[自动抠图](#自动抠图)）。
+从源码部署：拉取新代码后执行 `pnpm install && pnpm db:setup`（会执行新的迁移，已有数据不受影响），然后重启 Web 和 Worker。
+
+#### 从 v0.3 升级到 v0.4
+
+- **迁移**：`0007_products_templates_mgmt`（商品和模板的归档、创建人，商品抠图状态）、`0008_image_edit`（编辑来源）、`0009_api_tokens`（API Token 表，任务记录来源 Token）。只新增表和字段，已有数据不受影响。
+- **新的配置项**（都有默认值，不填也能升级）：`CUTOUT_MODEL` 等自动抠图配置（默认 `u2net`，Worker 多占约 0.45GB 内存，内存紧张时用 `u2netp` 或 `off`）、`WORKER_CUTOUT`、`FEIAI_PUBLIC_URL`（开放接口返回的文件地址和 MCP 配置用）、`FEIAI_SAMPLE_DATA`。对照 `.env.example` 补上即可。
+- **自动抠图**：已经有透明图的商品标记为「手动上传」，不会被重新抠图。其余有原图的商品不会自动排队，在商品库点「补齐透明图」一次性加入抠图队列。Worker 第一次抠图时会下载模型（内网部署见[自动抠图](#自动抠图)）。
+- **图片编辑**：在「模型渠道」里给能编辑的模型勾上「图片编辑」（Mock 和 `.env` 里的方舟模型默认已勾选）。
+- **改用 Docker 部署**：可以把现有数据库和文件搬进 Docker，步骤见 [docs/deploy.md](docs/deploy.md#从源码部署迁移过来)。`FEIAI_SECRET` 要沿用原来的，否则后台保存的模型 Key 无法解密。
+- `pnpm db:setup` 现在是一个脚本完成迁移和初始化，数据库不存在时会自动创建。
 
 ## 架构
 
@@ -316,6 +340,8 @@ packages/
   cutout/    自动抠图（onnxruntime + U²-Net / BiRefNet），只有 Worker 依赖，Web 进程不加载
   db/        Drizzle ORM 表结构、迁移、种子数据
   mcp/       MCP Server：工具定义（远程和本机共用）、开放接口客户端、本机 stdio 入口（打包成单文件）
+deploy/      Docker Compose 部署文件、备份恢复脚本（说明见 docs/deploy.md）
+Dockerfile   web、worker 两个镜像
 ```
 
 - **只依赖 Postgres**：任务队列直接用 Postgres 实现（`FOR UPDATE SKIP LOCKED`），不需要 Redis。Worker 可以起多个实例，不会重复执行同一个任务；Worker 崩溃后，任务会在锁超时（5 分钟）后被重新领取。
@@ -337,6 +363,8 @@ packages/
 - **开放接口**：路由在 `apps/web/src/app/api/v1/`，认证、限流、错误格式在 `apps/web/src/lib/api-v1.ts`，返回结构在 `v1-views.ts`。
   OpenAPI 文档由 `packages/core/src/api/openapi.ts` 生成：请求体直接从校验用的 zod schema 转换，和实际校验一致；字段只增不改，不兼容的修改走 `/api/v2`。
   远程 MCP（`/api/mcp`）每个请求新建一个无状态的 MCP Server，工具通过进程内转发调用 `/api/v1` 的路由（`v1-local.ts`），不走网络，认证和校验与直接调用完全一样。
+- **Docker 镜像**：web 镜像是 Next.js 的 standalone 输出（只带运行时用到的依赖），另外带着用 esbuild 打包成单文件的初始化脚本（迁移 + 种子数据）；worker 镜像是打包成单文件的 Worker 加上 sharp、onnxruntime-node 两个原生模块（`scripts/bundle.mjs`）。
+  CI 里用 `deploy/docker-compose.yml` 真实启动一遍，跑冒烟测试（`scripts/smoke.mjs`）和备份恢复；master 发布 `edge`，`v*` 标签发布正式版（amd64 + arm64，在各自架构的机器上原生构建）。
 - **视频**：`packages/core/src/video/` 不依赖 ffmpeg。Worker 用 sharp 把首帧裁成目标比例、生成封面，读 MP4 的盒子结构拿到宽高和时长，再追加 AIGC 标识；文件接口支持 Range 请求，浏览器可以拖动进度条。
   视频任务轮询时遇到网络错误会继续轮询（最长 6 小时），不会重新提交，避免重复扣费。Mock 视频是用 sharp 逐帧绘制、自己封装的 WebM。
 
@@ -406,13 +434,14 @@ npx wrangler pages deploy apps/demo/dist --project-name feiai-demo
 
 ## 测试
 
-测试分三层，CI（`.github/workflows/ci.yml`）在每次推送和 PR 时全部运行：
+测试分三层，另外还有一个 Docker 部署测试，CI（`.github/workflows/ci.yml`）在每次推送和 PR 时全部运行：
 
 | 层 | 命令 | 内容 | 需要 |
 |---|---|---|---|
 | 单元测试 | `pnpm test` | `packages/core` 的纯函数（提示词、任务参数、画布图计算、工作流、排版断行与重排、隐式标识、各协议的请求和错误归类、表格解析与按 SKU 配图、OpenAPI 文档自检）、MCP 工具（用模拟接口跑工具调用）、抠图的图像处理、演示站的模拟队列、排版预设 | 什么都不需要，几秒跑完 |
 | 集成测试 | `pnpm test:int` | 连真实 Postgres：任务队列（并发领取、重试、锁超时）、额度账本、批量生产、画布运行与上下游、工作流批次、登录会话、作品库翻页、商品导入与归档、抠图队列、模板权限与排序、API Token；直接调用 `/api/v1` 和 `/api/mcp` 的路由走完认证、生成、长轮询、下载、编辑、批量和 MCP 工具调用 | 一个专用的测试库 |
 | 端到端测试 | `pnpm test:e2e` | 用 Playwright 打开演示站，走一遍生成、批量、画布、排版、导出、后台、商品导入、模板管理、API Token 与接口文档、重置等流程 | 演示站数据集和构建产物 |
+| Docker 部署 | 见 CI 的 `docker` 任务 | 构建 web、worker 镜像，用 `deploy/docker-compose.yml` 启动，跑 `scripts/smoke.mjs`（登录、开放接口生成并下载、远程 MCP、自动抠图），再备份、改动、恢复并核对数据 | Docker |
 
 集成测试每次运行都会**清空**测试库，所以库名必须包含 `test`，否则拒绝执行；库不存在时会自动创建：
 
@@ -460,7 +489,7 @@ CUTOUT_TEST_MODEL=$PWD/data/models/u2netp.onnx pnpm test
 
 - 所有页面、API 和存储文件都需要登录。同一邮箱 15 分钟内连续输错 8 次会被暂时锁定。写操作的 API 会校验 `Origin`，拒绝跨站请求。
 - 开放接口（`/api/v1`）和远程 MCP（`/api/mcp`）只认 `Authorization: Bearer` Token、不读 cookie，所以不校验 `Origin`。Token 在数据库里只存 SHA-256，泄露后在「API 与 MCP」或管理后台吊销即可，立即生效。限流是单进程内存计数，多实例部署时每个实例各算各的。
-- Web 默认只监听 `127.0.0.1`。部署到内网时用 `HOST=0.0.0.0 pnpm --filter @feiai/web start`，并放在 HTTPS 反向代理之后（代理需要传 `X-Forwarded-Proto`，会话 cookie 才会带 `Secure`）。
+- Web 默认只监听 `127.0.0.1`（Docker 部署同样默认只映射到本机端口）。部署到内网时用 `HOST=0.0.0.0 pnpm --filter @feiai/web start`，并放在 HTTPS 反向代理之后（代理需要传 `X-Forwarded-Proto`，会话 cookie 才会带 `Secure`）。
   批量导入每次请求最多约 40MB，反向代理的请求体上限要放到 64MB 以上（nginx：`client_max_body_size 64m;`）。
 - 任务、批次、画布和审核勾选只有创建者能看到和操作；排版对团队可见，只有创建者和管理员能修改；画布里上传的参考图只有上传者能引用；作品库对团队成员可见（和商品库一样，面向同一个团队内部使用）。
 - 上传只接受 PNG / JPG / WebP，不接受 SVG。存储文件的响应带有严格的 CSP 和 `nosniff` 头。
@@ -470,8 +499,8 @@ CUTOUT_TEST_MODEL=$PWD/data/models/u2netp.onnx pnpm test
 
 - **v0.1**：商品库、工作台（白底图 / 场景图 / 自由生成）、异步任务、额度账本、Mock 与方舟供应商、深浅主题
 - **v0.2**：登录与成员管理、批量生产与结果审核矩阵、作品库与多平台尺寸导出、管理后台用量概览、S3 兼容存储、生成图写入 AI 隐式标识
-- **v0.4**：测试体系（单元 / 集成 / 端到端）与 CI ✅、商品库管理（编辑归档、搜索筛选、表格 + 压缩包批量导入、本机自动抠图）✅、模板管理 ✅、图片编辑（消除 / 局部重绘 / 扩图 / 放大 / 指令编辑 / 去文字 / 抠图，版本记录，画布编辑节点）✅、开放接口（个人 Token、REST v1、OpenAPI 文档）与 MCP（远程 + 本机）✅、Docker 部署
 - **v0.3**：节点画布 ✅、服务端执行与增量运行 ✅、后台模型渠道（方舟 / OpenAI 兼容 / Chat 出图）✅、发布为工作流并交给批量生产 ✅、排版编辑器（文字绑定商品数据、按约束多尺寸重排）✅、图生视频（方舟 Seedance / 百炼万相，画布与工作流）✅、演示站（纯静态，接口在浏览器里模拟）✅
+- **v0.4**：测试体系（单元 / 集成 / 端到端）与 CI ✅、商品库管理（编辑归档、搜索筛选、表格 + 压缩包批量导入、本机自动抠图）✅、模板管理 ✅、图片编辑（消除 / 局部重绘 / 扩图 / 放大 / 指令编辑 / 去文字 / 抠图，版本记录，画布编辑节点）✅、开放接口（个人 Token、REST v1、OpenAPI 文档）与 MCP（远程 + 本机）✅、Docker 部署（GHCR 镜像、compose 自动迁移、升级与备份恢复）✅
 
 ## 许可证
 

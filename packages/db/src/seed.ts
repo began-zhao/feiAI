@@ -1,6 +1,6 @@
 /**
- * 初始化演示数据：一个部门、一个管理员账号（带初始额度）、几个场景模板和示例商品。
- * 可以重复执行，已存在的数据不会重复插入。
+ * 初始化数据：一个部门、一个管理员账号（带初始额度）、几个场景模板和示例商品。
+ * 可以重复执行，已存在的数据不会重复插入。FEIAI_SAMPLE_DATA=off 时不创建示例商品（Docker 部署默认关闭）。
  */
 import { eq } from "drizzle-orm";
 import { closeDb, getDb } from "./client";
@@ -56,7 +56,7 @@ await db.transaction(async (tx) => {
   }
 
   const existingProducts = await tx.select({ id: products.id }).from(products).limit(1);
-  if (existingProducts.length === 0) {
+  if (existingProducts.length === 0 && process.env.FEIAI_SAMPLE_DATA !== "off") {
     await tx.insert(products).values([
       { sku: "DEMO-1023", name: "真空保温杯 500ml · 雾蓝", category: "杯壶", sellingPoints: ["12 小时保温", "316 不锈钢", "一键开盖"], createdBy: user!.id },
       { sku: "DEMO-1024", name: "真空保温杯 500ml · 鼠尾草绿", category: "杯壶", sellingPoints: ["12 小时保温", "316 不锈钢", "一键开盖"], createdBy: user!.id },
