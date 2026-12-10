@@ -464,7 +464,9 @@ export function planRun(nodes: GraphNode[], edges: GraphEdge[], lk: Lookups, mod
   const pending = new Set<string>();
   for (const id of order) {
     if (!want.has(id)) continue;
-    if (resolveInputs(id, nodes, edges, lk, pending).problems.length) skipped.push(id);
+    // 上游这次本该重跑却被跳过：它手上的旧图已经过期，下游不能拿着继续跑
+    const upSkipped = up.get(id)!.some((u) => skipped.includes(u));
+    if (upSkipped || resolveInputs(id, nodes, edges, lk, pending).problems.length) skipped.push(id);
     else {
       run.push(id);
       pending.add(id);

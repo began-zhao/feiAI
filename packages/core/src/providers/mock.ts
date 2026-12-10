@@ -6,6 +6,7 @@ import type { AspectRatio, GenerateImageRequest, GeneratedFile, ImageProvider, S
  * 不需要任何 Key 的演示供应商：模拟排队和异步生成，返回 JPEG 示意图（先画 SVG 再栅格化，和真实供应商一样是位图）。
  * 图生视频返回 WebM：首帧缓慢推近，叠一道扫光和进度条（同样不需要 ffmpeg）。
  * 提示词里包含「审核测试」时会模拟内容审核失败，方便演示失败与退额度流程。
+ * 环境变量 MOCK_DELAY_MS 可以固定模拟的生成耗时（测试和脚本里设成 0）。
  */
 export const mockProvider: ImageProvider = {
   id: "mock",
@@ -31,12 +32,12 @@ export const mockProvider: ImageProvider = {
     if (req.prompt.includes("审核测试")) {
       throw new ProviderError("content_policy", "Mock：模拟内容审核未通过");
     }
-    return { kind: "pending", providerTaskId: `mock:${Date.now()}`, pollAfterMs: 1200 };
+    return { kind: "pending", providerTaskId: `mock:${Date.now()}`, pollAfterMs: Math.min(1200, fixedDelay() ?? 1200) };
   },
 
   async poll(providerTaskId, req): Promise<SubmitOutcome> {
     const startedAt = Number(providerTaskId.split(":")[1]);
-    const duration = req.video ? 5000 + req.count * 1000 : 2500 + req.count * 500;
+    const duration = fixedDelay() ?? (req.video ? 5000 + req.count * 1000 : 2500 + req.count * 500);
     if (Date.now() - startedAt < duration) {
       return { kind: "pending", providerTaskId, pollAfterMs: 1000 };
     }
@@ -49,6 +50,11 @@ export const mockProvider: ImageProvider = {
     return { kind: "done", files };
   },
 };
+
+function fixedDelay(): number | undefined {
+  const v = process.env.MOCK_DELAY_MS;
+  return v && Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : undefined;
+}
 
 const SIZES: Record<AspectRatio, [number, number]> = {
   "1:1": [1024, 1024],

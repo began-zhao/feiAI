@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EXPORT_PRESET_IDS } from "./shared";
 import { LAYOUT_FONTS, MAX_LAYERS, MAX_SIDE, MIN_SIDE } from "./layout/doc";
+import { PROTOCOL_IDS } from "./providers/types";
 
 export const createTaskSchema = z.object({
   tool: z.enum(["scene", "white_bg", "free", "video"]),
@@ -196,7 +197,7 @@ const baseUrl = z
 
 export const createChannelSchema = z.object({
   name: z.string().trim().min(1, "请填写渠道名称").max(40),
-  protocol: z.enum(["ark", "openai-images", "openai-chat-image"], "未知的协议"),
+  protocol: z.enum(PROTOCOL_IDS, "未知的协议"),
   baseUrl,
   apiKey: z.string().max(500).optional(),
   enabled: z.boolean().optional(),

@@ -78,8 +78,12 @@ export interface ChannelConfig {
  * 调用协议：同一个协议可以对应多个渠道（比如官方接口和公司内部网关）。
  * 新增一种协议：实现这个接口，加到 protocols/index.ts，并在数据库枚举里加上它的 id。
  */
+/** 所有协议的 id。新增协议时加在这里，同时在数据库枚举 provider_protocol 里加上。 */
+export const PROTOCOL_IDS = ["ark", "openai-images", "openai-chat-image", "dashscope"] as const;
+export type ProtocolId = (typeof PROTOCOL_IDS)[number];
+
 export interface Protocol {
-  id: "ark" | "openai-images" | "openai-chat-image" | "dashscope";
+  id: ProtocolId;
   name: string;
   /** 能出图还是能出视频；后台据此限制模型可以勾选的工具 */
   media: ("image" | "video")[];
