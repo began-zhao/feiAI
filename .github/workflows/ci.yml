@@ -18,9 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -50,9 +50,9 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://feiai:feiai@localhost:5432/feiai_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -79,16 +79,16 @@ jobs:
     env:
       DATABASE_URL: postgres://feiai:feiai@localhost:5432/feiai_demo
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
       # 排版字体（约 15 MB）按字体列表缓存，不用每次从 CDN 下载
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: data/fonts
           key: fonts-${{ hashFiles('packages/core/src/layout/doc.ts') }}
@@ -103,7 +103,7 @@ jobs:
       - name: 安装 Playwright 浏览器
         run: pnpm --filter @feiai/demo exec playwright install --with-deps chromium
       - run: pnpm test:e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
