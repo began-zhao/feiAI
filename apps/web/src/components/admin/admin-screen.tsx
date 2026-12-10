@@ -1,10 +1,12 @@
 import Link from "next/link";
+import type { AdminApiTokenView } from "@/lib/types";
+import { AdminTokenList } from "../developer/token-list";
 import { Channels, type ChannelRow, type ProtocolOption } from "./channels";
 import { Members, type MemberView } from "./members";
 
 const fmt = (n: number) => n.toLocaleString("zh-CN");
 
-export type AdminTab = "overview" | "members" | "models";
+export type AdminTab = "overview" | "members" | "models" | "tokens";
 
 export interface UsageView {
   since: string;
@@ -27,10 +29,12 @@ export interface AdminData {
   secretReady: boolean;
   envChannel: { model: string } | null;
   mockVisible: boolean;
+  /** 只在 API Token 分区加载 */
+  tokens: AdminApiTokenView[];
 }
 
 /** 管理后台：用量概览、成员与额度、模型渠道。 */
-export function AdminScreen({ tab, selfId, usage, members, providerName, channels, protocols, secretReady, envChannel, mockVisible }: AdminData) {
+export function AdminScreen({ tab, selfId, usage, members, providerName, channels, protocols, secretReady, envChannel, mockVisible, tokens }: AdminData) {
   const tabCls = (active: boolean) =>
     `inline-flex h-8 items-center rounded-lg px-3 text-[13px] transition-colors duration-150 ${
       active ? "bg-selected text-fg" : "text-fg-2 hover:bg-hover hover:text-fg"
@@ -43,7 +47,7 @@ export function AdminScreen({ tab, selfId, usage, members, providerName, channel
         本月（{new Date(usage.since).toLocaleDateString("zh-CN")} 起）· {members.length} 名成员
       </p>
 
-      <nav aria-label="后台分区" className="mt-5 mb-6 flex gap-1 border-b border-line pb-3">
+      <nav aria-label="后台分区" className="mt-5 mb-6 flex gap-1 overflow-x-auto border-b border-line pb-3">
         <Link href="/admin" className={tabCls(tab === "overview")} aria-current={tab === "overview" ? "page" : undefined}>
           用量概览
         </Link>
@@ -53,10 +57,15 @@ export function AdminScreen({ tab, selfId, usage, members, providerName, channel
         <Link href="/admin?tab=models" className={tabCls(tab === "models")} aria-current={tab === "models" ? "page" : undefined}>
           模型渠道
         </Link>
+        <Link href="/admin?tab=tokens" className={tabCls(tab === "tokens")} aria-current={tab === "tokens" ? "page" : undefined}>
+          API Token
+        </Link>
       </nav>
 
       {tab === "overview" ? (
         <Overview usage={usage} members={members} providerName={providerName} />
+      ) : tab === "tokens" ? (
+        <AdminTokenList tokens={tokens} />
       ) : tab === "models" ? (
         <Channels
           channels={channels}

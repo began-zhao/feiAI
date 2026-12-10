@@ -42,6 +42,8 @@ import { loadEditHistory, loadEditSource } from "./edits";
 import { me, tasksWhere } from "./sim";
 import type { DemoState } from "./store";
 import { taskView } from "./views";
+import { adminTokens, myTokens } from "./tokens";
+import { buildOpenApi } from "@feiai/core/openapi";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -230,7 +232,7 @@ const loaders: { [N in PageName]: Loader<N> } = {
     const t = q.get("tab");
     const usage = usageOverview(s);
     return {
-      tab: t === "members" || t === "models" ? t : "overview",
+      tab: t === "members" || t === "models" || t === "tokens" ? t : "overview",
       selfId: user.id,
       usage: { ...usage, since: usage.since.toISOString() },
       members: listMembers(s).map((m) => ({ ...m, lastLoginAt: m.lastLoginAt?.toISOString() ?? null })),
@@ -241,7 +243,15 @@ const loaders: { [N in PageName]: Loader<N> } = {
       secretReady: true,
       envChannel: s.data.admin.envChannel,
       mockVisible: s.data.admin.mockVisible,
+      tokens: t === "tokens" ? adminTokens(s) : [],
     };
+  },
+
+  developer: (s, q) => {
+    const t = q.get("tab");
+    const tab = t === "docs" || t === "mcp" ? t : "tokens";
+    const origin = self.location.origin;
+    return { tab, origin, tokens: tab === "tokens" ? myTokens(s) : [], spec: tab === "docs" ? buildOpenApi(origin) : null, demo: true };
   },
 };
 

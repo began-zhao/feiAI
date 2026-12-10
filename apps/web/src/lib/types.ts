@@ -233,3 +233,23 @@ export interface LayoutSummaryView {
   updatedAt: string;
   thumbUrl: string;
 }
+
+export type ApiTokenStatus = "active" | "expired" | "revoked";
+
+export interface ApiTokenView {
+  id: string;
+  name: string;
+  /** 明文开头几位，如 feiai_AbC1 */
+  prefix: string;
+  status: ApiTokenStatus;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  tasks: number;
+  credits: number;
+}
+
+export interface AdminApiTokenView extends ApiTokenView {
+  owner: { id: string; name: string; email: string; disabled: boolean };
+}

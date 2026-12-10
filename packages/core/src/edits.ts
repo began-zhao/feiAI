@@ -93,7 +93,12 @@ async function saveMask(userId: string, data: Buffer, width: number, height: num
 }
 
 /** 提交一次编辑。mask：消除、局部重绘时浏览器画的蒙版（PNG）。 */
-export async function createEditTask(userId: string, body: CreateEditBody, mask?: Buffer): Promise<Task> {
+export async function createEditTask(
+  userId: string,
+  body: CreateEditBody,
+  mask?: Buffer,
+  opts: { apiTokenId?: string } = {},
+): Promise<Task> {
   const source = await resolveEditSource(userId, body.source);
   const meta = EDIT_META[body.op as EditOp];
   if (meta.mask && !mask) throw new AppError("invalid", "先在图上涂抹要修改的区域");
@@ -117,7 +122,7 @@ export async function createEditTask(userId: string, body: CreateEditBody, mask?
   buildEditSpec({ ...args, maskKey: meta.mask ? "pending" : undefined }, models);
   const maskKey = meta.mask ? await saveMask(userId, mask!, source.width, source.height) : undefined;
   const spec = buildEditSpec({ ...args, maskKey }, models);
-  const [task] = await getDb().transaction((tx) => enqueueTasks(tx, userId, [spec]));
+  const [task] = await getDb().transaction((tx) => enqueueTasks(tx, userId, [spec], opts));
   return task!;
 }
 

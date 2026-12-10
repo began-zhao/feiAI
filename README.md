@@ -13,10 +13,11 @@
 - 图片编辑：消除杂物、局部重绘、扩图、高清放大、一句话改图、去文字、抠图；涂抹区域以外的像素保持原样，每次编辑都记成一个版本，画布和工作流里也能接编辑步骤
 - 图生视频：用商品图或生成好的场景图当首帧，选一个镜头模板（缓慢推近、环绕展示、光影扫过……）生成 5 / 10 秒的商品短视频；画布、工作流和批量生产里同样能用
 - 排版编辑器：做一次版式（标题、卖点、价格条、Logo），文字绑定商品数据，导出时每个 SKU 自动套上自己的文字，并按平台尺寸自动重排
+- 开放接口与 MCP：用个人 Token 从脚本、自动化工具调用生成、编辑和批量生产（REST + OpenAPI 文档）；在 Claude、Cursor 等 AI 助手里接入 MCP，一句话让助手查商品、出图、改图
 - 成员账号与额度由管理员分配，后台可以看到按模型、按成员的用量
 - 深色 / 浅色两套主题（Graphite Studio 设计规范）
 
-> **v0.4（开发中）**：测试体系与 CI、商品库管理（批量导入、自动抠图）、模板管理和图片编辑已完成，接下来是开放 API 与 MCP、Docker 部署。
+> **v0.4（开发中）**：测试体系与 CI、商品库管理（批量导入、自动抠图）、模板管理、图片编辑、开放接口与 MCP 已完成，接下来是 Docker 部署。
 >
 > **v0.3**：节点画布（服务端执行、增量运行、撤销重做）、工作流批量生产、后台模型渠道、排版编辑器和图生视频都已可用；另有一个[纯静态的演示站](#演示站)，不用部署就能在浏览器里体验全部功能。
 
@@ -239,6 +240,44 @@ pnpm dev                      # 同时启动 Web（http://127.0.0.1:3000）和 W
 
 可见标识（图片上的「AI 生成」角标）是否需要，取决于图片的发布场景，目前没有自动添加。
 
+### 开放接口与 MCP
+
+每个成员可以在「账号菜单 → API 与 MCP」里创建个人 Token（`feiai_` 开头，明文只显示一次，最多同时 10 个，可选 30 天 / 90 天 / 1 年 / 永不过期）。
+用 Token 调用等同于本人操作：任务记在自己名下、扣自己的额度，失败自动退回。管理员在「管理后台 → API Token」里能看到所有人的 Token 和用量，并随时吊销；账号停用后它的 Token 立即失效。
+
+**REST 接口**（`/api/v1`，请求头 `Authorization: Bearer <token>`）：
+
+| 接口 | 用途 |
+|---|---|
+| `GET /me` | 当前账号和剩余额度 |
+| `GET /models`、`/templates`、`/products`、`/workflows` | 可用模型（含能做的编辑操作）、场景模板、商品搜索、发布的工作流 |
+| `POST /uploads` | 上传图片（视频首帧、编辑的原图） |
+| `POST /tasks` | 提交生成：场景图、白底图、自由生成、图生视频 |
+| `POST /edits` | 提交图片编辑（蒙版用 base64 放在 JSON 里，或用 multipart） |
+| `GET /tasks/{id}?wait=30` | 查任务；带 `wait` 时长轮询，任务一结束立即返回 |
+| `GET /tasks`、`POST /batches`、`GET /batches/{id}` | 任务列表、批量生产、批次进度 |
+| `GET /files/{key}` | 下载结果（返回的 `url` 都指向这里，同样要带 Token） |
+
+完整说明在「API 与 MCP → 接口文档」，由同一份 OpenAPI 3.1 文档渲染（`/api/v1/openapi.json`，公开可读，可以导入 Apifox / Postman 或生成客户端）。
+错误统一是 `{ "error": { "code", "message" } }`；每个 Token 每分钟最多 300 次请求，超出返回 429 和 `Retry-After`。
+返回的文件地址默认按请求的 Host（或反向代理的 `X-Forwarded-Host` / `X-Forwarded-Proto`）拼成绝对地址，对外地址不同时在 `.env` 里设置 `FEIAI_PUBLIC_URL`。
+
+```bash
+export FEIAI_TOKEN=feiai_…
+curl -X POST https://feiai.example.com/api/v1/tasks -H "Authorization: Bearer $FEIAI_TOKEN" -H "Content-Type: application/json" \
+  -d '{"tool":"white_bg","providerId":"…","modelId":"…","productId":"…","aspectRatio":"1:1","count":2}'
+curl "https://feiai.example.com/api/v1/tasks/<id>?wait=30" -H "Authorization: Bearer $FEIAI_TOKEN"
+```
+
+**MCP**：两种接入方式，工具相同（查账号、模型、模板、商品、工作流，生成，编辑，查任务，批量，查看图片）。不指定模型时自动选第一个可用的，生成和编辑默认等到出图再返回。
+
+- **远程**（推荐，不用安装）：支持 Streamable HTTP 的客户端填 `https://你的地址/api/mcp`，请求头带 `Authorization: Bearer <token>`。
+  Claude Code：`claude mcp add --transport http feiai https://你的地址/api/mcp --header "Authorization: Bearer <token>"`
+- **本机运行**（Claude Desktop 等只支持本机 MCP 的客户端）：`pnpm --filter @feiai/mcp build` 生成单文件 `packages/mcp/dist/feiai-mcp.mjs`（只依赖 Node 20+，可以复制到任何电脑），
+  客户端里配置 `node /path/to/feiai-mcp.mjs`，环境变量 `FEIAI_URL`、`FEIAI_TOKEN`。本机版另外提供 `upload_image`（上传本机图片）和 `download_file`（把结果存到本地）。
+
+消除、局部重绘需要在图上涂抹蒙版，MCP 里不提供，请在网页的图片编辑里做（REST 接口可以传蒙版）。
+
 ### 接入真实模型
 
 先在 `.env` 里设置 `FEIAI_SECRET`（用来加密保存 API Key），然后打开「管理后台 → 模型渠道」→「添加渠道」：
@@ -262,7 +301,7 @@ v0.2 时在 `.env` 里填的 `ARK_API_KEY` 仍然有效，会在后台显示为�
 
 拉取新代码后执行 `pnpm install && pnpm db:setup`（会执行新的迁移，已有数据不受影响），然后重启 Web 和 Worker。
 
-- 升级到 v0.4：迁移会给任务表加上编辑来源字段（`0008_image_edit`）。要用图片编辑，在「模型渠道」里给能编辑的模型勾上「图片编辑」（Mock 和 `.env` 里的方舟模型默认已勾选）。
+- 升级到 v0.4：迁移会新增 API Token 表并给任务表加上来源 Token、编辑来源字段（`0008_image_edit`、`0009_api_tokens`）。要用图片编辑，在「模型渠道」里给能编辑的模型勾上「图片编辑」（Mock 和 `.env` 里的方舟模型默认已勾选）。
   已经有透明图的商品标记为「手动上传」，不会被重新抠图。其余有原图的商品不会自动排队，在商品库点「补齐透明图」一次性加入抠图队列。Worker 第一次抠图时会下载模型（见[自动抠图](#自动抠图)）。
 
 ## 架构
@@ -276,6 +315,7 @@ packages/
   core/      供应商接口与实现、任务队列、额度账本、提示词拼装、文件存储、商品导入解析
   cutout/    自动抠图（onnxruntime + U²-Net / BiRefNet），只有 Worker 依赖，Web 进程不加载
   db/        Drizzle ORM 表结构、迁移、种子数据
+  mcp/       MCP Server：工具定义（远程和本机共用）、开放接口客户端、本机 stdio 入口（打包成单文件）
 ```
 
 - **只依赖 Postgres**：任务队列直接用 Postgres 实现（`FOR UPDATE SKIP LOCKED`），不需要 Redis。Worker 可以起多个实例，不会重复执行同一个任务；Worker 崩溃后，任务会在锁超时（5 分钟）后被重新领取。
@@ -294,6 +334,9 @@ packages/
 - **商品导入**：`packages/core/src/product-import.ts` 是浏览器和服务端共用的纯函数：解码 CSV（UTF-8 / GBK）、解析 xlsx（用 fflate 解压后读 XML，不依赖第三方表格库）、识别列名、按 SKU 配图、生成预览。
   表格和压缩包在浏览器里解析，只上传配上的图片；服务端按同样的规则重新校验。
 - **抠图队列**：和任务队列一样用 Postgres 实现，状态在 `products.cutout_status` 上，`FOR UPDATE SKIP LOCKED` 领取，锁 10 分钟超时。写回结果时检查原图没被换过。
+- **开放接口**：路由在 `apps/web/src/app/api/v1/`，认证、限流、错误格式在 `apps/web/src/lib/api-v1.ts`，返回结构在 `v1-views.ts`。
+  OpenAPI 文档由 `packages/core/src/api/openapi.ts` 生成：请求体直接从校验用的 zod schema 转换，和实际校验一致；字段只增不改，不兼容的修改走 `/api/v2`。
+  远程 MCP（`/api/mcp`）每个请求新建一个无状态的 MCP Server，工具通过进程内转发调用 `/api/v1` 的路由（`v1-local.ts`），不走网络，认证和校验与直接调用完全一样。
 - **视频**：`packages/core/src/video/` 不依赖 ffmpeg。Worker 用 sharp 把首帧裁成目标比例、生成封面，读 MP4 的盒子结构拿到宽高和时长，再追加 AIGC 标识；文件接口支持 Range 请求，浏览器可以拖动进度条。
   视频任务轮询时遇到网络错误会继续轮询（最长 6 小时），不会重新提交，避免重复扣费。Mock 视频是用 sharp 逐帧绘制、自己封装的 WebM。
 
@@ -367,9 +410,9 @@ npx wrangler pages deploy apps/demo/dist --project-name feiai-demo
 
 | 层 | 命令 | 内容 | 需要 |
 |---|---|---|---|
-| 单元测试 | `pnpm test` | `packages/core` 的纯函数（提示词、任务参数、画布图计算、工作流、排版断行与重排、隐式标识、各协议的请求和错误归类、表格解析与按 SKU 配图）、抠图的图像处理、演示站的模拟队列、排版预设 | 什么都不需要，几秒跑完 |
-| 集成测试 | `pnpm test:int` | 连真实 Postgres：任务队列（并发领取、重试、锁超时）、额度账本、批量生产、画布运行与上下游、工作流批次、登录会话、作品库翻页、商品导入与归档、抠图队列、模板权限与排序 | 一个专用的测试库 |
-| 端到端测试 | `pnpm test:e2e` | 用 Playwright 打开演示站，走一遍生成、批量、画布、排版、导出、后台、商品导入、模板管理、重置等流程 | 演示站数据集和构建产物 |
+| 单元测试 | `pnpm test` | `packages/core` 的纯函数（提示词、任务参数、画布图计算、工作流、排版断行与重排、隐式标识、各协议的请求和错误归类、表格解析与按 SKU 配图、OpenAPI 文档自检）、MCP 工具（用模拟接口跑工具调用）、抠图的图像处理、演示站的模拟队列、排版预设 | 什么都不需要，几秒跑完 |
+| 集成测试 | `pnpm test:int` | 连真实 Postgres：任务队列（并发领取、重试、锁超时）、额度账本、批量生产、画布运行与上下游、工作流批次、登录会话、作品库翻页、商品导入与归档、抠图队列、模板权限与排序、API Token；直接调用 `/api/v1` 和 `/api/mcp` 的路由走完认证、生成、长轮询、下载、编辑、批量和 MCP 工具调用 | 一个专用的测试库 |
+| 端到端测试 | `pnpm test:e2e` | 用 Playwright 打开演示站，走一遍生成、批量、画布、排版、导出、后台、商品导入、模板管理、API Token 与接口文档、重置等流程 | 演示站数据集和构建产物 |
 
 集成测试每次运行都会**清空**测试库，所以库名必须包含 `test`，否则拒绝执行；库不存在时会自动创建：
 
@@ -416,6 +459,7 @@ CUTOUT_TEST_MODEL=$PWD/data/models/u2netp.onnx pnpm test
 ## 安全说明
 
 - 所有页面、API 和存储文件都需要登录。同一邮箱 15 分钟内连续输错 8 次会被暂时锁定。写操作的 API 会校验 `Origin`，拒绝跨站请求。
+- 开放接口（`/api/v1`）和远程 MCP（`/api/mcp`）只认 `Authorization: Bearer` Token、不读 cookie，所以不校验 `Origin`。Token 在数据库里只存 SHA-256，泄露后在「API 与 MCP」或管理后台吊销即可，立即生效。限流是单进程内存计数，多实例部署时每个实例各算各的。
 - Web 默认只监听 `127.0.0.1`。部署到内网时用 `HOST=0.0.0.0 pnpm --filter @feiai/web start`，并放在 HTTPS 反向代理之后（代理需要传 `X-Forwarded-Proto`，会话 cookie 才会带 `Secure`）。
   批量导入每次请求最多约 40MB，反向代理的请求体上限要放到 64MB 以上（nginx：`client_max_body_size 64m;`）。
 - 任务、批次、画布和审核勾选只有创建者能看到和操作；排版对团队可见，只有创建者和管理员能修改；画布里上传的参考图只有上传者能引用；作品库对团队成员可见（和商品库一样，面向同一个团队内部使用）。
@@ -426,7 +470,7 @@ CUTOUT_TEST_MODEL=$PWD/data/models/u2netp.onnx pnpm test
 
 - **v0.1**：商品库、工作台（白底图 / 场景图 / 自由生成）、异步任务、额度账本、Mock 与方舟供应商、深浅主题
 - **v0.2**：登录与成员管理、批量生产与结果审核矩阵、作品库与多平台尺寸导出、管理后台用量概览、S3 兼容存储、生成图写入 AI 隐式标识
-- **v0.4**：测试体系（单元 / 集成 / 端到端）与 CI ✅、商品库管理（编辑归档、搜索筛选、表格 + 压缩包批量导入、本机自动抠图）✅、模板管理 ✅、图片编辑（消除 / 局部重绘 / 扩图 / 放大 / 指令编辑 / 去文字 / 抠图，版本记录，画布编辑节点）✅、开放 API 与 MCP、Docker 部署
+- **v0.4**：测试体系（单元 / 集成 / 端到端）与 CI ✅、商品库管理（编辑归档、搜索筛选、表格 + 压缩包批量导入、本机自动抠图）✅、模板管理 ✅、图片编辑（消除 / 局部重绘 / 扩图 / 放大 / 指令编辑 / 去文字 / 抠图，版本记录，画布编辑节点）✅、开放接口（个人 Token、REST v1、OpenAPI 文档）与 MCP（远程 + 本机）✅、Docker 部署
 - **v0.3**：节点画布 ✅、服务端执行与增量运行 ✅、后台模型渠道（方舟 / OpenAI 兼容 / Chat 出图）✅、发布为工作流并交给批量生产 ✅、排版编辑器（文字绑定商品数据、按约束多尺寸重排）✅、图生视频（方舟 Seedance / 百炼万相，画布与工作流）✅、演示站（纯静态，接口在浏览器里模拟）✅
 
 ## 许可证

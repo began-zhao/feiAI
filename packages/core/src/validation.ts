@@ -131,6 +131,12 @@ export const loginSchema = z.object({
   password: z.string().min(1, "请填写密码").max(128),
 });
 
+/** 新建 API Token。expiresInDays 为空表示永不过期。 */
+export const createApiTokenSchema = z.object({
+  name: z.string().trim().min(1, "给 Token 起个名字，方便以后辨认").max(40, "名字最多 40 个字"),
+  expiresInDays: z.union([z.literal(30), z.literal(90), z.literal(365)]).nullable().default(90),
+});
+
 export const changePasswordSchema = z.object({
   current: z.string().min(1, "请填写当前密码"),
   next: password,

@@ -1,0 +1,31 @@
+{
+  "name": "@feiai/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "feiAI 的 MCP Server：让 Claude、Cursor 等 AI 助手直接调用 feiAI 生成和编辑商品图",
+  "type": "module",
+  "exports": {
+    ".": "./src/server.ts",
+    "./client": "./src/client.ts",
+    "./catalog": "./src/catalog.ts"
+  },
+  "bin": {
+    "feiai-mcp": "./dist/feiai-mcp.mjs"
+  },
+  "scripts": {
+    "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/feiai-mcp.mjs --banner:js=\"#!/usr/bin/env node\" --minify --legal-comments=none",
+    "start": "tsx src/cli.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

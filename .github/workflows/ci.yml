@@ -37,6 +37,8 @@ jobs:
         env:
           CUTOUT_TEST_MODEL: ${{ github.workspace }}/data/models/u2netp.onnx
       - run: pnpm build
+      # 本机版 MCP 打包成单文件，确认能打包、能启动
+      - run: pnpm --filter @feiai/mcp build && node packages/mcp/dist/feiai-mcp.mjs --version
       - run: pnpm demo:build
 
   integration:

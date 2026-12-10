@@ -72,6 +72,7 @@ export function enqueueTasks(
       model: x.model,
       status: x.status ?? "queued",
       sourceResultId: x.sourceResultId ?? null,
+      apiTokenId: null,
       batchId: opts.batchId ?? null,
       canvasId: opts.canvasId ?? null,
       priority: opts.priority ?? 0,

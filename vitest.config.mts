@@ -22,6 +22,8 @@ export default defineConfig({
         test: {
           name: "web",
           include: ["apps/web/test/**/*.test.ts"],
+          // 集成测试（连数据库）在 integration 项目里跑
+          exclude: ["apps/web/test/integration/**"],
           environment: "node",
         },
       },
@@ -34,9 +36,11 @@ export default defineConfig({
         },
       },
       {
+        // apps/web 的集成测试直接调用路由 handler（开放接口、MCP），需要 @/ 别名和 server-only 替身
+        resolve: { alias: { "@/": dir("./apps/web/src/"), "server-only": dir("./apps/web/test/stubs/server-only.ts") } },
         test: {
           name: "integration",
-          include: ["packages/*/test/integration/**/*.test.ts"],
+          include: ["packages/*/test/integration/**/*.test.ts", "apps/web/test/integration/**/*.test.ts"],
           environment: "node",
           globalSetup: ["packages/core/test/integration/global-setup.ts"],
           setupFiles: ["packages/core/test/integration/setup.ts"],
