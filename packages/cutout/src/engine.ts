@@ -117,7 +117,11 @@ const MIN_SOLID = 0.3;
 /** 裁剪时四周留的边，占长边的比例 */
 const PADDING = 0.02;
 
-export async function cutoutImage(data: Buffer, seg: Segmenter): Promise<CutoutOutput> {
+/**
+ * trim：裁到主体（四周留一点边），商品透明图用；图片编辑里的抠图保持原图尺寸，和其他版本对得上。
+ */
+export async function cutoutImage(data: Buffer, seg: Segmenter, opts: { trim?: boolean } = {}): Promise<CutoutOutput> {
+  const trim = opts.trim ?? true;
   // rotate()：按 EXIF 方向转正（手机拍的照片）
   const base = sharp(data, { limitInputPixels: 64_000_000 }).rotate();
   const { data: rgba, info } = await base.clone().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -171,10 +175,10 @@ export async function cutoutImage(data: Buffer, seg: Segmenter): Promise<CutoutO
   if (solid < visible * MIN_SOLID) throw new CutoutError("没有分清哪个是商品，抠出来是半透明的；可以换一张只有单个商品的图，或手动上传透明图");
 
   const pad = Math.round(Math.max(W, H) * PADDING);
-  const left = Math.max(0, x0 - pad);
-  const top = Math.max(0, y0 - pad);
-  const width = Math.min(W, x1 + pad + 1) - left;
-  const height = Math.min(H, y1 + pad + 1) - top;
+  const left = trim ? Math.max(0, x0 - pad) : 0;
+  const top = trim ? Math.max(0, y0 - pad) : 0;
+  const width = trim ? Math.min(W, x1 + pad + 1) - left : W;
+  const height = trim ? Math.min(H, y1 + pad + 1) - top : H;
   // 在 JS 里拼 RGBA 再裁剪：sharp 的操作顺序是固定的（不按调用顺序），joinChannel 和 extract 混用不可靠
   const out = Buffer.alloc(width * height * 4);
   for (let y = 0; y < height; y++) {

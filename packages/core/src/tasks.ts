@@ -39,7 +39,8 @@ import { randomUUID } from "node:crypto";
 import type { SQL } from "drizzle-orm";
 import { ensureAigcLabel } from "./aigc";
 import { taskSignature, videoSigExtra } from "./canvas/graph";
-import { listModels, type ModelOption } from "./providers/registry";
+import { editSigExtra } from "./edit/ops";
+import { LOCAL_PROVIDER_ID, hasLocalProvider, listModels, type ModelOption } from "./providers/registry";
 import type { GeneratedFile } from "./providers/types";
 import { extForMime, getStorage } from "./storage";
 import {
@@ -154,9 +155,10 @@ export async function createTask(args: CreateTaskArgs & { firstFrame?: Reference
   return task!;
 }
 
-/** 领取一个到期的任务。没有可做的任务时返回 null。 */
+/** 领取一个到期的任务。没有可做的任务时返回 null。没注册本机处理（抠图）的进程不领取本机任务。 */
 export async function claimTask(): Promise<Task | null> {
   const db = getDb();
+  const skipLocal = hasLocalProvider() ? sql`` : sql`AND provider <> ${LOCAL_PROVIDER_ID}`;
   const rows = await db.execute<{ id: string }>(sql`
     UPDATE tasks SET
       status = 'running',
@@ -167,6 +169,7 @@ export async function claimTask(): Promise<Task | null> {
       WHERE status IN ('queued', 'running')
         AND run_after <= now()
         AND (locked_at IS NULL OR locked_at < now() - ${sql.raw(`interval '${LOCK_TIMEOUT}'`)})
+        ${skipLocal}
       ORDER BY priority, run_after
       LIMIT 1
       FOR UPDATE SKIP LOCKED
@@ -218,8 +221,8 @@ export async function completeTask(task: Task, files: GeneratedFile[]): Promise<
   for (const [i, f] of files.entries()) {
     const id = randomUUID();
     const key = `results/${day}/${task.id}/${i}.${extForMime(f.mime)}`;
-    // 写入 AI 生成内容隐式标识；供应商已经写过的保留原样
-    const { data } = await ensureAigcLabel(f, id);
+    // 写入 AI 生成内容隐式标识；供应商已经写过的保留原样。本机抠图不是生成式模型的产物，不写
+    const { data } = f.aigc === false ? { data: f.data } : await ensureAigcLabel(f, id);
     await storage.put(key, data, f.mime);
     const video = f.mime.startsWith("video/");
     let posterKey: string | undefined;
@@ -325,18 +328,25 @@ export async function releaseBlocked(filter: { dependsOn: string } | { ids: stri
         tool: t.tool,
         providerId: t.provider,
         modelId: t.model,
-        ratio: t.input.aspectRatio,
+        // 编辑的输出尺寸跟着原图走，签名里不带比例（和画布的 resolveInputs 一致）
+        ratio: t.tool === "edit" ? "" : t.input.aspectRatio,
         count: t.input.count,
         productId: t.input.productId,
         templateId: t.input.templateId,
         text: t.input.userPrompt ?? "",
         refIds: resolved.flatMap((s) => ("key" in s && !s.product ? [s.resultId ?? s.uploadId ?? ""] : [])),
-        extra: t.tool === "video" ? videoSigExtra(t.input.duration, t.input.audio) : undefined,
+        extra: t.tool === "video" ? videoSigExtra(t.input.duration, t.input.audio) : t.input.edit ? editSigExtra(t.input.edit) : undefined,
       }),
     };
     await db
       .update(tasks)
-      .set({ status: "queued", input, runAfter: new Date() })
+      .set({
+        status: "queued",
+        input,
+        runAfter: new Date(),
+        // 编辑任务的原图来自上游节点：补上来源，编辑历史才能串起来
+        ...(t.tool === "edit" && resolved[0] && "resultId" in resolved[0] && resolved[0].resultId ? { sourceResultId: resolved[0].resultId } : {}),
+      })
       .where(and(eq(tasks.id, t.id), eq(tasks.status, "blocked")));
   }
 }

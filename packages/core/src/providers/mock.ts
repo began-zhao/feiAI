@@ -1,3 +1,5 @@
+import { outpaintCanvas } from "../edit/image";
+import { EDIT_META, editOpsFor } from "../edit/ops";
 import { muxWebm, vp8FromWebp } from "../video/webm";
 import { ProviderError } from "./errors";
 import type { AspectRatio, GenerateImageRequest, GeneratedFile, ImageProvider, SubmitOutcome } from "./types";
@@ -15,9 +17,10 @@ export const mockProvider: ImageProvider = {
     {
       id: "mock-image",
       name: "Mock 示意图",
-      tools: ["scene", "white_bg", "free"],
+      tools: ["scene", "white_bg", "free", "edit"],
       creditsPerImage: 8,
       supportsReference: true,
+      editOps: editOpsFor("mock", "mock-image"),
     },
     {
       id: "mock-video",
@@ -37,7 +40,7 @@ export const mockProvider: ImageProvider = {
 
   async poll(providerTaskId, req): Promise<SubmitOutcome> {
     const startedAt = Number(providerTaskId.split(":")[1]);
-    const duration = fixedDelay() ?? (req.video ? 5000 + req.count * 1000 : 2500 + req.count * 500);
+    const duration = fixedDelay() ?? (req.video ? 5000 + req.count * 1000 : req.edit ? 1500 + req.count * 300 : 2500 + req.count * 500);
     if (Date.now() - startedAt < duration) {
       return { kind: "pending", providerTaskId, pollAfterMs: 1000 };
     }
@@ -46,10 +49,75 @@ export const mockProvider: ImageProvider = {
       for (let i = 0; i < req.count; i++) files.push(await renderMockVideo(req, i));
       return { kind: "done", files };
     }
+    if (req.edit) {
+      const n = EDIT_META[req.edit.op].multi ? req.count : 1;
+      const files: GeneratedFile[] = [];
+      for (let i = 0; i < n; i++) files.push(await renderMockEdit(req, i));
+      return { kind: "done", files };
+    }
     const files = await Promise.all(Array.from({ length: req.count }, (_, i) => rasterize(renderMockImage(req, i))));
     return { kind: "done", files };
   },
 };
+
+const EDIT_TINTS = ["#E8B04B", "#5FA8D3", "#9BC17A", "#D97B66"];
+
+/**
+ * Mock 编辑：效果看得出来，但明显是示意（右下角有 MOCK 角标）。
+ * 消除：涂抹区域用大半径模糊的原图填上；局部重绘：再叠一层色块；扩图：补出的区域用拉伸模糊的原图；
+ * 放大：Lanczos 放大并锐化；指令编辑、去文字：整体调色。贴回原图、对齐尺寸由 worker 统一做。
+ */
+export async function renderMockEdit(req: GenerateImageRequest, index: number): Promise<GeneratedFile> {
+  const { default: sharp } = await import("sharp");
+  const edit = req.edit!;
+  const tint = EDIT_TINTS[index % EDIT_TINTS.length]!;
+  let base = edit.image.data;
+  let w = edit.width;
+  let h = edit.height;
+  let fill: Buffer | undefined;
+  if (edit.op === "outpaint") {
+    const canvas = await outpaintCanvas(edit);
+    base = canvas.image.data;
+    w = canvas.width;
+    h = canvas.height;
+  } else if (edit.op === "upscale") {
+    const scale = edit.scale ?? 2;
+    w *= scale;
+    h *= scale;
+    base = await sharp(base).resize(w, h, { kernel: "lanczos3" }).sharpen({ sigma: 1.2 }).png().toBuffer();
+  } else if (edit.op === "erase" || edit.op === "inpaint") {
+    // 蒙版区域：周围颜色的大半径模糊（看起来像被「抹掉」了）。蒙版和原图同尺寸，作为 alpha 通道接上
+    const alpha = await sharp(edit.mask!).grayscale().extractChannel(0).raw().toBuffer();
+    const raw = { raw: { width: w, height: h, channels: 1 as const } };
+    const blurred = await sharp(base).removeAlpha().blur(Math.max(12, Math.max(w, h) / 25)).joinChannel(alpha, raw).png().toBuffer();
+    let patch = blurred;
+    if (edit.op === "inpaint") {
+      const soft = Buffer.from(alpha.map((v) => Math.round(v * 0.65)));
+      const color = await sharp({ create: { width: w, height: h, channels: 3, background: tint } }).joinChannel(soft, raw).png().toBuffer();
+      patch = await sharp(blurred).composite([{ input: color }]).png().toBuffer();
+    }
+    fill = patch;
+  } else if (edit.op === "instruct" || edit.op === "remove_text") {
+    const overlay = await sharp({ create: { width: w, height: h, channels: 4, background: `${tint}${edit.op === "instruct" ? "40" : "18"}` } })
+      .png()
+      .toBuffer();
+    fill = overlay;
+  }
+  const label = `MOCK · ${EDIT_META[edit.op].label}${EDIT_META[edit.op].multi && req.count > 1 ? ` ${index + 1}/${req.count}` : ""}`;
+  const fs = Math.max(14, Math.round(Math.min(w, h) / 36));
+  const badge = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><g font-family="Inter, 'Noto Sans SC', sans-serif" font-size="${fs}" font-weight="600">` +
+      `<rect x="${w - fs * (label.length * 0.62 + 1.6)}" y="${h - fs * 2.4}" width="${fs * (label.length * 0.62 + 1)}" height="${fs * 1.7}" rx="${fs * 0.4}" fill="#000" fill-opacity=".55"/>` +
+      `<text x="${w - fs * (label.length * 0.62 + 1.1)}" y="${h - fs * 1.2}" fill="#fff">${escapeXml(label)}</text></g></svg>`,
+  );
+  const data = await sharp(base)
+    .resize(w, h, { fit: "fill" })
+    .composite([...(fill ? [{ input: fill }] : []), { input: badge }])
+    .removeAlpha()
+    .jpeg({ quality: 90 })
+    .toBuffer();
+  return { data, mime: "image/jpeg", width: w, height: h };
+}
 
 function fixedDelay(): number | undefined {
   const v = process.env.MOCK_DELAY_MS;

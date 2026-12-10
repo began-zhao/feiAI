@@ -3,7 +3,7 @@
  * 同时负责商品自动抠图（本地模型，CUTOUT_MODEL=off 关闭）。
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import { claimCutout, claimTask, cutoutEnabled, processTask } from "@feiai/core";
+import { claimCutout, claimTask, cutoutEnabled, processTask, registerLocalProvider } from "@feiai/core";
 import { closeDb, loadRootEnv, type Task } from "@feiai/db";
 
 loadRootEnv();
@@ -83,6 +83,11 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
 const cutout = cutoutEnabled() && process.env.WORKER_CUTOUT !== "off";
+if (cutout) {
+  // 图片编辑里的「抠图」也由这个 worker 用本机模型处理；没开抠图的 worker 不会领取这类任务
+  const { cutoutSubmit } = await import("@feiai/cutout");
+  registerLocalProvider((req) => cutoutSubmit(req, cutoutLog));
+}
 console.log(`feiAI worker 已启动，并发 ${CONCURRENCY}${cutout ? "，自动抠图已开启" : ""}`);
 await Promise.all([...Array.from({ length: CONCURRENCY }, (_, i) => loop(i)), ...(cutout ? [cutoutLoop()] : [])]);
 await closeDb();

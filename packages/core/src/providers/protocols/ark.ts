@@ -17,6 +17,15 @@ const SIZES: Record<AspectRatio, string> = {
   "16:9": "2560x1440",
 };
 
+/** Seedream 4 的像素尺寸：总像素约 2048²，按原图比例，边长取 16 的倍数（比例限制在 1:3～3:1）。 */
+export function editSize(width: number, height: number): string {
+  const r = Math.min(3, Math.max(1 / 3, width / height));
+  const area = 2048 * 2048;
+  const w = Math.round(Math.sqrt(area * r) / 16) * 16;
+  const h = Math.round(Math.sqrt(area / r) / 16) * 16;
+  return `${w}x${h}`;
+}
+
 interface ArkResponse {
   data?: { b64_json?: string; url?: string; size?: string }[];
 }
@@ -85,6 +94,11 @@ export const arkProtocol: Protocol = {
 
   async submit(cfg, req) {
     if (req.video) return submitVideo(cfg, req);
+    if (req.edit && req.edit.op !== "instruct" && req.edit.op !== "remove_text") {
+      throw new ProviderError("invalid_request", "方舟的图片模型只支持指令编辑和去文字");
+    }
+    // 编辑：输出尺寸跟随原图比例
+    const size = req.edit ? editSize(req.edit.width, req.edit.height) : SIZES[req.aspectRatio];
     const images = req.references.map(toDataUrl);
     // 每张图单独请求，失败可以单独定位；并发数等于张数（最多 4）。
     const one = async (i: number): Promise<GeneratedFile> => {
@@ -94,7 +108,7 @@ export const arkProtocol: Protocol = {
           model: req.model,
           prompt: req.prompt,
           ...(images.length ? { image: images.length === 1 ? images[0] : images } : {}),
-          size: SIZES[req.aspectRatio],
+          size,
           ...(req.seed !== undefined ? { seed: req.seed + i } : {}),
           response_format: "b64_json",
           watermark: cfg.watermark ?? false,
@@ -102,7 +116,7 @@ export const arkProtocol: Protocol = {
       });
       const item = body.data?.[0];
       const file = await loadImage({ b64: item?.b64_json, url: item?.url });
-      const [w, h] = (item?.size ?? SIZES[req.aspectRatio]).split("x").map(Number);
+      const [w, h] = (item?.size ?? size).split("x").map(Number);
       return { ...file, width: w, height: h };
     };
     const files = await Promise.all(Array.from({ length: req.count }, (_, i) => one(i)));

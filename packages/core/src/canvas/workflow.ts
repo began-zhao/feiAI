@@ -3,7 +3,7 @@
  *
  * 借鉴 InvokeAI 的「工作流 + 表单」：
  * - 画布里的商品节点就是输入：批量时每个选中的商品都会把整张图跑一遍
- * - 输出：哪些生成 / 视频节点的结果进入审核矩阵（每个输出是矩阵的一列）
+ * - 输出：哪些生成 / 编辑 / 视频节点的结果进入审核矩阵（每个输出是矩阵的一列）
  * - 可调参数：批量时允许修改的字段（提示词、模板、模型、比例、张数、视频时长），其余保持发布时的样子
  */
 import {
@@ -15,6 +15,7 @@ import {
   generateOrder,
   isGen,
   isGenKind,
+  nodeRatio,
   planRun,
   resolveInputs,
   type GraphEdge,
@@ -41,6 +42,8 @@ const FIELD_KEYS = Object.keys(FIELD_META) as FieldKey[];
 /** 这个字段能不能用在这种节点上。 */
 export function fieldApplies(key: FieldKey, kind: string | undefined): boolean {
   const k = FIELD_META[key]?.kind;
+  // 编辑节点的输出尺寸跟着原图走，没有比例
+  if (key === "ratio") return kind === "generate" || kind === "video";
   return k === "generate" ? isGenKind(kind) : k === kind;
 }
 
@@ -71,6 +74,7 @@ type Graph = { nodes: GraphNode[]; edges: GraphEdge[] };
 export function stripRuns(nodes: GraphNode[]): GraphNode[] {
   return nodes.map((n): GraphNode => {
     if (n.type === "generate") return { ...n, data: { ...defaultData("generate"), ...n.data, taskIds: [], cursor: undefined, selected: undefined } };
+    if (n.type === "edit") return { ...n, data: { ...defaultData("edit"), ...n.data, taskIds: [], cursor: undefined, selected: undefined } };
     if (n.type === "video") return { ...n, data: { ...defaultData("video"), ...n.data, taskIds: [], cursor: undefined, selected: undefined } };
     return n;
   });
@@ -80,7 +84,10 @@ export function stripRuns(nodes: GraphNode[]): GraphNode[] {
 export function generateNames(graph: Graph, form?: WorkflowForm): Map<string, string> {
   const names = new Map<string, string>();
   const kind = new Map(graph.nodes.map((n) => [n.id, n.type]));
-  generateOrder(graph.nodes, graph.edges).forEach((id, i) => names.set(id, `${NODE_META[kind.get(id) === "video" ? "video" : "generate"].label} ${i + 1}`));
+  generateOrder(graph.nodes, graph.edges).forEach((id, i) => {
+    const k = kind.get(id);
+    names.set(id, `${NODE_META[k === "video" || k === "edit" ? k : "generate"].label} ${i + 1}`);
+  });
   for (const o of form?.outputs ?? []) names.set(o.node, o.label);
   return names;
 }
@@ -116,7 +123,7 @@ export function checkForm(graph: Graph, form: WorkflowForm): string[] {
   if (form.fields.length > MAX_FIELDS) problems.push(`可调参数最多 ${MAX_FIELDS} 个`);
   const outs = new Set<string>();
   for (const o of form.outputs) {
-    if (!isGen(byId.get(o.node))) problems.push("输出必须是生成或视频节点");
+    if (!isGen(byId.get(o.node))) problems.push("输出必须是生成、编辑或视频节点");
     if (outs.has(o.node)) problems.push("同一个节点不能重复作为输出");
     if (!o.label.trim()) problems.push("每个输出都要有名称");
     outs.add(o.node);
@@ -144,7 +151,7 @@ export function fieldDefault(graph: Graph, f: { node: string; key: FieldKey }): 
   if (isGen(n)) {
     if (f.key === "prompt") return n.data.prompt ?? "";
     if (f.key === "modelKey") return n.data.modelKey;
-    if (f.key === "ratio") return n.data.ratio;
+    if (f.key === "ratio" && n.type !== "edit") return n.data.ratio;
     if (f.key === "count") return n.data.count;
     if (f.key === "duration" && n.type === "video") return n.data.duration;
   }
@@ -200,11 +207,12 @@ export function instantiate(graph: Graph, form: WorkflowForm, productId: string,
       case "template":
         return v("templateId") !== undefined ? { ...n, data: { templateId: String(v("templateId")) || undefined } } : n;
       case "generate":
+      case "edit":
       case "video": {
         const d = { ...n.data };
         if (v("prompt") !== undefined) d.prompt = String(v("prompt"));
         if (v("modelKey") !== undefined) d.modelKey = String(v("modelKey"));
-        if (v("ratio") !== undefined) d.ratio = v("ratio") as Ratio;
+        if (v("ratio") !== undefined) (d as { ratio: Ratio }).ratio = v("ratio") as Ratio;
         if (v("count") !== undefined) d.count = Number(v("count"));
         if (n.type === "video" && v("duration") !== undefined) (d as typeof n.data).duration = Number(v("duration"));
         return { ...n, data: d } as GraphNode;
@@ -256,13 +264,13 @@ export function planWorkflow(graph: Graph, form: WorkflowForm, values: FieldValu
   for (const id of run) {
     const inp = resolveInputs(id, g.nodes, g.edges, lk, pending);
     const n = g.nodes.find((x) => x.id === id);
-    const count = isGen(n) ? n.data.count : 1;
+    const count = inp.count;
     cost += inp.cost;
     if (n?.type === "video") videos += count;
     else images += count;
     if (outIds.has(id) && isGen(n))
       outputs.set(id, {
-        ratio: n.data.ratio,
+        ratio: nodeRatio(id, g.nodes, g.edges),
         count,
         model: inp.model ? `${inp.model.providerId}::${inp.model.id}` : undefined,
         duration: n.type === "video" ? n.data.duration : undefined,

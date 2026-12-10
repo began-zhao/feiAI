@@ -14,7 +14,8 @@ export function apiUrl(baseUrl: string, path: string): string {
   return `${versioned}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
-const CONTENT_POLICY = /sensitive|risk|content[_ ]?(filter|policy)|moderation|safety|审核|违规/i;
+// 百炼：DataInspectionFailed（内容审核）、IPInfringementSuspect（疑似侵权）
+const CONTENT_POLICY = /sensitive|risk|content[_ ]?(filter|policy)|moderation|safety|DataInspection|IPInfringement|审核|违规|敏感/i;
 
 /** 把 HTTP 状态和返回内容归类成 ProviderError，决定是否重试。 */
 export function classify(status: number, message: string, code = ""): ProviderError {

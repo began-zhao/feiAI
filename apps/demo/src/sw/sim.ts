@@ -7,6 +7,7 @@
  * 所以关掉页面再回来，进度和真的在后台跑一样。
  */
 import { taskSignature, videoSigExtra } from "@feiai/core/canvas-graph";
+import { editOutputSize, editSigExtra } from "@feiai/core/edit-ops";
 import { AppError, type TaskSpec } from "@feiai/core/task-spec";
 import type { Result, Task, TaskInput, TaskRefSlot } from "@feiai/db";
 import type { DemoState, PoolItem } from "./store";
@@ -70,6 +71,7 @@ export function enqueueTasks(
       provider: x.provider,
       model: x.model,
       status: x.status ?? "queued",
+      sourceResultId: x.sourceResultId ?? null,
       batchId: opts.batchId ?? null,
       canvasId: opts.canvasId ?? null,
       priority: opts.priority ?? 0,
@@ -150,7 +152,57 @@ function pickResults(s: DemoState, t: Task): PoolItem[] {
   return out;
 }
 
+/** 演示里编辑结果的边长上限（浏览器内存有限）；正式版是 8192 */
+export const DEMO_MAX_SIDE = 4096;
+
+/** 编辑任务：结果在浏览器里画（edits.ts 的 renderPending），这里先登记，尺寸按原图估算。 */
+function completeEdit(s: DemoState, t: Task, at: number) {
+  const e = t.input.edit!;
+  let width: number | null = null;
+  let height: number | null = null;
+  const src = t.input.refPlan?.[0] ?? null;
+  const known =
+    e.width && e.height
+      ? { width: e.width, height: e.height }
+      : src && "resultId" in src
+        ? s.data.results.find((r) => r.id === src.resultId)
+        : undefined;
+  if (known?.width && known.height) {
+    const out = editOutputSize(e.op, known.width, known.height, { expand: e.expand, scale: e.scale });
+    const k = Math.min(1, DEMO_MAX_SIDE / Math.max(out.width, out.height));
+    width = Math.round(out.width * k);
+    height = Math.round(out.height * k);
+  }
+  s.renders ??= [];
+  for (let i = 0; i < t.input.count; i++) {
+    const id = crypto.randomUUID();
+    s.data.results.push({
+      id,
+      taskId: t.id,
+      index: i,
+      type: "image",
+      storageKey: `edits/out/${t.id}-${i}.jpg`,
+      mime: "image/jpeg",
+      width,
+      height,
+      posterKey: null,
+      durationMs: null,
+      text: null,
+      favorite: false,
+      picked: false,
+      createdAt: new Date(at + i),
+    });
+    s.renders.push({ resultId: id, taskId: t.id, index: i });
+  }
+  t.status = "succeeded";
+  t.lockedAt = null;
+  t.finishedAt = new Date(at);
+  delete s.finishAt[t.id];
+  releaseBlocked(s, { dependsOn: t.id }, at);
+}
+
 function completeTask(s: DemoState, t: Task, at: number) {
+  if (t.tool === "edit") return completeEdit(s, t, at);
   const picked = pickResults(s, t);
   if (picked.length === 0) {
     failTask(s, t, "演示站只有预置的示例结果，没有这个商品和模板组合的结果", NO_PRESET, at);
@@ -222,16 +274,19 @@ export function releaseBlocked(s: DemoState, filter: { dependsOn: string } | { i
         tool: t.tool,
         providerId: t.provider,
         modelId: t.model,
-        ratio: t.input.aspectRatio,
+        ratio: t.tool === "edit" ? "" : t.input.aspectRatio,
         count: t.input.count,
         productId: t.input.productId,
         templateId: t.input.templateId,
         text: t.input.userPrompt ?? "",
         refIds: resolved.flatMap((x) => ("key" in x && !x.product ? [x.resultId ?? x.uploadId ?? ""] : [])),
-        extra: t.tool === "video" ? videoSigExtra(t.input.duration, t.input.audio) : undefined,
+        extra: t.tool === "video" ? videoSigExtra(t.input.duration, t.input.audio) : t.input.edit ? editSigExtra(t.input.edit) : undefined,
       }),
     };
     t.input = input;
+    // 编辑任务的原图来自上游节点：补上来源，编辑记录才能串起来
+    const src = resolved[0];
+    if (t.tool === "edit" && src && "resultId" in src && src.resultId) t.sourceResultId = src.resultId;
     t.status = "queued";
     t.runAfter = new Date(at);
   }

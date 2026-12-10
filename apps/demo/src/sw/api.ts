@@ -11,6 +11,7 @@ import {
   assetQuerySchema,
   createBatchSchema,
   createCanvasSchema,
+  createEditSchema,
   createLayoutSchema,
   createMemberSchema,
   createProductSchema,
@@ -40,6 +41,7 @@ import { saveImage, serveFile, serveFont } from "./files";
 import { HttpError, handleError, json } from "./http";
 import { layoutPreview } from "./layout";
 import * as C from "./catalog";
+import * as E from "./edits";
 import * as L from "./logic";
 import { loadPage } from "./pages";
 import { advance, me, tasksWhere } from "./sim";
@@ -67,7 +69,7 @@ const DEMO_ONLY = "演示站不会连接真实的模型服务，模型渠道只�
 
 // ---------------------------------------------------------------- 演示站自己的接口
 
-on("GET", "/api/__demo/page/:name", ({ url, params, s }) => json(loadPage(s, params[0]!, url.searchParams)));
+on("GET", "/api/__demo/page/:name", async ({ url, params, s }) => json(await loadPage(s, params[0]!, url.searchParams)));
 
 on("GET", "/api/__demo/showcase", ({ s }) => {
   const items = s.data.showcase.flatMap((rid) => {
@@ -233,6 +235,21 @@ on("POST", "/api/uploads", async ({ req, s }) => {
   s.data.uploads.push({ id: uid, userId: s.data.meId, storageKey: saved.key, mime: saved.mime, width: saved.width, height: saved.height, createdAt: new Date() });
   return json({ id: uid, url: fileUrl(saved.key), width: saved.width, height: saved.height }, 201);
 });
+
+// 图片编辑（对应 apps/web/src/app/api/edits）
+on("POST", "/api/edits", async ({ req, s }) => {
+  const form = await req.formData();
+  const raw = form.get("body");
+  if (typeof raw !== "string") throw new HttpError(400, "缺少参数");
+  const body = createEditSchema.parse(JSON.parse(raw));
+  const file = form.get("mask");
+  const mask = file instanceof Blob && file.size > 0 ? file : undefined;
+  if (mask && mask.size > E.MAX_MASK_BYTES) throw new HttpError(400, "蒙版文件太大");
+  const task = await E.createEditTask(s, body, mask);
+  return json({ task: taskView(tasksWhere(s, (t) => t.id === task.id)[0]!) }, 201);
+});
+
+on("GET", "/api/edits/history", ({ url, s }) => json(E.loadEditHistory(s, id(url.searchParams.get("result") ?? undefined))));
 
 on("GET", "/api/assets", ({ url, s }) => {
   const p = assetQuerySchema.parse(Object.fromEntries(url.searchParams));
@@ -492,9 +509,12 @@ export async function handleApi(req: Request): Promise<Response> {
       const params = m.slice(1).map((p) => decodeURIComponent(p));
       return await withState(async (s) => {
         advance(s);
+        await E.renderPending(s);
         const res = await r.handler({ req, url, params, s });
         // 写操作之后再推进一次：比如刚提交的任务立即开始「运行」
         if (req.method !== "GET") advance(s);
+        // 刚完成的编辑任务：返回之前把图画好，页面看到完成时图已经在了
+        await E.renderPending(s);
         return res;
       });
     }

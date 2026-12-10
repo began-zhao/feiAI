@@ -22,6 +22,8 @@ export interface CanvasContextValue {
   update: (id: string, patch: Partial<FlowNode["data"]>) => void;
   inputsOf: (id: string) => RunInfo;
   stateOf: (id: string) => NodeState;
+  /** 节点输出的大致比例（编辑节点跟着原图走） */
+  nodeRatio: (id: string) => string;
   /** 运行一个生成节点（上游还没出图的会一起跑） */
   run: (id: string) => void;
   /** 正在提交的节点 */

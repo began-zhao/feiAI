@@ -2,7 +2,7 @@
  * 商品自动抠图（worker 用）。模型在第一次抠图时载入，空闲一段时间后释放内存。
  * 网站进程不依赖这个包：网站只把商品标成「排队中」，worker 领取后在这里处理。
  */
-import { finishCutout, getStorage, requeueCutout } from "@feiai/core";
+import { ProviderError, finishCutout, getStorage, requeueCutout, type GenerateImageRequest, type SubmitOutcome } from "@feiai/core";
 import type { Product } from "@feiai/db";
 import { randomUUID } from "node:crypto";
 import { ensureModel } from "./download";
@@ -114,6 +114,30 @@ export async function processCutout(product: Product, log: Log = () => {}): Prom
     else console.error(`商品 ${product.sku} 抠图出错`, err);
     const saved = await finishCutout(product, { error: message });
     return saved ? "failed" : "stale";
+  } finally {
+    scheduleRelease(log);
+  }
+}
+
+/**
+ * 图片编辑里的「抠图」（本机供应商 local 的实现，worker 启动时用 registerLocalProvider 注册）。
+ * 原图已经有大面积透明时原样返回。结果不是生成式模型的产物，不写 AI 生成标识。
+ */
+export async function cutoutSubmit(req: GenerateImageRequest, log: Log = () => {}): Promise<SubmitOutcome> {
+  if (req.edit?.op !== "cutout") throw new ProviderError("invalid_request", "本机只支持抠图");
+  const seg = await getSegmenter(log).catch((err: Error) => {
+    // 模型下载 / 载入失败：可以重试
+    throw new ProviderError("upstream", `抠图模型载入失败：${err.message}`);
+  });
+  try {
+    // 编辑器里的抠图保持原图尺寸（不裁到主体），和其他版本、对比视图对得上
+    const out = await cutoutImage(req.edit.image.data, seg, { trim: false });
+    const data = out.kind === "cutout" ? out.png : req.edit.image.data;
+    const size = out.kind === "cutout" ? { width: out.width, height: out.height } : { width: req.edit.width, height: req.edit.height };
+    return { kind: "done", files: [{ data, mime: "image/png", ...size, aigc: false }] };
+  } catch (err) {
+    if (err instanceof CutoutError) throw new ProviderError("invalid_request", err.message);
+    throw err;
   } finally {
     scheduleRelease(log);
   }

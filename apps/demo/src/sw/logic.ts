@@ -3,15 +3,18 @@
  * 校验、提示词、额度、画布编译、工作流展开都直接调用 core 的纯函数，和正式版一致。
  */
 import {
+  DEFAULT_EXPAND,
   MAX_HISTORY,
   NODE_META,
   isGen,
   planRun,
   resolveInputs,
   type GraphEdge,
+  type EditNodeData,
   type GraphNode,
   type ImageRef,
   type Lookups,
+  type ResolvedInputs,
   type RunMode,
   type TaskLike,
 } from "@feiai/core/canvas-graph";
@@ -28,7 +31,7 @@ import {
 } from "@feiai/core/canvas-workflow";
 import { defaultLayoutDoc, type LayoutDoc } from "@feiai/core/layout";
 import { batchColumns, cellKeyOf, fileUrl, latestPerCell } from "@feiai/core/shared";
-import { AppError, MAX_REFERENCES, buildSpec, type Lookup, type ReferenceRef, type TaskSpec, type TaskSpecArgs } from "@feiai/core/task-spec";
+import { AppError, MAX_REFERENCES, buildEditSpec, buildSpec, type Lookup, type ReferenceRef, type TaskSpec, type TaskSpecArgs } from "@feiai/core/task-spec";
 import type { Batch, BatchWorkflow, Canvas, CanvasGraph, Layout, LayoutSample, Task, TaskInput, TaskRefSlot, Workflow } from "@feiai/db";
 import { NodeError } from "./http";
 import { enqueueTasks, me, releaseBlocked, tasksWhere, type TaskWithResults } from "./sim";
@@ -101,7 +104,7 @@ interface CompileJob extends Graph {
 
 function nodeLabel(nodes: GraphNode[], nodeId: string): string {
   const kind = nodes.find((n) => n.id === nodeId)?.type;
-  return `${NODE_META[kind === "video" ? "video" : "generate"].label}节点`;
+  return `${NODE_META[kind === "video" || kind === "edit" ? kind : "generate"].label}节点`;
 }
 
 export function compileJobs(s: DemoState, jobs: CompileJob[], trustedRefs = false): { specs: TaskSpec[]; ids: Map<string, string> }[] {
@@ -123,7 +126,13 @@ export function compileJobs(s: DemoState, jobs: CompileJob[], trustedRefs = fals
     const byId = new Map(job.nodes.map((n) => [n.id, n]));
     const specs = resolved[j]!.map(({ nodeId, inp, model }): TaskSpec => {
       const node = byId.get(nodeId);
-      const data = isGen(node) ? node.data : undefined;
+      const linked = inp.refs.map((r): TaskRefSlot => {
+        if ("node" in r) return { task: ids.get(r.node)! };
+        if ("task" in r) return { task: r.task };
+        return r.kind === "result" ? { key: keys.get(r.id)!, resultId: r.id } : { key: keys.get(r.id)!, uploadId: r.id };
+      });
+      if (node?.type === "edit") return editSpec(node.data, nodeId, inp, linked);
+      const data = node?.type === "generate" || node?.type === "video" ? node.data : undefined;
       const video = node?.type === "video" ? node.data : undefined;
       let spec: TaskSpec;
       try {
@@ -146,12 +155,12 @@ export function compileJobs(s: DemoState, jobs: CompileJob[], trustedRefs = fals
         throw err;
       }
       const product: TaskRefSlot[] = (spec.input.referenceImageKeys ?? []).map((key) => ({ key, product: true }));
-      const linked = inp.refs.map((r): TaskRefSlot => {
-        if ("node" in r) return { task: ids.get(r.node)! };
-        if ("task" in r) return { task: r.task };
-        return r.kind === "result" ? { key: keys.get(r.id)!, resultId: r.id } : { key: keys.get(r.id)!, uploadId: r.id };
-      });
       const refPlan: TaskRefSlot[] = video ? (linked.length ? linked.slice(0, 1) : product) : [...product, ...linked].slice(0, MAX_REFERENCES);
+      return finish(spec, nodeId, inp.sig, refPlan);
+    });
+    return { specs, ids };
+
+    function finish(spec: TaskSpec, nodeId: string, sig: string | null, refPlan: TaskRefSlot[]): TaskSpec {
       const blocked = refPlan.some((x) => "task" in x);
       return {
         ...spec,
@@ -163,11 +172,38 @@ export function compileJobs(s: DemoState, jobs: CompileJob[], trustedRefs = fals
           nodeId,
           refPlan,
           referenceImageKeys: blocked ? [] : refPlan.map((x) => ("key" in x ? x.key : "")),
-          sig: blocked ? undefined : (inp.sig ?? undefined),
+          sig: blocked ? undefined : (sig ?? undefined),
         },
       };
-    });
-    return { specs, ids };
+    }
+
+    /** 编辑节点（对应 canvas/run.ts 的 editSpec） */
+    function editSpec(d: EditNodeData, nodeId: string, inp: ResolvedInputs, linked: TaskRefSlot[]): TaskSpec {
+      const src = linked[0];
+      let spec: TaskSpec;
+      try {
+        spec = buildEditSpec(
+          {
+            op: d.op,
+            providerId: inp.model!.providerId,
+            modelId: inp.model!.id,
+            sourceKey: src && "key" in src ? src.key : undefined,
+            sourceResultId: src && "resultId" in src ? src.resultId : undefined,
+            origin: src && "uploadId" in src && src.uploadId ? { kind: "upload", id: src.uploadId } : undefined,
+            linkedSource: !!src && "task" in src,
+            expand: d.op === "outpaint" ? (d.expand ?? DEFAULT_EXPAND) : undefined,
+            scale: d.op === "upscale" ? (d.scale ?? 2) : undefined,
+            userPrompt: inp.text || undefined,
+            count: d.count,
+          },
+          lk.models,
+        );
+      } catch (err) {
+        if (err instanceof AppError) throw new NodeError(`${label(job, nodeId)}：${err.message}`, nodeId);
+        throw err;
+      }
+      return finish(spec, nodeId, inp.sig, src ? [src] : []);
+    }
   });
 }
 

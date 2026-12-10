@@ -8,6 +8,7 @@
 import { and, canvases, desc, eq, getDb, inArray, templates, tasks, type TaskRefSlot } from "@feiai/db";
 import { randomUUID } from "node:crypto";
 import { listModels } from "../providers/registry";
+import { buildEditSpec } from "../task-spec";
 import {
   AppError,
   MAX_REFERENCES,
@@ -21,6 +22,7 @@ import {
   type TaskWithResults,
 } from "../tasks";
 import {
+  DEFAULT_EXPAND,
   MAX_HISTORY,
   NODE_META,
   isGen,
@@ -28,8 +30,10 @@ import {
   resolveInputs,
   type GraphEdge,
   type GraphNode,
+  type EditNodeData,
   type ImageRef,
   type Lookups,
+  type ResolvedInputs,
   type RunMode,
   type TaskLike,
 } from "./graph";
@@ -133,7 +137,13 @@ export async function compileJobs(userId: string, jobs: CompileJob[], opts: { tr
     const byId = new Map(job.nodes.map((n) => [n.id, n]));
     const specs = resolved[j]!.map(({ nodeId, inp, model }): TaskSpec => {
       const node = byId.get(nodeId);
-      const data = isGen(node) ? node.data : undefined;
+      const linked = inp.refs.map((r): TaskRefSlot => {
+        if ("node" in r) return { task: ids.get(r.node)! };
+        if ("task" in r) return { task: r.task };
+        return r.kind === "result" ? { key: keys.get(r.id)!, resultId: r.id } : { key: keys.get(r.id)!, uploadId: r.id };
+      });
+      if (node?.type === "edit") return editSpec(node.data, nodeId, inp, linked);
+      const data = node?.type === "generate" || node?.type === "video" ? node.data : undefined;
       const video = node?.type === "video" ? node.data : undefined;
       let spec: TaskSpec;
       try {
@@ -156,13 +166,13 @@ export async function compileJobs(userId: string, jobs: CompileJob[], opts: { tr
         throw err;
       }
       const product: TaskRefSlot[] = (spec.input.referenceImageKeys ?? []).map((key) => ({ key, product: true }));
-      const linked = inp.refs.map((r): TaskRefSlot => {
-        if ("node" in r) return { task: ids.get(r.node)! };
-        if ("task" in r) return { task: r.task };
-        return r.kind === "result" ? { key: keys.get(r.id)!, resultId: r.id } : { key: keys.get(r.id)!, uploadId: r.id };
-      });
       // 视频只有一张首帧：连进来的图，没有时才用商品图
       const refPlan: TaskRefSlot[] = video ? (linked.length ? linked.slice(0, 1) : product) : [...product, ...linked].slice(0, MAX_REFERENCES);
+      return finish(spec, nodeId, inp.sig, refPlan);
+    });
+    return { specs, ids };
+
+    function finish(spec: TaskSpec, nodeId: string, sig: string | null, refPlan: TaskRefSlot[]): TaskSpec {
       const blocked = refPlan.some((s) => "task" in s);
       return {
         ...spec,
@@ -174,11 +184,38 @@ export async function compileJobs(userId: string, jobs: CompileJob[], opts: { tr
           nodeId,
           refPlan,
           referenceImageKeys: blocked ? [] : refPlan.map((s) => ("key" in s ? s.key : "")),
-          sig: blocked ? undefined : (inp.sig ?? undefined),
+          sig: blocked ? undefined : (sig ?? undefined),
         },
       };
-    });
-    return { specs, ids };
+    }
+
+    /** 编辑节点：原图是连进来的那一张；上游还没出图时先 blocked，原图尺寸由 worker 读取。 */
+    function editSpec(d: EditNodeData, nodeId: string, inp: ResolvedInputs, linked: TaskRefSlot[]): TaskSpec {
+      const src = linked[0];
+      let spec: TaskSpec;
+      try {
+        spec = buildEditSpec(
+          {
+            op: d.op,
+            providerId: inp.model!.providerId,
+            modelId: inp.model!.id,
+            sourceKey: src && "key" in src ? src.key : undefined,
+            sourceResultId: src && "resultId" in src ? src.resultId : undefined,
+            origin: src && "uploadId" in src && src.uploadId ? { kind: "upload", id: src.uploadId } : undefined,
+            linkedSource: !!src && "task" in src,
+            expand: d.op === "outpaint" ? (d.expand ?? DEFAULT_EXPAND) : undefined,
+            scale: d.op === "upscale" ? (d.scale ?? 2) : undefined,
+            userPrompt: inp.text || undefined,
+            count: d.count,
+          },
+          lookup.models,
+        );
+      } catch (err) {
+        if (err instanceof AppError) throw new CanvasRunError(`${label(job, nodeId)}：${err.message}`, nodeId);
+        throw err;
+      }
+      return finish(spec, nodeId, inp.sig, src ? [src] : []);
+    }
   });
 }
 
@@ -212,7 +249,7 @@ export async function runCanvas(
 
 function nodeLabel(nodes: GraphNode[], nodeId: string): string {
   const kind = nodes.find((n) => n.id === nodeId)?.type;
-  return `${NODE_META[kind === "video" ? "video" : "generate"].label}节点`;
+  return `${NODE_META[kind === "video" || kind === "edit" ? kind : "generate"].label}节点`;
 }
 
 /** 一次性入库（预扣额度），再补查一次 blocked 任务：上游可能恰好在提交过程中完成。 */

@@ -22,6 +22,7 @@ const BatchNewPage = page("BatchNewPage");
 const BatchPage = page("BatchPage");
 const CanvasListPage = page("CanvasListPage");
 const CanvasPage = page("CanvasPage");
+const EditPage = page("EditPage");
 const LayoutsPage = page("LayoutsPage");
 const LayoutPage = page("LayoutPage");
 const AdminPage = page("AdminPage");
@@ -44,6 +45,7 @@ const APP_ROUTES: Route[] = [
   route("/batch/:id", (p) => <BatchPage id={p.id!} />),
   route("/canvas", () => <CanvasListPage />),
   route("/canvas/:id", (p) => <CanvasPage id={p.id!} />),
+  route("/edit", () => <EditPage />),
   route("/layouts", () => <LayoutsPage />),
   route("/layouts/:id", (p) => <LayoutPage id={p.id!} />),
   route("/admin", () => <AdminPage />),

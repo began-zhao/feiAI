@@ -184,7 +184,8 @@ async function main() {
     departments: depRows.map((d) => ({ id: d.id, name: d.name })),
     products: productRows,
     templates: templateRows,
-    models,
+    // 本机抠图要在服务器上跑模型，演示站不提供
+    models: models.filter((m) => m.providerId !== "local"),
     admin: {
       channels: channels.map((c) => ({
         id: c.id,

@@ -2,7 +2,8 @@
  * 数据库行 → 前端视图的纯映射。服务端页面和演示站的模拟服务端共用，不访问数据库。
  */
 import type { AssetRow, BatchSummary, LayoutSummary, ModelOption, TaskWithResults, WorkflowSummary } from "@feiai/core";
-import { isGen, type GraphEdge, type GraphNode } from "@feiai/core/canvas-graph";
+import { isGen, nodeRatio, type GraphEdge, type GraphNode } from "@feiai/core/canvas-graph";
+import { EDIT_META } from "@feiai/core/edit-ops";
 import { SAMPLE_PRODUCT, fieldDefault, fieldId, instantiate, type WorkflowForm } from "@feiai/core/canvas-workflow";
 import { cellKeyOf, describeErrorCode, fileUrl, latestPerCell } from "@feiai/core/shared";
 import type { Batch, Product, Result, Template } from "@feiai/db";
@@ -41,6 +42,9 @@ export function toTaskView(t: TaskWithResults): TaskView {
     batchId: t.batchId,
     canvasId: t.canvasId,
     sig: t.input.sig ?? null,
+    edit: t.input.edit
+      ? { op: t.input.edit.op, sourceResultId: t.sourceResultId, scale: t.input.edit.scale ?? null, expand: t.input.edit.expand ?? null }
+      : null,
     createdAt: t.createdAt.toISOString(),
     results: t.results.flatMap(toResultView),
   };
@@ -63,7 +67,7 @@ export function toResultView(r: Result): ResultView[] {
   ];
 }
 
-const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", video: "商品视频" };
+const TOOL_LABEL: Record<string, string> = { scene: "场景图", white_bg: "白底图", free: "自由生成", video: "商品视频", edit: "图片编辑" };
 
 export function toBatchSummaryView(b: BatchSummary): BatchSummaryView {
   const summary =
@@ -182,8 +186,8 @@ export function buildBatchView(
         id: o.node,
         name: o.label,
         swatch: null,
-        ratio: gen?.data.ratio ?? "1:1",
-        count: gen?.data.count ?? 1,
+        ratio: gen ? nodeRatio(gen.id, g.nodes, g.edges) : "1:1",
+        count: !gen ? 1 : gen.type === "edit" && !EDIT_META[gen.data.op].multi ? 1 : gen.data.count,
         duration: gen?.type === "video" ? gen.data.duration : null,
       };
     });
@@ -242,5 +246,6 @@ export function toModelView(m: ModelOption): ModelView {
     tools: m.tools,
     creditsPerImage: m.creditsPerImage,
     supportsReference: m.supportsReference,
+    editOps: m.editOps ?? [],
   };
 }

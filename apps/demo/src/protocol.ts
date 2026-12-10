@@ -17,6 +17,8 @@ import type {
   AssetView,
   BatchDetailView,
   BatchSummaryView,
+  EditHistoryView,
+  EditImageView,
   LayoutSummaryView,
   ModelView,
   ProductView,
@@ -56,6 +58,14 @@ export interface PageData {
     models: ModelView[];
     presets: ExportPreset[];
     workflow: { id: string; name: string; description: string; version: number; form: WorkflowForm; graph: CanvasGraph } | null;
+  };
+  edit: {
+    src: string;
+    source: EditImageView | null;
+    missing: boolean;
+    history: EditHistoryView | null;
+    models: ModelView[];
+    recent: { id: string; url: string; width: number; height: number }[];
   };
   layouts: { layouts: LayoutSummaryView[] };
   layout: {

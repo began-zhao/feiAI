@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   index,
   integer,
@@ -19,8 +20,8 @@ export const userRole = pgEnum("user_role", ["admin", "member"]);
 /** blocked：画布里等上游节点出图，上游成功后转为 queued，失败则跟着失败并退额度。 */
 export const taskStatus = pgEnum("task_status", ["blocked", "queued", "running", "succeeded", "failed", "canceled"]);
 export const creditReason = pgEnum("credit_reason", ["grant", "reserve", "refund", "adjust"]);
-/** 工作台里的工具，对应左侧工具格。 */
-export const toolKind = pgEnum("tool_kind", ["scene", "white_bg", "model", "video", "copy", "free"]);
+/** 工作台里的工具，对应左侧工具格。edit：图片编辑（消除、重绘、扩图、放大……），具体操作在 input.edit.op。 */
+export const toolKind = pgEnum("tool_kind", ["scene", "white_bg", "model", "video", "copy", "free", "edit"]);
 export const resultType = pgEnum("result_type", ["image", "video", "text"]);
 /**
  * 商品透明图的状态。none：没有图或没开自动抠图；pending / running：排队、处理中（worker 用本地模型抠图）；
@@ -311,6 +312,27 @@ export type TaskInput = {
   refPlan?: TaskRefSlot[];
   /** 画布任务的输入签名（见 @feiai/core/canvas-graph 的 taskSignature），用来判断结果是否过期 */
   sig?: string;
+  /** 图片编辑任务的参数 */
+  edit?: TaskEdit;
+};
+
+/** 图片编辑的操作。见 @feiai/core 的 edit/ops.ts。 */
+export type EditOp = "cutout" | "erase" | "inpaint" | "outpaint" | "upscale" | "instruct" | "remove_text";
+
+/** 编辑任务的参数。原图是 referenceImageKeys 的第一张。 */
+export type TaskEdit = {
+  op: EditOp;
+  /** 蒙版（灰度 PNG，白色是要改的区域），消除和局部重绘用 */
+  maskKey?: string;
+  /** 扩图：四边各向外扩多少（相对原图宽 / 高的比例，0～1） */
+  expand?: { top: number; bottom: number; left: number; right: number };
+  /** 高清放大的倍数 */
+  scale?: number;
+  /** 原图不是作品库里的结果时，记下它是哪张上传图 / 哪个商品的图（编辑记录里显示、继续编辑用） */
+  origin?: { kind: "upload" | "product"; id: string; image?: "original" | "cutout" };
+  /** 原图的尺寸（提交时读出来的，用于显示）。画布里原图来自还没出图的上游时为空，执行时以实际的图为准 */
+  width?: number;
+  height?: number;
 };
 
 export type TaskRefSlot =
@@ -329,6 +351,8 @@ export const tasks = pgTable(
     batchId: uuid("batch_id").references(() => batches.id, { onDelete: "cascade" }),
     /** 从画布发起的任务。删除画布时保留任务和结果（作品库里还能找到）。 */
     canvasId: uuid("canvas_id").references(() => canvases.id, { onDelete: "set null" }),
+    /** 图片编辑：在哪张结果上编辑的（编辑记录按它串起来）。原图是上传的图或商品图时为空。 */
+    sourceResultId: uuid("source_result_id").references((): AnyPgColumn => results.id, { onDelete: "set null" }),
     /** 越小越先执行。工作台单次生成为 0，批量为 10，避免批量任务堵住交互。 */
     priority: integer("priority").notNull().default(0),
     input: jsonb("input").$type<TaskInput>().notNull(),
@@ -352,6 +376,7 @@ export const tasks = pgTable(
     index("tasks_batch_idx").on(t.batchId),
     index("tasks_canvas_idx").on(t.canvasId, t.createdAt),
     index("tasks_user_idx").on(t.userId, t.createdAt),
+    index("tasks_source_idx").on(t.sourceResultId).where(sql`${t.sourceResultId} is not null`),
   ],
 );
 

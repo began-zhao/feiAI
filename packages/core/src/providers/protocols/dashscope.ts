@@ -1,9 +1,18 @@
 import { ProviderError } from "../errors";
-import { classify, loadVideo, requestJson, toDataUrl } from "../http";
-import type { ChannelConfig, GenerateImageRequest, Protocol, SubmitOutcome } from "../types";
+import { editPrompt } from "../../edit/ops";
+import { classify, loadImage, loadVideo, requestJson, toDataUrl } from "../http";
+import type { ChannelConfig, EditRequest, GenerateImageRequest, GeneratedFile, Protocol, SubmitOutcome } from "../types";
 
 /**
- * 阿里云百炼（DashScope）· 通义万相图生视频（基于首帧）。
+ * 阿里云百炼（DashScope）。
+ *
+ * 图片编辑 · 万相通用图像编辑（wanx2.1-imageedit）：
+ * POST {base}/services/aigc/image2image/image-synthesis（异步），input.function 选功能：
+ * description_edit_with_mask（消除、局部重绘，mask 白色是要改的区域，和原图同尺寸）、expand（扩图，四边 1～2 倍）、
+ * super_resolution（高清放大 upscale_factor 1～4）、description_edit（指令编辑）、remove_watermark（去文字水印）。
+ * 图片以 data URL 传入，边长 512～4096，10MB 以内（worker 已经缩放好）。结果链接 24 小时内有效，完成后立即转存。
+ *
+ * 图生视频 · 通义万相（基于首帧）。
  * POST {base}/services/aigc/video-generation/video-synthesis（请求头 X-DashScope-Async: enable）创建任务，
  * GET {base}/tasks/{task_id} 查询，video_url 24 小时内有效，完成后立即转存。
  *
@@ -21,15 +30,90 @@ function base(cfg: ChannelConfig): string {
 const isLegacy = (model: string) => /^wanx?2\.[0-6](?!\d)/i.test(model);
 
 interface DashTask {
-  output?: { task_id?: string; task_status?: string; video_url?: string; code?: string; message?: string };
+  output?: {
+    task_id?: string;
+    task_status?: string;
+    video_url?: string;
+    code?: string;
+    message?: string;
+    results?: { url?: string; code?: string; message?: string }[];
+  };
 }
 
 /** 一次生成几条就建几个任务，id 用逗号拼起来。 */
 const SEP = ",";
 
+/** 图片编辑任务的 id 前缀，轮询时据此区分 */
+const IMAGE_PREFIX = "img:";
+
+const FUNCTIONS: Partial<Record<EditRequest["op"], string>> = {
+  erase: "description_edit_with_mask",
+  inpaint: "description_edit_with_mask",
+  outpaint: "expand",
+  upscale: "super_resolution",
+  instruct: "description_edit",
+  remove_text: "remove_watermark",
+};
+
+async function submitEdit(cfg: ChannelConfig, req: GenerateImageRequest, edit: EditRequest): Promise<SubmitOutcome> {
+  const fn = FUNCTIONS[edit.op];
+  if (!fn) throw new ProviderError("invalid_request", "百炼不支持这个编辑操作");
+  const scale = (v: number | undefined) => Math.min(2, Math.max(1, 1 + (v ?? 0)));
+  const parameters: Record<string, unknown> = {
+    n: edit.op === "upscale" ? 1 : req.count,
+    watermark: cfg.watermark ?? false,
+    ...(req.seed !== undefined ? { seed: req.seed % 2147483647 } : {}),
+  };
+  if (edit.op === "outpaint") {
+    const e = edit.expand ?? { top: 0, bottom: 0, left: 0, right: 0 };
+    Object.assign(parameters, { top_scale: scale(e.top), bottom_scale: scale(e.bottom), left_scale: scale(e.left), right_scale: scale(e.right) });
+  }
+  if (edit.op === "upscale") parameters.upscale_factor = Math.min(4, Math.max(1, edit.scale ?? 2));
+  const body = await requestJson<DashTask>(`${base(cfg)}/services/aigc/image2image/image-synthesis`, {
+    apiKey: cfg.apiKey,
+    headers: { "X-DashScope-Async": "enable" },
+    json: {
+      model: req.model,
+      input: {
+        function: fn,
+        // 百炼要求每个功能都带 prompt（最长 800 字）
+        prompt: (req.prompt || editPrompt(edit.op, "")).slice(0, 800),
+        base_image_url: toDataUrl(edit.image),
+        ...(edit.mask ? { mask_image_url: toDataUrl({ data: edit.mask, mime: "image/png" }) } : {}),
+      },
+      parameters,
+    },
+    timeoutMs: 60_000,
+  });
+  const id = body.output?.task_id;
+  if (!id) throw new ProviderError("upstream", "百炼没有返回任务 id");
+  return { kind: "pending", providerTaskId: IMAGE_PREFIX + id, pollAfterMs: 5000 };
+}
+
+async function pollEdit(cfg: ChannelConfig, providerTaskId: string): Promise<SubmitOutcome> {
+  const t = await requestJson<DashTask>(`${base(cfg)}/tasks/${encodeURIComponent(providerTaskId.slice(IMAGE_PREFIX.length))}`, {
+    apiKey: cfg.apiKey,
+    timeoutMs: 30_000,
+  });
+  const st = t.output?.task_status;
+  if (st === "FAILED" || st === "CANCELED" || st === "UNKNOWN") {
+    throw classify(400, t.output?.message || (st === "UNKNOWN" ? "百炼任务已过期或不存在" : "百炼任务失败"), t.output?.code ?? "");
+  }
+  if (st !== "SUCCEEDED") return { kind: "pending", providerTaskId, pollAfterMs: 3000 };
+  const ok = (t.output?.results ?? []).filter((r) => r.url);
+  if (ok.length === 0) {
+    const bad = t.output?.results?.find((r) => r.code);
+    throw classify(400, bad?.message || "百炼没有返回图片", bad?.code ?? "");
+  }
+  const files: GeneratedFile[] = [];
+  for (const r of ok) files.push(await loadImage({ url: r.url }));
+  return { kind: "done", files };
+}
+
 async function submit(cfg: ChannelConfig, req: GenerateImageRequest): Promise<SubmitOutcome> {
+  if (req.edit) return submitEdit(cfg, req, req.edit);
   const frame = req.references[0];
-  if (!req.video || !frame) throw new ProviderError("invalid_request", "这个渠道只支持图生视频，需要首帧图片");
+  if (!req.video || !frame) throw new ProviderError("invalid_request", "这个渠道支持图生视频（需要首帧图片）和万相图像编辑，不能直接出图");
   const url = toDataUrl(frame);
   const legacy = isLegacy(req.model);
   const one = async (i: number) => {
@@ -58,6 +142,7 @@ async function submit(cfg: ChannelConfig, req: GenerateImageRequest): Promise<Su
 }
 
 async function poll(cfg: ChannelConfig, providerTaskId: string): Promise<SubmitOutcome> {
+  if (providerTaskId.startsWith(IMAGE_PREFIX)) return pollEdit(cfg, providerTaskId);
   const tasks = await Promise.all(
     providerTaskId.split(SEP).map((id) => requestJson<DashTask>(`${base(cfg)}/tasks/${encodeURIComponent(id)}`, { apiKey: cfg.apiKey, timeoutMs: 30_000 })),
   );
@@ -76,10 +161,10 @@ async function poll(cfg: ChannelConfig, providerTaskId: string): Promise<SubmitO
 
 export const dashscopeProtocol: Protocol = {
   id: "dashscope",
-  name: "阿里云百炼（通义万相视频）",
-  media: ["video"],
+  name: "阿里云百炼（通义万相）",
+  media: ["image", "video"],
   defaultBaseUrl: "https://dashscope.aliyuncs.com/api/v1",
-  hint: "通义万相图生视频（基于首帧）。模型名如 wan2.7-i2v-2026-04-25、wan2.6-i2v、wan2.5-i2v-preview、wan2.2-i2v-flash。地址、Key 和模型要在同一地域；新加坡地域用 https://dashscope-intl.aliyuncs.com/api/v1。",
+  hint: "通义万相图生视频（基于首帧），模型名如 wan2.7-i2v-2026-04-25、wan2.6-i2v、wan2.2-i2v-flash（勾选「商品视频」）；万相图像编辑 wanx2.1-imageedit（只勾选「图片编辑」，支持消除、局部重绘、扩图、高清放大、去文字）。地址、Key 和模型要在同一地域（图像编辑只有北京地域）；新加坡地域用 https://dashscope-intl.aliyuncs.com/api/v1。",
   submit,
   poll: (cfg, id) => poll(cfg, id),
 };
