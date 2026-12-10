@@ -2,7 +2,48 @@
  * 公共夹具：收集页面报错（测试结束时必须为空），以及在页面里调用模拟接口的工具函数。
  * 接口请求要从页面里发出，才会经过 Service Worker。
  */
+import { deflateSync } from "node:zlib";
 import { test as base, expect, type Page } from "@playwright/test";
+
+/**
+ * 在 Node 里生成一张 PNG（不依赖图片库）：纯色背景上一个色块。
+ * transparent 为 true 时背景透明（用来当手动上传的透明图）。
+ */
+export function pngBytes(w = 64, h = 64, opts: { color?: [number, number, number]; transparent?: boolean } = {}): Buffer {
+  const [r, g, b] = opts.color ?? [200, 60, 60];
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    raw[y * (w * 4 + 1)] = 0;
+    for (let x = 0; x < w; x++) {
+      const inside = x > w / 4 && x < (w * 3) / 4 && y > h / 4 && y < (h * 3) / 4;
+      const o = y * (w * 4 + 1) + 1 + x * 4;
+      raw.set(inside ? [r, g, b, 255] : opts.transparent ? [0, 0, 0, 0] : [245, 242, 235, 255], o);
+    }
+  }
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of buf) c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
 
 export interface ApiResult<T = any> {
   status: number;

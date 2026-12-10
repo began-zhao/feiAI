@@ -1,5 +1,6 @@
 "use client";
 
+import { TemplateSwatch } from "@/components/template-swatch";
 import { MAX_COUNT, RATIOS, VIDEO_DURATIONS, resolveInputs, type GraphEdge, type GraphNode, type Lookups, type Ratio } from "@feiai/core/canvas-graph";
 import { fieldDefault, fieldId, planWorkflow, type FieldValues, type WorkflowForm, type WorkflowPlan } from "@feiai/core/canvas-workflow";
 import Link from "next/link";
@@ -210,7 +211,7 @@ function FieldControl({
       // 只能换成同类型的模板（白底换白底、场景换场景），流程的含义不变
       const original = fieldDefault(graph, field);
       const tool = templates.find((t) => t.id === original)?.tool;
-      const options = templates.filter((t) => !tool || t.tool === tool);
+      const options = templates.filter((t) => (!tool || t.tool === tool) && (!t.archived || t.id === value || t.id === original));
       return (
         <div>
           <div className={label}>{field.label}</div>
@@ -228,7 +229,7 @@ function FieldControl({
                     on ? "border-accent bg-accent-soft text-fg" : "border-border text-fg-2 hover:text-fg"
                   }`}
                 >
-                  <span className="size-5 rounded-[5px]" style={{ background: `linear-gradient(135deg, ${t.swatch[0]}, ${t.swatch[1]})` }} />
+                  <TemplateSwatch template={t} className="size-5 rounded-[5px]" />
                   {t.name}
                 </button>
               );

@@ -26,7 +26,16 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+
+      # 抠图单元测试用真实的 u2netp 模型（4.6 MB）跑一次推理，模型文件按版本缓存
+      - uses: actions/cache@v6
+        with:
+          path: data/models
+          key: cutout-models-${{ hashFiles('packages/cutout/src/models.ts') }}
+      - run: pnpm --filter @feiai/cutout model:download u2netp
       - run: pnpm test
+        env:
+          CUTOUT_TEST_MODEL: ${{ github.workspace }}/data/models/u2netp.onnx
       - run: pnpm build
       - run: pnpm demo:build
 

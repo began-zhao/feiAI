@@ -47,6 +47,11 @@ export interface ProductView {
   /** 透明图，没有时是原图 */
   imageUrl: string | null;
   originalUrl: string | null;
+  cutoutUrl: string | null;
+  cutoutStatus: "none" | "pending" | "running" | "done" | "failed" | "manual";
+  cutoutError: string | null;
+  /** 归档的商品只在已经引用它的地方显示（画布节点、排版示例），选择器里不再列出 */
+  archived: boolean;
 }
 
 export interface TemplateView {
@@ -54,6 +59,26 @@ export interface TemplateView {
   tool: string;
   name: string;
   swatch: [string, string];
+  coverUrl: string | null;
+  archived: boolean;
+}
+
+/** 模板管理页的一行 */
+export interface TemplateRowView extends TemplateView {
+  prompt: string;
+  author: string | null;
+  canEdit: boolean;
+  updatedAt: string;
+}
+
+export interface ProductStatsView {
+  active: number;
+  archived: number;
+  noImage: number;
+  cutoutFailed: number;
+  cutoutActive: number;
+  cutoutMissing: number;
+  categories: { name: string; count: number }[];
 }
 
 export interface ModelView {

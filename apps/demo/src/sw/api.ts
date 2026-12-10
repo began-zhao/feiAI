@@ -15,6 +15,12 @@ import {
   createMemberSchema,
   createProductSchema,
   createTaskSchema,
+  createTemplateSchema,
+  importItemsSchema,
+  productLookupSchema,
+  productQuerySchema,
+  updateProductSchema,
+  updateTemplateSchema,
   createWorkflowBatchSchema,
   exportAssetsSchema,
   exportOptionsSchema,
@@ -26,14 +32,14 @@ import {
   updateLayoutSchema,
   updateMemberSchema,
 } from "@feiai/core/validation";
-import { toAssetView, toBatchSummaryView, toLayoutSummaryView, toProductView } from "@/lib/view-model";
-import type { Product } from "@feiai/db";
+import { toAssetView, toBatchSummaryView, toLayoutSummaryView, toProductView, toTemplateRowView, toTemplateView } from "@/lib/view-model";
 import { z } from "zod";
 import type { DemoUser } from "./dataset";
 import { exportZip } from "./export";
 import { saveImage, serveFile, serveFont } from "./files";
 import { HttpError, handleError, json } from "./http";
 import { layoutPreview } from "./layout";
+import * as C from "./catalog";
 import * as L from "./logic";
 import { loadPage } from "./pages";
 import { advance, me, tasksWhere } from "./sim";
@@ -56,6 +62,7 @@ async function bodyText(req: Request): Promise<string> {
   return text;
 }
 
+const DEMO_CUTOUT = "演示站不运行自动抠图（需要在服务器上跑抠图模型），可以手动上传透明图。";
 const DEMO_ONLY = "演示站不会连接真实的模型服务，模型渠道只能查看。部署自己的 feiAI 后，在这里填写 API Key 接入模型。";
 
 // ---------------------------------------------------------------- 演示站自己的接口
@@ -114,9 +121,25 @@ on("PATCH", "/api/results/:id", async ({ req, params, s }) => {
 
 // ---------------------------------------------------------------- 商品、上传、作品库
 
-on("GET", "/api/products", ({ s }) =>
-  json({ products: [...s.data.products].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).map(toProductView) }),
-);
+on("GET", "/api/products", ({ url, s }) => {
+  const page = C.listProducts(s, productQuerySchema.parse(Object.fromEntries(url.searchParams)));
+  return json({ products: page.items.map(toProductView), next: page.next });
+});
+
+const splitPoints = (v: FormDataEntryValue | null) =>
+  (typeof v === "string" ? v : "")
+    .split(/[,，、;；\n]/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+const formFile = (form: FormData, key: string) => {
+  const v = form.get(key);
+  return v instanceof Blob && v.size > 0 ? v : undefined;
+};
+const needFile = (form: FormData, key: string) => {
+  const f = formFile(form, key);
+  if (!f) throw new HttpError(400, "请选择图片");
+  return f;
+};
 
 on("POST", "/api/products", async ({ req, s }) => {
   const form = await req.formData();
@@ -128,31 +151,79 @@ on("POST", "/api/products", async ({ req, s }) => {
     sku: str("sku"),
     name: str("name"),
     category: str("category") || undefined,
-    sellingPoints: (str("sellingPoints") ?? "")
-      .split(/[,，、\n]/)
-      .map((x) => x.trim())
-      .filter(Boolean),
+    sellingPoints: splitPoints(form.get("sellingPoints")),
   });
-  if (s.data.products.some((p) => p.sku === body.sku)) return json({ error: `SKU ${body.sku} 已存在` }, 409);
-  const image = form.get("image");
-  const pid = crypto.randomUUID();
-  const saved = image instanceof Blob && image.size > 0 ? await saveImage(image, (ext) => `products/${pid}/original.${ext}`) : null;
-  const now = new Date();
-  const product: Product = {
-    id: pid,
-    sku: body.sku,
-    name: body.name,
-    category: body.category ?? null,
-    sellingPoints: body.sellingPoints,
-    originalImageKey: saved?.key ?? null,
-    cutoutImageKey: null,
-    createdBy: s.data.meId,
-    createdAt: now,
-    updatedAt: now,
-  };
-  s.data.products.push(product);
+  const product = await C.createProduct(s, body, formFile(form, "image"));
   return json({ product: toProductView(product) }, 201);
 });
+
+on("POST", "/api/products/lookup", async ({ req, s }) => {
+  const { skus } = productLookupSchema.parse(await req.json());
+  return json({ products: C.lookupProducts(s, skus) });
+});
+
+on("POST", "/api/products/import", async ({ req, s }) => {
+  const form = await req.formData();
+  let raw: unknown;
+  try {
+    raw = JSON.parse(String(form.get("items") ?? ""));
+  } catch {
+    throw new HttpError(400, "items 不是有效的 JSON");
+  }
+  const items = importItemsSchema.parse(raw);
+  const files = new Map<string, Blob>();
+  for (const it of items) {
+    const f = it.image ? formFile(form, it.image) : undefined;
+    if (it.image && f) files.set(it.image, f);
+  }
+  return json({ results: await C.importProducts(s, items, files) });
+});
+
+on("POST", "/api/products/cutout", () => json({ error: DEMO_CUTOUT }, 400));
+
+on("GET", "/api/products/:id", ({ params, s }) => json({ product: toProductView(C.getProduct(s, id(params[0]))) }));
+
+on("PATCH", "/api/products/:id", async ({ req, params, s }) => {
+  const patch = updateProductSchema.parse(await req.json());
+  return json({ product: toProductView(C.updateProduct(s, id(params[0]), patch)) });
+});
+
+on("PUT", "/api/products/:id/image", async ({ req, params, s }) => {
+  const p = await C.setProductImage(s, id(params[0]), needFile(await req.formData(), "image"));
+  return json({ product: toProductView(p) });
+});
+
+on("POST", "/api/products/:id/cutout", () => json({ error: DEMO_CUTOUT }, 400));
+
+on("PUT", "/api/products/:id/cutout", async ({ req, params, s }) => {
+  const p = await C.setProductCutout(s, id(params[0]), needFile(await req.formData(), "image"));
+  return json({ product: toProductView(p) });
+});
+
+on("DELETE", "/api/products/:id/cutout", ({ params, s }) => json({ product: toProductView(C.clearProductCutout(s, id(params[0]))) }));
+
+// ---------------------------------------------------------------- 模板
+
+on("GET", "/api/templates", ({ s }) => json({ templates: C.listTemplates(s, me(s)).map(toTemplateRowView) }));
+
+on("POST", "/api/templates", async ({ req, s }) => {
+  const t = C.createTemplate(s, me(s), createTemplateSchema.parse(await req.json()));
+  return json({ template: toTemplateView(t) }, 201);
+});
+
+on("PATCH", "/api/templates/:id", async ({ req, params, s }) => {
+  const t = C.updateTemplate(s, me(s), id(params[0]), updateTemplateSchema.parse(await req.json()));
+  return json({ template: toTemplateView(t) });
+});
+
+on("PUT", "/api/templates/:id/cover", async ({ req, params, s }) => {
+  const t = await C.setTemplateCover(s, me(s), id(params[0]), needFile(await req.formData(), "image"));
+  return json({ template: toTemplateView(t) });
+});
+
+on("DELETE", "/api/templates/:id/cover", ({ params, s }) => json({ template: toTemplateView(C.clearTemplateCover(s, me(s), id(params[0]))) }));
+
+on("POST", "/api/templates/:id/duplicate", ({ params, s }) => json({ template: toTemplateView(C.duplicateTemplate(s, me(s), id(params[0]))) }, 201));
 
 on("POST", "/api/uploads", async ({ req, s }) => {
   const file = (await req.formData()).get("file");

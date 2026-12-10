@@ -365,6 +365,15 @@ export function forkWorkflow(s: DemoState, id: string): Canvas {
 
 // ---------------------------------------------------------------- 批量
 
+/** 批量只能选没归档的商品（和服务端一致） */
+function assertActiveProducts(s: DemoState, productIds: string[]) {
+  for (const id of productIds) {
+    const p = s.data.products.find((x) => x.id === id);
+    if (!p) throw new AppError("not_found", "有商品不存在或已被删除");
+    if (p.archivedAt) throw new AppError("invalid", `商品 ${p.sku} 已归档，恢复后才能用于批量生产`);
+  }
+}
+
 export function createBatch(
   s: DemoState,
   args: {
@@ -384,6 +393,7 @@ export function createBatch(
   const images = productIds.length * templateIds.length * args.countPerItem;
   if (images === 0) throw new AppError("invalid", "请至少选择一个商品和一个模板");
   if (images > MAX_BATCH_IMAGES) throw new AppError("invalid", `单个批次最多 ${MAX_BATCH_IMAGES} 张，当前选择会生成 ${images} 张`);
+  assertActiveProducts(s, productIds);
   const lk = lookup(s);
   const specs = productIds.flatMap((productId) =>
     templateIds.map((templateId) =>
@@ -437,7 +447,7 @@ export function createWorkflowBatch(s: DemoState, args: { name: string; workflow
   } catch (err) {
     throw new AppError("invalid", (err as Error).message);
   }
-  if (!productIds.every((id) => s.data.products.some((p) => p.id === id))) throw new AppError("not_found", "有商品不存在或已被删除");
+  assertActiveProducts(s, productIds);
 
   const graph = graphOf(wf);
   const lk = graphLookups(s);

@@ -1,5 +1,6 @@
 "use client";
 
+import { TemplateSwatch } from "@/components/template-swatch";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -61,7 +62,7 @@ export function NewBatchForm(props: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const toolTemplates = props.templates.filter((t) => t.tool === tool);
+  const toolTemplates = props.templates.filter((t) => t.tool === tool && !t.archived);
   const toolModels = props.models.filter((m) => m.tools.includes(tool));
   const model = toolModels.find((m) => `${m.providerId}::${m.id}` === modelKey) ?? toolModels[0];
 
@@ -266,7 +267,7 @@ export function NewBatchForm(props: {
                         on ? "border-accent bg-accent-soft text-fg" : "border-border text-fg-2 hover:text-fg"
                       }`}
                     >
-                      <span className="size-5 rounded-[5px]" style={{ background: `linear-gradient(135deg, ${t.swatch[0]}, ${t.swatch[1]})` }} />
+                      <TemplateSwatch template={t} className="size-5 rounded-[5px]" />
                       {t.name}
                     </button>
                   );

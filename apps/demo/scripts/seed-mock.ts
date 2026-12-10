@@ -69,9 +69,18 @@ for (const p of ps) {
   const cutoutImageKey = `products/${p.id}/cutout.png`;
   await storage.put(originalImageKey, await sharp(Buffer.from(svg(true))).jpeg({ quality: 90 }).toBuffer(), "image/jpeg");
   await storage.put(cutoutImageKey, await sharp(Buffer.from(svg(false))).png().toBuffer(), "image/png");
-  await db.update(products).set({ originalImageKey, cutoutImageKey }).where(eq(products.id, p.id));
+  await db.update(products).set({ originalImageKey, cutoutImageKey, cutoutStatus: "done" }).where(eq(products.id, p.id));
 }
 const bySku = (sku: string) => ps.find((p) => p.sku === sku)!;
+
+// 商品库的其他状态：待拍摄（没有图）、已归档
+await db
+  .insert(products)
+  .values([
+    { sku: "DEMO-5001", name: "玻璃冷萃壶 1L（待拍摄）", category: "杯壶", sellingPoints: ["高硼硅玻璃", "不锈钢滤网"], createdBy: admin.id },
+    { sku: "DEMO-0901", name: "旧款保温杯 400ml", category: "杯壶", sellingPoints: ["已停产"], createdBy: admin.id, archivedAt: new Date() },
+  ])
+  .onConflictDoNothing();
 
 const tpl = await db.select().from(templates);
 const T = (name: string) => {
@@ -115,6 +124,8 @@ for (const aspectRatio of ["1:1", "3:4"] as const) {
 
 // 另一个成员：作品库「团队」里能看到
 const { user: member } = await core.createMember({ email: "zhou@demo.feiai", name: "周舟（演示）", role: "member", initialCredits: 5000, actorId: admin.id });
+// 成员自己建的场景模板（模板页显示作者；管理员也能改）
+await core.createTemplate(member, { tool: "scene", name: "大理石台面", prompt: "白色大理石台面，侧面窗光，背景是虚化的浅灰墙面，高级简约", swatch: ["#ECEAE6", "#9C9A96"] });
 for (const sku of ["DEMO-2001", "DEMO-3001"]) {
   await core.createTask({ userId: member.id, ...use("scene"), productId: bySku(sku).id, templateId: T("户外露营").id, aspectRatio: "1:1", count: 2 });
   count++;

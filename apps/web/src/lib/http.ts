@@ -22,7 +22,7 @@ export function handleError(err: unknown) {
   if (err instanceof ZodError) return jsonError(err.issues[0]?.message ?? "参数错误", 400);
   if (err instanceof CanvasRunError) return NextResponse.json({ error: err.message, nodeId: err.nodeId }, { status: 400 });
   if (err instanceof AppError) {
-    const status = err.code === "insufficient_credits" ? 402 : err.code === "not_found" ? 404 : 400;
+    const status = err.code === "insufficient_credits" ? 402 : err.code === "not_found" ? 404 : err.code === "conflict" ? 409 : 400;
     return jsonError(err.message, status);
   }
   if (err instanceof SyntaxError) return jsonError("请求格式不对", 400);

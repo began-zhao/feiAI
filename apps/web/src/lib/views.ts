@@ -11,6 +11,7 @@ export {
   toProductView,
   toResultView,
   toTaskView,
+  toTemplateRowView,
   toTemplateView,
   toWorkflowView,
 } from "./view-model";

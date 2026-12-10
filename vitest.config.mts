@@ -36,7 +36,7 @@ export default defineConfig({
       {
         test: {
           name: "integration",
-          include: ["packages/core/test/integration/**/*.test.ts"],
+          include: ["packages/*/test/integration/**/*.test.ts"],
           environment: "node",
           globalSetup: ["packages/core/test/integration/global-setup.ts"],
           setupFiles: ["packages/core/test/integration/setup.ts"],

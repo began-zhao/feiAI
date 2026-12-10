@@ -5,3 +5,5 @@ allowBuilds:
   esbuild: true
   # sharp 使用预编译的二进制包，不需要运行安装脚本从源码编译
   sharp: false
+  # 只用 CPU 推理；安装脚本是给 GPU 版下载 CUDA 组件的
+  onnxruntime-node: false

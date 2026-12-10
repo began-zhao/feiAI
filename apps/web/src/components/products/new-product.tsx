@@ -7,7 +7,7 @@ import { Icon } from "../icon";
 const inputCls =
   "h-[38px] w-full rounded-[10px] border border-border bg-card px-3 text-[13px] outline-none placeholder:text-fg-3 focus:border-accent";
 
-export function NewProductButton() {
+export function NewProductButton({ cutoutEnabled = false }: { cutoutEnabled?: boolean }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -81,7 +81,7 @@ export function NewProductButton() {
             </span>
             <span className="text-xs leading-relaxed text-fg-2">
               <span className="block text-[13px] text-fg">商品图</span>
-              PNG / JPG / WebP，10MB 以内。透明底图效果最好
+              PNG / JPG / WebP，10MB 以内。{cutoutEnabled ? "保存后会自动抠出透明图" : "透明底图效果最好"}
             </span>
             <input
               type="file"

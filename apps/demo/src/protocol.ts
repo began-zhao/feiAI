@@ -6,6 +6,8 @@
 import type { AdminData } from "@/components/admin/admin-screen";
 import type { AssetFilters } from "@/components/assets/asset-library";
 import type { ShellUser } from "@/components/app-shell";
+import type { ProductsData } from "@/components/products/products-screen";
+import type { TemplatesData } from "@/components/templates/templates-screen";
 import type { CanvasGraph } from "@feiai/db";
 import type { ExportPreset } from "@feiai/core/shared";
 import type { WorkflowForm } from "@feiai/core/canvas-workflow";
@@ -26,7 +28,8 @@ import type {
 export interface PageData {
   me: { user: ShellUser & { id: string }; dataset: { title: string; builtAt: string } };
   studio: { products: ProductView[]; templates: TemplateView[]; models: ModelView[]; initialTasks: TaskView[] };
-  products: { products: ProductView[] };
+  products: ProductsData;
+  templates: TemplatesData;
   assets: { filters: AssetFilters; initialItems: AssetView[]; initialNext: string | null; presets: ExportPreset[] };
   tasks: { tasks: TaskView[] };
   batches: { batches: BatchSummaryView[] };

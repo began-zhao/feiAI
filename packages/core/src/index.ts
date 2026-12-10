@@ -23,3 +23,5 @@ export * from "./layouts";
 export { fontData, isFontFile, serverFontStore } from "./layout-fonts";
 export * from "./video";
 export * from "./runner";
+export * from "./products";
+export * from "./templates";

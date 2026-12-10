@@ -56,7 +56,7 @@ export function LayoutEditor({ layout, products }: { layout: LayoutEditorData; p
   const [sample, setSample] = useState(() => {
     if (layout.sample.productId || !canEdit) return layout.sample;
     // 第一次打开：默认用第一个有图的商品做示例
-    const p = products.find((x) => x.originalUrl) ?? products[0];
+    const p = products.find((x) => x.originalUrl && !x.archived) ?? products.find((x) => !x.archived);
     return p ? { productId: p.id } : {};
   });
   const [mainUrl, setMainUrl] = useState<string | null>(layout.sampleMainUrl);
@@ -632,11 +632,14 @@ function DocProps({
           className="h-8 w-full rounded-lg border border-border bg-card px-2 text-xs text-fg outline-none focus:border-accent"
         >
           <option value="">内置示例数据</option>
-          {products.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.sku} · {p.name}
-            </option>
-          ))}
+          {products
+            .filter((p) => !p.archived || p.id === sample.productId)
+            .map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.sku} · {p.name}
+                {p.archived ? "（已归档）" : ""}
+              </option>
+            ))}
         </select>
         {product && (
           <>

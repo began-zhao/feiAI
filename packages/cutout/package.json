@@ -1,0 +1,25 @@
+{
+  "name": "@feiai/cutout",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "model:download": "tsx src/scripts/download-model.ts"
+  },
+  "dependencies": {
+    "@feiai/core": "workspace:*",
+    "@feiai/db": "workspace:*",
+    "onnxruntime-node": "1.31.1",
+    "sharp": "^0.34.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

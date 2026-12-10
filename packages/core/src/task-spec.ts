@@ -9,7 +9,7 @@ import { taskCost } from "./shared";
 
 export class AppError extends Error {
   constructor(
-    readonly code: "insufficient_credits" | "not_found" | "invalid",
+    readonly code: "insufficient_credits" | "not_found" | "invalid" | "conflict",
     message: string,
   ) {
     super(message);

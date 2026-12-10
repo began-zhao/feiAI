@@ -14,6 +14,10 @@ export function product(over: Partial<Product> = {}): Product {
     sellingPoints: ["316 不锈钢", "12 小时保温"],
     originalImageKey: "products/p1/original.jpg",
     cutoutImageKey: "products/p1/cutout.png",
+    cutoutStatus: "manual",
+    cutoutError: null,
+    cutoutLockedAt: null,
+    archivedAt: null,
     createdBy: null,
     createdAt: at,
     updatedAt: at,
@@ -30,7 +34,10 @@ export function template(over: Partial<Template> & { tool?: ToolKind } = {}): Te
     swatch: null,
     coverKey: null,
     sortOrder: 0,
+    createdBy: null,
+    archivedAt: null,
     createdAt: at,
+    updatedAt: at,
     ...over,
   };
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { TemplateSwatch } from "@/components/template-swatch";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { memo, useRef, useState } from "react";
 import { Icon, type IconName } from "../icon";
@@ -119,11 +120,14 @@ export const ProductNode = memo(function ProductNode({ id, data, selected }: Nod
         className={fieldCls}
       >
         <option value="">选择商品…</option>
-        {products.map((x) => (
-          <option key={x.id} value={x.id}>
-            {x.sku} · {x.name}
-          </option>
-        ))}
+        {products
+          .filter((x) => !x.archived || x.id === d.productId)
+          .map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.sku} · {x.name}
+              {x.archived ? "（已归档）" : ""}
+            </option>
+          ))}
       </select>
       {p && (
         <div className="flex gap-2.5">
@@ -159,10 +163,7 @@ export const TemplateNode = memo(function TemplateNode({ id, data, selected }: N
       status={t && <span className="text-[11px] text-fg-3">{TOOL_LABEL[t.tool as keyof typeof TOOL_LABEL] ?? t.tool}</span>}
     >
       <div className="flex items-center gap-2">
-        <span
-          className="size-8 shrink-0 rounded-lg border border-line"
-          style={{ background: t ? `linear-gradient(135deg, ${t.swatch[0]}, ${t.swatch[1]})` : undefined }}
-        />
+        {t ? <TemplateSwatch template={t} className="size-8 shrink-0 rounded-lg border border-line" /> : <span className="size-8 shrink-0 rounded-lg border border-line" />}
         <select
           aria-label="选择模板"
           value={d.templateId ?? ""}
@@ -173,10 +174,11 @@ export const TemplateNode = memo(function TemplateNode({ id, data, selected }: N
           {(["white_bg", "scene", "video"] as const).map((tool) => (
             <optgroup key={tool} label={tool === "video" ? "镜头（连到视频节点）" : TOOL_LABEL[tool]}>
               {templates
-                .filter((x) => x.tool === tool)
+                .filter((x) => x.tool === tool && (!x.archived || x.id === d.templateId))
                 .map((x) => (
                   <option key={x.id} value={x.id}>
                     {x.name}
+                    {x.archived ? "（已归档）" : ""}
                   </option>
                 ))}
             </optgroup>

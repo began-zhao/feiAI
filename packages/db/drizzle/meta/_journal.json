@@ -50,6 +50,13 @@
       "when": 1796796739459,
       "tag": "0006_video",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796866005646,
+      "tag": "0007_products_templates_mgmt",
+      "breakpoints": true
     }
   ]
 }

@@ -1,17 +1,11 @@
-import { listTasks } from "@feiai/core";
-import { asc, desc, getDb, products, templates } from "@feiai/db";
+import { activeProducts, activeTemplates, listTasks } from "@feiai/core";
 import { Studio } from "@/components/studio/studio";
 import { requireUser } from "@/lib/session";
 import { toProductView, toTaskView, toTemplateView, modelViews } from "@/lib/views";
 
 export default async function StudioPage() {
   const user = await requireUser();
-  const db = getDb();
-  const [productRows, templateRows, taskRows] = await Promise.all([
-    db.select().from(products).orderBy(desc(products.createdAt)),
-    db.select().from(templates).orderBy(asc(templates.sortOrder)),
-    listTasks(user.id, 30),
-  ]);
+  const [productRows, templateRows, taskRows] = await Promise.all([activeProducts(), activeTemplates(), listTasks(user.id, 30)]);
 
   return (
     <Studio
