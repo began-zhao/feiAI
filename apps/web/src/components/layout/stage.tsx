@@ -498,16 +498,16 @@ export function Stage({
         </div>
       </div>
 
-      <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-3">
-        <div className="pointer-events-auto min-w-0 rounded-lg border border-border bg-panel/90 px-2.5 py-1.5 text-[11.5px] text-fg-2 backdrop-blur">
+      <div className="pointer-events-none absolute inset-x-4 bottom-4 flex items-end justify-between gap-3">
+        <div className="glass-sm pointer-events-auto min-w-0 rounded-full px-3.5 py-1.5 text-[11.5px] text-fg-2">
           {label}
         </div>
-        <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-border bg-panel/90 p-0.5 backdrop-blur">
+        <div className="glass-sm pointer-events-auto flex items-center gap-0.5 rounded-full p-1">
           <button
             type="button"
             aria-label="缩小"
             onClick={() => zoomTo([...steps].reverse().find((s) => s < z - 0.001) ?? 0.1)}
-            className="grid size-7 place-items-center rounded-md text-fg-2 hover:bg-hover hover:text-fg"
+            className="grid size-7 place-items-center rounded-full text-fg-2 transition-colors hover:bg-hover hover:text-fg"
           >
             <span className="text-base leading-none">−</span>
           </button>
@@ -515,7 +515,7 @@ export function Stage({
             type="button"
             onClick={() => zoomTo(zoomMode === "fit" ? 1 : "fit")}
             title={zoomMode === "fit" ? "切换到 100%" : "适应窗口"}
-            className="h-7 min-w-[52px] rounded-md px-1 text-[11.5px] tabular-nums text-fg-2 hover:bg-hover hover:text-fg"
+            className="h-7 min-w-[48px] rounded-full px-1 text-[11.5px] tabular-nums text-fg-2 transition-colors hover:bg-hover hover:text-fg"
           >
             {Math.round(z * 100)}%
           </button>
@@ -523,7 +523,7 @@ export function Stage({
             type="button"
             aria-label="放大"
             onClick={() => zoomTo(steps.find((s) => s > z + 0.001) ?? 4)}
-            className="grid size-7 place-items-center rounded-md text-fg-2 hover:bg-hover hover:text-fg"
+            className="grid size-7 place-items-center rounded-full text-fg-2 transition-colors hover:bg-hover hover:text-fg"
           >
             <Icon name="plus" size={13} />
           </button>
@@ -532,7 +532,7 @@ export function Stage({
             aria-label="适应窗口"
             title="适应窗口"
             onClick={() => zoomTo("fit")}
-            className={`grid size-7 place-items-center rounded-md hover:bg-hover hover:text-fg ${zoomMode === "fit" ? "text-fg" : "text-fg-2"}`}
+            className={`grid size-7 place-items-center rounded-full transition-colors hover:bg-hover hover:text-fg ${zoomMode === "fit" ? "bg-pill-active text-fg" : "text-fg-2"}`}
           >
             <Icon name="fit" size={14} />
           </button>

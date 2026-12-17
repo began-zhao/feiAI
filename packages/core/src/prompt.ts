@@ -1,4 +1,4 @@
-import type { Product, Template, ToolKind } from "@feiai/db";
+import type { Product, Template, ToolKind, VideoMode } from "@feiai/db";
 
 const KEEP_PRODUCT =
   "保持商品本身的外形、颜色、材质、Logo 和印刷文字完全不变，不要改动商品，不要在画面中添加任何文字或水印。";
@@ -15,18 +15,24 @@ export function buildPrompt(args: {
   template?: Pick<Template, "prompt"> | null;
   product?: Pick<Product, "name" | "sellingPoints"> | null;
   userPrompt?: string;
+  videoMode?: VideoMode;
 }): string {
-  const { tool, template, product } = args;
+  const { tool, template, product, videoMode } = args;
   const userPrompt = args.userPrompt?.trim();
 
   if (tool === "free") return userPrompt ?? "";
 
-  // 图生视频：画面已经由首帧决定，提示词只描述运动（镜头模板 + 补充描述）
+  // 视频生成：文生视频没有首帧时不强制追加商品锁定后缀；图生视频保留商品一致性要求
   if (tool === "video") {
     const parts: string[] = [];
     if (template) parts.push(template.prompt);
-    if (product) parts.push(`画面中的商品是「${product.name}」`);
+    if (product && videoMode !== "text_to_video") parts.push(`画面中的商品是「${product.name}」`);
     if (userPrompt) parts.push(userPrompt);
+    if (videoMode === "text_to_video") {
+      if (parts.length === 0) return "";
+      parts.push("画面质感高级，镜头运动平稳流畅，不要出现多余文字或水印");
+      return parts.join("。").replace(/。。+/g, "。");
+    }
     parts.push(KEEP_PRODUCT_VIDEO);
     return parts.join("。").replace(/。。+/g, "。");
   }

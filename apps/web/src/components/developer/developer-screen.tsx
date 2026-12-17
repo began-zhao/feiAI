@@ -1,5 +1,9 @@
-import Link from "next/link";
+"use client";
+
+import { Plus } from "lucide-react";
+import { useState } from "react";
 import type { ApiTokenView } from "@/lib/types";
+import { ConsoleHeader } from "../admin/console-header";
 import { ApiDocs } from "./api-docs";
 import { McpGuide } from "./mcp-guide";
 import { TokenList } from "./token-list";
@@ -8,6 +12,9 @@ export type DeveloperTab = "tokens" | "docs" | "mcp";
 
 export interface DeveloperData {
   tab: DeveloperTab;
+  /** 管理员访问文档 / MCP 时共享完整的「管理与 API」顶栏；普通成员自动隐藏管理项 */
+  isAdmin?: boolean;
+  counts?: { channels?: number; members?: number };
   /** 对外的站点根地址 */
   origin: string;
   tokens: ApiTokenView[];
@@ -17,35 +24,52 @@ export interface DeveloperData {
   demo?: boolean;
 }
 
-const TABS: { id: DeveloperTab; label: string; href: string }[] = [
-  { id: "tokens", label: "Token", href: "/developer" },
-  { id: "docs", label: "接口文档", href: "/developer?tab=docs" },
-  { id: "mcp", label: "MCP 接入", href: "/developer?tab=mcp" },
-];
+/** 开发者接入（个人 Token / 开放接口文档 / MCP），与管理后台共享统一双行顶栏 */
+export function DeveloperScreen({ tab, isAdmin = false, counts, origin, tokens, spec, demo }: DeveloperData) {
+  const [createOpen, setCreateOpen] = useState(false);
 
-/** API 与 MCP：个人 Token、开放接口文档、AI 助手接入说明。 */
-export function DeveloperScreen({ tab, origin, tokens, spec, demo }: DeveloperData) {
-  const tabCls = (active: boolean) =>
-    `inline-flex h-8 items-center rounded-lg px-3 text-[13px] transition-colors duration-150 ${
-      active ? "bg-selected text-fg" : "text-fg-2 hover:bg-hover hover:text-fg"
-    }`;
+  const primaryAction =
+    tab === "tokens" ? (
+      <button
+        type="button"
+        onClick={() => setCreateOpen(true)}
+        className="inline-flex h-8 items-center gap-1.5 rounded-full bg-cta-bg px-3.5 text-xs font-semibold text-cta-fg transition-opacity hover:opacity-90"
+      >
+        <Plus className="size-3.5" strokeWidth={2.2} />
+        <span>新建 Token</span>
+      </button>
+    ) : null;
+
   return (
-    <main className="min-w-0 flex-1 px-7 py-6 max-sm:px-4">
-      <h1 className="text-[22px] font-semibold tracking-tight">API 与 MCP</h1>
-      <p className="mt-1 text-[13px] text-fg-3">用个人 Token 在脚本、自动化工具和 AI 助手里调用 feiAI。</p>
-      {demo && (
-        <p className="mt-3 rounded-xl border border-border bg-card px-3.5 py-2.5 text-[12.5px] text-fg-2">
-          演示站没有后端，Token 可以新建和吊销，但不能真的调用接口。部署自己的 feiAI 后即可使用。
-        </p>
-      )}
-      <nav aria-label="分区" className="mt-5 mb-6 flex gap-1 border-b border-line pb-3">
-        {TABS.map((t) => (
-          <Link key={t.id} href={t.href} className={tabCls(tab === t.id)} aria-current={tab === t.id ? "page" : undefined}>
-            {t.label}
-          </Link>
-        ))}
-      </nav>
-      {tab === "docs" && spec ? <ApiDocs spec={spec} origin={origin} /> : tab === "mcp" ? <McpGuide origin={origin} /> : <TokenList tokens={tokens} origin={origin} />}
+    <main className="flex min-h-full min-w-0 flex-1 flex-col bg-bg pb-20">
+      <ConsoleHeader
+        activeTab={tab}
+        isAdmin={isAdmin}
+        counts={counts}
+        subtitle="通过个人 Token 在脚本、自动化工作流与 AI 助手（MCP）中程序化调用 feiAI"
+        primaryAction={primaryAction}
+      />
+
+      <div className="flex-1 px-6 pt-5 md:px-10">
+        {demo && (
+          <p className="mb-5 rounded-2xl border border-border bg-panel px-4 py-3 text-xs text-fg-2">
+            演示环境支持体验 Token 创建与吊销流程，暂不对外暴露真实开放接口；私有部署后即可直接接入调用。
+          </p>
+        )}
+        {tab === "docs" && spec ? (
+          <ApiDocs spec={spec} origin={origin} />
+        ) : tab === "mcp" ? (
+          <McpGuide origin={origin} />
+        ) : (
+          <TokenList
+            tokens={tokens}
+            origin={origin}
+            hideCreateButton
+            createOpen={createOpen}
+            onCreateOpenChange={setCreateOpen}
+          />
+        )}
+      </div>
     </main>
   );
 }

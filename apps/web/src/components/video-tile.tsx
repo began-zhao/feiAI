@@ -82,7 +82,11 @@ export function VideoTile({
         </span>
       )}
       {durationMs ? (
-        <span className="pointer-events-none absolute bottom-2 left-2 rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium text-white tabular-nums">
+        <span
+          className={`pointer-events-none absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs tabular-nums transition-opacity duration-150 ${
+            playing ? "opacity-0" : "group-hover:opacity-0"
+          }`}
+        >
           {formatDuration(durationMs)}
         </span>
       ) : null}

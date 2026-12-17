@@ -31,7 +31,7 @@ import {
 } from "@feiai/core/canvas-workflow";
 import { defaultLayoutDoc, type LayoutDoc } from "@feiai/core/layout";
 import { batchColumns, cellKeyOf, fileUrl, latestPerCell } from "@feiai/core/shared";
-import { AppError, MAX_REFERENCES, buildEditSpec, buildSpec, type Lookup, type ReferenceRef, type TaskSpec, type TaskSpecArgs } from "@feiai/core/task-spec";
+import { AppError, MAX_REFERENCES, buildEditSpec, buildSpec, type Lookup, type ReferenceRef, type TaskSpec, type TaskSpecArgs, type VideoFrameRef } from "@feiai/core/task-spec";
 import type { Batch, BatchWorkflow, Canvas, CanvasGraph, Layout, LayoutSample, Task, TaskInput, TaskRefSlot, Workflow } from "@feiai/db";
 import { NodeError } from "./http";
 import { enqueueTasks, me, releaseBlocked, tasksWhere, type TaskWithResults } from "./sim";
@@ -55,27 +55,52 @@ export function lookup(s: DemoState): Lookup {
   };
 }
 
-/** 对应 resolveReferences：作品库的结果都能用，上传的图只能用自己的（trusted 时不限制）。 */
-export function resolveReferences(s: DemoState, refs: ReferenceRef[], trusted = false): Map<string, string> {
+/** 对应 resolveReferences：作品库的结果都能用，上传的图只能用自己的（trusted 时不限制），商品图直接取原图或抠图。 */
+export function resolveReferences(s: DemoState, refs: VideoFrameRef[], trusted = false): Map<string, string> {
   const meId = s.data.meId;
   const keys = new Map<string, string>();
   for (const r of refs) {
-    const key =
-      r.kind === "result"
-        ? s.data.results.find((x) => x.id === r.id)?.storageKey
-        : s.data.uploads.find((u) => u.id === r.id && (trusted || u.userId === meId))?.storageKey;
+    let key: string | null | undefined;
+    if (r.kind === "result") {
+      key = s.data.results.find((x) => x.id === r.id)?.storageKey;
+    } else if (r.kind === "upload") {
+      key = s.data.uploads.find((u) => u.id === r.id && (trusted || u.userId === meId))?.storageKey;
+    } else {
+      const prod = s.data.products.find((p) => p.id === r.id);
+      key = prod?.originalImageKey ?? prod?.cutoutImageKey;
+    }
     if (!key) throw new AppError("not_found", "参考图不存在或无权使用");
     keys.set(r.id, key);
   }
   return keys;
 }
 
-export function createTask(s: DemoState, args: TaskSpecArgs & { firstFrame?: ReferenceRef }): Task {
-  if (args.firstFrame) {
-    const keys = resolveReferences(s, [args.firstFrame]);
-    args = { ...args, referenceKeys: [keys.get(args.firstFrame.id)!] };
+export function createTask(
+  s: DemoState,
+  args: TaskSpecArgs & { firstFrame?: VideoFrameRef; lastFrame?: VideoFrameRef; references?: VideoFrameRef[] },
+): Task {
+  const { firstFrame, lastFrame, references, ...rest } = args;
+  let specArgs: TaskSpecArgs = rest;
+  const toResolve: VideoFrameRef[] = [];
+  if (specArgs.videoMode === "omni_ref" && references?.length) {
+    toResolve.push(...references);
+  } else {
+    if (firstFrame) toResolve.push(firstFrame);
+    if (lastFrame) toResolve.push(lastFrame);
   }
-  return enqueueTasks(s, [buildSpec(args, lookup(s))])[0]!;
+  if (toResolve.length) {
+    const keys = resolveReferences(s, toResolve);
+    if (specArgs.videoMode === "omni_ref" && references?.length) {
+      specArgs = { ...specArgs, referenceKeys: references.map((r) => keys.get(r.id)!) };
+    } else {
+      specArgs = {
+        ...specArgs,
+        ...(firstFrame ? { referenceKeys: [keys.get(firstFrame.id)!] } : {}),
+        ...(lastFrame ? { lastFrameKey: keys.get(lastFrame.id)! } : {}),
+      };
+    }
+  }
+  return enqueueTasks(s, [buildSpec(specArgs, lookup(s))])[0]!;
 }
 
 // ---------------------------------------------------------------- 画布编译（对应 canvas/run.ts）

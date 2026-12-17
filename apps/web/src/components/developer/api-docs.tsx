@@ -11,7 +11,7 @@ type Op = Json & { method: string; path: string };
 
 const METHOD_CLS: Record<string, string> = {
   get: "bg-success-soft text-success-text",
-  post: "bg-accent-soft text-accent-text",
+  post: "bg-sky-500/12 text-sky-400 [[data-theme=light]_&]:text-sky-700",
   delete: "bg-danger-soft text-danger",
 };
 
@@ -296,8 +296,16 @@ export function ApiDocs({ spec, origin }: { spec: Json; origin: string }) {
     ``,
     `# 1. 提交一次生成（providerId、modelId 用 GET /models 查）`,
     `curl -X POST "${base}/tasks" \\`,
-    `  -H "Authorization: Bearer $FEIAI_TOKEN" -H "Content-Type: application/json" \\`,
-    `  -d '{"tool":"free","providerId":"…","modelId":"…","userPrompt":"白色背景上的陶瓷马克杯","aspectRatio":"1:1","count":1}'`,
+    `  -H "Authorization: Bearer $FEIAI_TOKEN" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -d '{`,
+    `    "tool": "free",`,
+    `    "providerId": "…",`,
+    `    "modelId": "…",`,
+    `    "userPrompt": "白色背景上的陶瓷马克杯",`,
+    `    "aspectRatio": "1:1",`,
+    `    "count": 1`,
+    `  }'`,
     ``,
     `# 2. 等结果（最多等 30 秒，没完成就再请求一次）`,
     `curl "${base}/tasks/<task.id>?wait=30" -H "Authorization: Bearer $FEIAI_TOKEN"`,
@@ -326,7 +334,15 @@ export function ApiDocs({ spec, origin }: { spec: Json; origin: string }) {
                   href={`#${o.operationId}`}
                   className="flex items-center gap-2 rounded-md px-2 py-1 text-[12.5px] text-fg-2 hover:bg-hover hover:text-fg"
                 >
-                  <span className={`w-9 shrink-0 font-mono text-[10px] font-semibold uppercase ${o.method === "get" ? "text-success-text" : "text-accent-text"}`}>
+                  <span
+                    className={`w-9 shrink-0 font-mono text-[10px] font-semibold uppercase ${
+                      o.method === "get"
+                        ? "text-success-text"
+                        : o.method === "delete"
+                          ? "text-danger"
+                          : "text-sky-400 [[data-theme=light]_&]:text-sky-700"
+                    }`}
+                  >
                     {o.method}
                   </span>
                   <span className="truncate">{o.summary}</span>

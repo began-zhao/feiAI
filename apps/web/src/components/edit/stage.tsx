@@ -1,6 +1,7 @@
 "use client";
 
 import { expandedSize, type Expand } from "@feiai/core/edit-ops";
+import { MoveHorizontal } from "lucide-react";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 
 export interface StageImage {
@@ -34,6 +35,7 @@ interface Stroke {
  */
 export function Stage({
   image,
+  compareImage,
   mode,
   expand,
   tool = "brush",
@@ -43,6 +45,8 @@ export function Stage({
   busy,
 }: {
   image: StageImage;
+  /** 分屏对比模式下的原图（有值时启用跟手拉杆分屏对比） */
+  compareImage?: StageImage | null;
   mode: "view" | "mask" | "outpaint";
   expand?: Expand;
   tool?: BrushTool;
@@ -52,10 +56,13 @@ export function Stage({
   busy?: boolean;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const strokes = useRef<Stroke[]>([]);
   const drawing = useRef<Stroke | null>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
+  const [split, setSplit] = useState(50);
+  const [draggingSplit, setDraggingSplit] = useState(false);
   // 结果没有记录尺寸时，从图片读出来
   const [measured, setMeasured] = useState<{ url: string; w: number; h: number } | null>(null);
   const natural = image.width && image.height ? { w: image.width, h: image.height } : measured?.url === image.url ? measured : null;
@@ -72,7 +79,7 @@ export function Stage({
   const W = natural?.w ?? 0;
   const H = natural?.h ?? 0;
   const ex = mode === "outpaint" && expand && W ? expandedSize(W, H, expand) : { width: W, height: H, left: 0, top: 0 };
-  const pad = 32;
+  const pad = 28;
   const scale = W && box.w ? Math.min((box.w - pad * 2) / ex.width, (box.h - pad * 2) / ex.height, 4) : 0;
   const ms = Math.min(1, MASK_MAX / Math.max(W || 1, H || 1));
   const mw = Math.max(1, Math.round(W * ms));
@@ -157,19 +164,68 @@ export function Stage({
   const imgStyle = { left: ex.left * scale, top: ex.top * scale, width: W * scale, height: H * scale };
 
   return (
-    <div ref={boxRef} className="checker relative flex min-h-0 flex-1 items-center justify-center overflow-hidden select-none">
+    <div ref={boxRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden select-none">
       {!natural && (
         // 结果没有记录尺寸时，先读出图片的实际尺寸
         // eslint-disable-next-line @next/next/no-img-element
         <img src={image.url} alt="" className="hidden" onLoad={(e) => setMeasured({ url: image.url, w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
       )}
       {scale > 0 && (
-        <div className="relative shadow-float" style={{ width: ex.width * scale, height: ex.height * scale }}>
+        <div
+          ref={frameRef}
+          className="relative overflow-hidden rounded-2xl border border-border-strong shadow-float"
+          style={{ width: ex.width * scale, height: ex.height * scale }}
+        >
           {mode === "outpaint" && (
-            <div className="absolute inset-0 rounded-[2px] border-2 border-dashed border-accent bg-accent/10" aria-hidden="true" />
+            <div className="absolute inset-0 rounded-2xl border-2 border-dashed border-cta-bg/75 bg-cta-bg/5" aria-hidden="true" />
           )}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={image.url} alt="要编辑的图片" draggable={false} className="absolute max-w-none" style={imgStyle} />
+          <div className="checker absolute overflow-hidden" style={imgStyle}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={image.url} alt="要编辑的图片" draggable={false} className="size-full max-w-none object-contain" />
+          </div>
+          {compareImage && (
+            <div
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setDraggingSplit(true);
+                const r = e.currentTarget.getBoundingClientRect();
+                setSplit(Math.max(4, Math.min(96, ((e.clientX - r.left) / r.width) * 100)));
+              }}
+              onPointerMove={(e) => {
+                if (!draggingSplit) return;
+                const r = e.currentTarget.getBoundingClientRect();
+                setSplit(Math.max(4, Math.min(96, ((e.clientX - r.left) / r.width) * 100)));
+              }}
+              onPointerUp={() => setDraggingSplit(false)}
+              onPointerCancel={() => setDraggingSplit(false)}
+              aria-label="左右拖动对比精修前后效果"
+              className="group/cmp absolute inset-0 z-10 cursor-ew-resize touch-none"
+            >
+              <div className="checker absolute inset-0 overflow-hidden" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={compareImage.url} alt="精修前原图" draggable={false} className="size-full object-contain" />
+              </div>
+              <span className="pointer-events-none absolute top-3 left-3 rounded-full bg-black/62 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
+                原图
+              </span>
+              <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-[#f5f6f8] px-2.5 py-0.5 text-[11px] font-semibold text-[#0b0c0e] shadow-xs">
+                精修后
+              </span>
+              <div
+                className="pointer-events-none absolute inset-y-0 w-0.5 bg-white/90 shadow-[0_0_12px_rgba(0,0,0,0.65)]"
+                style={{ left: `${split}%` }}
+              >
+                <span
+                  className={`absolute top-1/2 left-1/2 grid size-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-black/15 bg-white text-black shadow-xl transition-transform ${
+                    draggingSplit ? "scale-110" : "group-hover/cmp:scale-105"
+                  }`}
+                >
+                  <MoveHorizontal className="size-3.5" strokeWidth={2.2} />
+                </span>
+              </div>
+            </div>
+          )}
           {mode === "mask" && (
             <canvas
               ref={canvasRef}

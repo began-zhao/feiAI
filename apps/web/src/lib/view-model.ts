@@ -36,6 +36,7 @@ export function toTaskView(t: TaskWithResults): TaskView {
     count: t.input.count,
     aspectRatio: t.input.aspectRatio,
     duration: t.tool === "video" ? (t.input.duration ?? 5) : null,
+    videoMode: t.tool === "video" ? (t.input.videoMode ?? "first_frame") : null,
     userPrompt: t.input.userPrompt ?? null,
     productId: t.input.productId ?? null,
     templateId: t.input.templateId ?? null,

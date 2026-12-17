@@ -52,6 +52,7 @@ import {
   type ReferenceRef,
   type TaskSpec,
   type TaskSpecArgs,
+  type VideoFrameRef,
 } from "./task-spec";
 export * from "./task-spec";
 export { taskCost } from "./shared";
@@ -129,13 +130,14 @@ export async function enqueueTasks(
  */
 export async function resolveReferences(
   userId: string,
-  refs: ReferenceRef[],
+  refs: VideoFrameRef[],
   opts: { trusted?: boolean } = {},
 ): Promise<Map<string, string>> {
   const db = getDb();
   const resultIds = [...new Set(refs.filter((r) => r.kind === "result").map((r) => r.id))];
   const uploadIds = [...new Set(refs.filter((r) => r.kind === "upload").map((r) => r.id))];
-  const [rs, us] = await Promise.all([
+  const productIds = [...new Set(refs.filter((r) => r.kind === "product").map((r) => r.id))];
+  const [rs, us, ps] = await Promise.all([
     resultIds.length
       ? db.select({ id: results.id, key: results.storageKey }).from(results).where(inArray(results.id, resultIds))
       : [],
@@ -145,23 +147,55 @@ export async function resolveReferences(
           .from(uploads)
           .where(opts.trusted ? inArray(uploads.id, uploadIds) : and(inArray(uploads.id, uploadIds), eq(uploads.userId, userId)))
       : [],
+    productIds.length
+      ? db
+          .select({ id: products.id, orig: products.originalImageKey, cut: products.cutoutImageKey })
+          .from(products)
+          .where(inArray(products.id, productIds))
+      : [],
   ]);
   const keys = new Map<string, string>();
   for (const r of [...rs, ...us]) if (r.key) keys.set(r.id, r.key);
+  for (const p of ps) {
+    const k = p.orig ?? p.cut;
+    if (k) keys.set(p.id, k);
+  }
   for (const r of refs) if (!keys.has(r.id)) throw new AppError("not_found", "参考图不存在或无权使用");
   return keys;
 }
 
 /** apiTokenId：通过开放接口提交时记下是哪个 token。 */
-export async function createTask(args: CreateTaskArgs & { firstFrame?: ReferenceRef; apiTokenId?: string }): Promise<Task> {
-  const { apiTokenId, ...rest } = args;
-  args = rest;
-  if (args.firstFrame) {
-    const keys = await resolveReferences(args.userId, [args.firstFrame]);
-    args = { ...args, referenceKeys: [keys.get(args.firstFrame.id)!] };
+export async function createTask(
+  args: CreateTaskArgs & {
+    firstFrame?: VideoFrameRef;
+    lastFrame?: VideoFrameRef;
+    references?: VideoFrameRef[];
+    apiTokenId?: string;
+  },
+): Promise<Task> {
+  const { apiTokenId, firstFrame, lastFrame, references, ...rest } = args;
+  let specArgs: CreateTaskArgs = rest;
+  const toResolve: VideoFrameRef[] = [];
+  if (specArgs.videoMode === "omni_ref" && references?.length) {
+    toResolve.push(...references);
+  } else {
+    if (firstFrame) toResolve.push(firstFrame);
+    if (lastFrame) toResolve.push(lastFrame);
   }
-  const [spec] = await prepareTasks([args]);
-  const [task] = await getDb().transaction((tx) => enqueueTasks(tx, args.userId, [spec!], { apiTokenId }));
+  if (toResolve.length) {
+    const keys = await resolveReferences(specArgs.userId, toResolve);
+    if (specArgs.videoMode === "omni_ref" && references?.length) {
+      specArgs = { ...specArgs, referenceKeys: references.map((r) => keys.get(r.id)!) };
+    } else {
+      specArgs = {
+        ...specArgs,
+        ...(firstFrame ? { referenceKeys: [keys.get(firstFrame.id)!] } : {}),
+        ...(lastFrame ? { lastFrameKey: keys.get(lastFrame.id)! } : {}),
+      };
+    }
+  }
+  const [spec] = await prepareTasks([specArgs]);
+  const [task] = await getDb().transaction((tx) => enqueueTasks(tx, specArgs.userId, [spec!], { apiTokenId }));
   return task!;
 }
 

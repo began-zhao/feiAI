@@ -8,7 +8,6 @@ import { AssetLibrary } from "@/components/assets/asset-library";
 import { BatchList } from "@/components/batch/batch-list";
 import { BatchReview } from "@/components/batch/batch-review";
 import { NewBatchForm } from "@/components/batch/new-batch-form";
-import { CanvasList } from "@/components/canvas/canvas-list";
 import { LayoutList } from "@/components/layout/layout-list";
 import { ImageEditor } from "@/components/edit/image-editor";
 import { editorKey } from "@/lib/edit-source";
@@ -18,7 +17,7 @@ import { Studio } from "@/components/studio/studio";
 import { TasksScreen } from "@/components/tasks/tasks-screen";
 import { PageError } from "./page-error";
 import type { PageData, PageName } from "./protocol";
-import { useRouterState } from "./router";
+import { router, useRouterState } from "./router";
 
 
 // 画布（React Flow）和排版编辑器（字体解析）体积大，单独拆包
@@ -59,7 +58,7 @@ export function StudioPage() {
 
 export function ProductsPage() {
   const d = usePageData("products");
-  return d && <ProductsScreen key={JSON.stringify(d.query)} {...d} />;
+  return d && <ProductsScreen {...d} />;
 }
 
 export function TemplatesPage() {
@@ -69,7 +68,7 @@ export function TemplatesPage() {
 
 export function AssetsPage() {
   const d = usePageData("assets");
-  return d && <AssetLibrary key={JSON.stringify(d.filters)} {...d} />;
+  return d && <AssetLibrary {...d} />;
 }
 
 export function TasksPage() {
@@ -93,8 +92,12 @@ export function BatchPage({ id }: { id: string }) {
 }
 
 export function CanvasListPage() {
-  const d = usePageData("canvases");
-  return d && <CanvasList {...d} />;
+  const { search } = useRouterState();
+  useEffect(() => {
+    const sub = new URLSearchParams(search).get("tab") === "workflows" ? "&sub=workflows" : "";
+    router.replace(`/assets?tab=canvases${sub}`);
+  }, [search]);
+  return null;
 }
 
 export function CanvasPage({ id }: { id: string }) {

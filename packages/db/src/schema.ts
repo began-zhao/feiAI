@@ -314,6 +314,8 @@ export const channelModels = pgTable(
   (t) => [uniqueIndex("channel_models_unique").on(t.channelId, t.model)],
 );
 
+export type VideoMode = "first_frame" | "first_last" | "text_to_video" | "omni_ref";
+
 export type TaskInput = {
   prompt: string;
   /** 用户自己写的补充描述，用于界面展示。 */
@@ -323,9 +325,10 @@ export type TaskInput = {
   templateId?: string;
   aspectRatio: "1:1" | "3:4" | "9:16" | "16:9";
   count: number;
-  /** 视频：时长（秒），以及是否让模型配上声音。首帧是 referenceImageKeys 的第一张 */
+  /** 视频：时长（秒）、是否配音、生成模式（首帧 / 首尾帧 / 文生视频 / 全能参考） */
   duration?: number;
   audio?: boolean;
+  videoMode?: VideoMode;
   referenceImageKeys?: string[];
   seed?: number;
   /** 画布 / 工作流任务：发起的节点 id */

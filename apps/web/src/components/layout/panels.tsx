@@ -25,7 +25,7 @@ import {
 } from "@feiai/core/layout";
 import { useRef, useState } from "react";
 import { Icon, type IconName } from "../icon";
-import { ColorField, Grid2, IconButton, NumberField, Optional, Section, Seg, Switch, fieldCls } from "./controls";
+import { CollapsibleSection, ColorField, EffectRow, FontSelect, Grid2, IconButton, NumberField, Section, Seg, Switch } from "./controls";
 import { ELEMENT_PRESETS } from "./presets";
 
 export type Update = (fn: (d: LayoutDoc) => LayoutDoc, key?: string) => void;
@@ -55,12 +55,14 @@ export async function uploadImage(file: File): Promise<{ id: string; url: string
 export function LayersPanel({
   doc,
   selection,
+  boardFocused,
   onSelect,
   update,
   readOnly,
 }: {
   doc: LayoutDoc;
   selection: string[];
+  boardFocused?: boolean;
   onSelect: (ids: string[]) => void;
   update: Update;
   readOnly: boolean;
@@ -69,6 +71,7 @@ export function LayersPanel({
   const [dropAt, setDropAt] = useState<{ id: string; above: boolean } | null>(null);
   const dragId = useRef<string | null>(null);
   const rows = [...doc.layers].reverse();
+  const isBoardActive = boardFocused ?? selection.length === 0;
 
   const move = (id: string, target: string, above: boolean) => {
     if (id === target) return;
@@ -82,12 +85,29 @@ export function LayersPanel({
     });
   };
 
-  if (rows.length === 0) {
-    return <p className="px-4 py-8 text-center text-xs leading-relaxed text-fg-3">还没有图层。到「元素」里添加文字、标签或图片。</p>;
-  }
-
   return (
-    <ul aria-label="图层" className="flex flex-col gap-0.5 p-2">
+    <div className="flex flex-col p-2">
+      {/* 画板根节点（对齐 Figma Frame 直觉，随时一键回到画板与示例商品设置） */}
+      <button
+        type="button"
+        aria-pressed={isBoardActive}
+        onClick={() => onSelect([])}
+        className={`mb-1.5 flex h-[34px] items-center gap-2 rounded-xl px-2 text-left text-[12.5px] transition-colors ${
+          isBoardActive ? "bg-pill-active font-medium text-fg" : "text-fg-2 hover:bg-hover hover:text-fg"
+        }`}
+      >
+        <Icon name="artboard" size={14} className={isBoardActive ? "text-fg" : "text-fg-3"} />
+        <span className="min-w-0 flex-1 truncate">画板</span>
+        <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-fg-3">
+          {doc.width}×{doc.height}
+        </span>
+      </button>
+      <div className="mb-1.5 h-px bg-line" />
+
+      {rows.length === 0 ? (
+        <p className="px-2 py-8 text-center text-xs leading-relaxed text-fg-3">还没有图层。到「元素」里添加文字、标签或图片。</p>
+      ) : (
+        <ul aria-label="图层" className="flex flex-col gap-0.5">
       {rows.map((l) => {
         const active = selection.includes(l.id);
         const vars = l.type === "text" ? textVars(l.text) : [];
@@ -116,12 +136,12 @@ export function LayersPanel({
               dragId.current = null;
               setDropAt(null);
             }}
-            className={`group relative flex h-[34px] items-center gap-2 rounded-lg pl-2 pr-1 text-[12.5px] transition-colors ${
-              active ? "bg-accent-soft text-fg" : "text-fg-btn hover:bg-hover"
-            } ${l.hidden ? "opacity-55" : ""}`}
+            className={`group relative flex h-[34px] items-center gap-2 rounded-xl pl-2 pr-1 text-[12.5px] transition-colors ${
+              active ? "bg-pill-active font-medium text-fg" : "text-fg-btn hover:bg-hover"
+            } ${l.hidden ? "opacity-50" : ""}`}
           >
             {dropAt?.id === l.id && (
-              <span className={`pointer-events-none absolute inset-x-1 h-0.5 rounded bg-accent ${dropAt.above ? "-top-px" : "-bottom-px"}`} />
+              <span className={`pointer-events-none absolute inset-x-1 h-0.5 rounded bg-cta-bg ${dropAt.above ? "-top-px" : "-bottom-px"}`} />
             )}
             <button
               type="button"
@@ -131,7 +151,7 @@ export function LayersPanel({
               title={layerSummary(l)}
               className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
             >
-              <Icon name={layerIcon(l)} size={14} className={active ? "text-accent-text" : "text-fg-3"} />
+              <Icon name={layerIcon(l)} size={14} className={active ? "text-fg" : "text-fg-3"} />
               {renaming === l.id ? (
                 <input
                   autoFocus
@@ -148,7 +168,7 @@ export function LayersPanel({
                     if (e.key === "Enter") e.currentTarget.blur();
                     if (e.key === "Escape") setRenaming(null);
                   }}
-                  className="h-6 min-w-0 flex-1 rounded border border-accent bg-card px-1.5 text-xs outline-none"
+                  className="h-6 min-w-0 flex-1 rounded-lg border border-border-strong bg-card px-1.5 text-xs outline-none"
                 />
               ) : (
                 <span className="min-w-0 flex-1 truncate">{l.name || layerSummary(l)}</span>
@@ -185,7 +205,9 @@ export function LayersPanel({
           </li>
         );
       })}
-    </ul>
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -213,7 +235,7 @@ export function ElementsPanel({
                 key={p.id}
                 type="button"
                 onClick={() => onAdd(p.id)}
-                className="flex h-10 min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-2.5 text-left text-xs text-fg-btn transition-colors hover:border-accent hover:text-fg"
+                className="flex h-10 min-w-0 items-center gap-2 rounded-xl border border-border bg-card px-2.5 text-left text-xs text-fg-btn transition-colors hover:border-border-strong hover:bg-hover hover:text-fg"
               >
                 <Icon name={p.icon} size={14} className="text-fg-3" />
                 <span className="truncate">{p.label}</span>
@@ -225,7 +247,7 @@ export function ElementsPanel({
                   type="button"
                   disabled={uploading}
                   onClick={() => file.current?.click()}
-                  className="flex h-10 min-w-0 items-center gap-2 rounded-lg border border-dashed border-border px-2.5 text-left text-xs text-fg-btn transition-colors hover:border-accent hover:text-fg disabled:opacity-50"
+                  className="flex h-10 min-w-0 items-center gap-2 rounded-xl border border-dashed border-border px-2.5 text-left text-xs text-fg-btn transition-colors hover:border-border-strong hover:bg-hover hover:text-fg disabled:opacity-50"
                 >
                   <Icon name="upload" size={14} className="text-fg-3" />
                   <span className="truncate">{uploading ? "上传中…" : "上传 Logo / 图片"}</span>
@@ -282,7 +304,23 @@ export function IssueNotes({ issues }: { issues: RenderIssue[] }) {
   );
 }
 
-function FillField({
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return hex;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+const GRADIENT_DIRS: { angle: number; label: string; glyph: string }[] = [
+  { angle: 90, label: "从上到下", glyph: "↓" },
+  { angle: 0, label: "从左到右", glyph: "→" },
+  { angle: 135, label: "左上到右下", glyph: "↘" },
+  { angle: 270, label: "从下到上", glyph: "↑" },
+];
+
+export function FillField({
   label,
   fill,
   onChange,
@@ -296,40 +334,91 @@ function FillField({
   onAddToPalette: (c: string) => void;
 }) {
   const gradient = !!fill.color2;
+  const angle = fill.angle ?? 90;
+  const opacity2 = fill.opacity2 ?? 1;
+  const previewCss = gradient
+    ? `linear-gradient(${angle + 90}deg, ${fill.color}, ${hexToRgba(fill.color2!, opacity2)})`
+    : fill.color;
+
   return (
-    <>
+    <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <ColorField label={label} value={fill.color} onChange={(c) => onChange({ ...fill, color: c }, "fill.color")} palette={palette} onAddToPalette={onAddToPalette} />
-        </div>
-        <label className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-fg-2">
-          <Switch
-            checked={gradient}
-            label="渐变"
-            onChange={(v) =>
-              onChange(v ? { ...fill, color2: fill.color2 ?? fill.color, angle: fill.angle ?? 0 } : { color: fill.color }, "fill.gradient")
-            }
+          <ColorField
+            label={gradient ? `${label}起点` : label}
+            value={fill.color}
+            onChange={(c) => onChange({ ...fill, color: c }, "fill.color")}
+            palette={palette}
+            onAddToPalette={onAddToPalette}
           />
-          渐变
-        </label>
+        </div>
+        <div role="radiogroup" aria-label={`${label}模式`} className="flex h-8 shrink-0 items-center gap-0.5 rounded-xl border border-border bg-pill p-0.5 text-[11px]">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!gradient}
+            onClick={() => onChange({ color: fill.color }, "fill.gradient")}
+            className={`h-full rounded-lg px-2 font-medium transition-colors ${!gradient ? "bg-pill-active text-fg shadow-xs" : "text-fg-3 hover:text-fg"}`}
+          >
+            纯色
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={gradient}
+            onClick={() => onChange({ ...fill, color2: fill.color2 ?? fill.color, angle: fill.angle ?? 90 }, "fill.gradient")}
+            className={`h-full rounded-lg px-2 font-medium transition-colors ${gradient ? "bg-pill-active text-fg shadow-xs" : "text-fg-3 hover:text-fg"}`}
+          >
+            渐变
+          </button>
+        </div>
       </div>
+
       {gradient && (
-        <>
-          <ColorField label="渐变终点" value={fill.color2!} onChange={(c) => onChange({ ...fill, color2: c }, "fill.color2")} palette={palette} onAddToPalette={onAddToPalette} />
+        <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-bg/40 p-2">
+          <div className="checker h-2.5 w-full overflow-hidden rounded-full border border-border/80">
+            <div className="size-full" style={{ background: previewCss }} />
+          </div>
+          <ColorField
+            label="渐变终点"
+            value={fill.color2!}
+            onChange={(c) => onChange({ ...fill, color2: c }, "fill.color2")}
+            palette={palette}
+            onAddToPalette={onAddToPalette}
+          />
+          <div className="flex items-center gap-1">
+            {GRADIENT_DIRS.map((d) => {
+              const active = ((angle % 360) + 360) % 360 === d.angle;
+              return (
+                <button
+                  key={d.angle}
+                  type="button"
+                  title={`${d.label}（${d.angle}°）`}
+                  aria-label={d.label}
+                  onClick={() => onChange({ ...fill, angle: d.angle }, "fill.angle")}
+                  className={`grid h-7 flex-1 place-items-center rounded-lg border text-xs transition-colors ${
+                    active ? "border-cta-bg bg-pill-active text-fg" : "border-border bg-card text-fg-3 hover:border-border-strong hover:text-fg"
+                  }`}
+                >
+                  {d.glyph}
+                </button>
+              );
+            })}
+          </div>
           <Grid2>
-            <NumberField label="角度" suffix="°" value={fill.angle ?? 0} min={-360} max={360} onChange={(v) => onChange({ ...fill, angle: v ?? 0 }, "fill.angle")} />
+            <NumberField label="角度" suffix="°" value={angle} min={-360} max={360} onChange={(v) => onChange({ ...fill, angle: v ?? 0 }, "fill.angle")} />
             <NumberField
               label="终点不透明"
               suffix="%"
-              value={Math.round((fill.opacity2 ?? 1) * 100)}
+              value={Math.round(opacity2 * 100)}
               min={0}
               max={100}
               onChange={(v) => onChange({ ...fill, opacity2: v === undefined || v >= 100 ? undefined : v / 100 }, "fill.opacity2")}
             />
           </Grid2>
-        </>
+        </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -373,12 +462,12 @@ const PIN_GRID: { x: PinX; y: PinY; label: string }[] = [
 function PinFields({ l, update }: { l: Layer; update: Update }) {
   const sx = l.pinX === "stretch";
   const sy = l.pinY === "stretch";
-  const xName = { left: "靠左", center: "水平居中", right: "靠右", stretch: "横向按比例铺满" }[l.pinX];
-  const yName = { top: "靠上", middle: "垂直居中", bottom: "靠下", stretch: "纵向按比例铺满" }[l.pinY];
+  const xShort = { left: "靠左", center: "居中", right: "靠右", stretch: "横向铺满" }[l.pinX];
+  const yShort = { top: "靠上", middle: "居中", bottom: "靠下", stretch: "纵向铺满" }[l.pinY];
   return (
-    <Section title="换尺寸时">
+    <CollapsibleSection title="换尺寸约束" summary={`${xShort} · ${yShort}`}>
       <div className="flex items-start gap-3">
-        <div role="radiogroup" aria-label="锚点" className="grid shrink-0 grid-cols-3 gap-1 rounded-lg border border-border bg-card p-1.5">
+        <div role="radiogroup" aria-label="锚点" className="grid shrink-0 grid-cols-3 gap-1.5 rounded-xl border border-border bg-card p-2">
           {PIN_GRID.map((p) => {
             const on = (sx || l.pinX === p.x) && (sy || l.pinY === p.y);
             return (
@@ -390,26 +479,24 @@ function PinFields({ l, update }: { l: Layer; update: Update }) {
                 aria-label={`锚定${p.label}`}
                 title={`锚定${p.label}`}
                 onClick={() => patchLayer(update, l.id, { pinX: sx ? "stretch" : p.x, pinY: sy ? "stretch" : p.y })}
-                className={`size-4 rounded-[4px] transition-colors ${on ? "bg-accent" : "bg-chip hover:bg-selected"}`}
+                className={`size-4 rounded-[4px] transition-colors ${on ? "bg-cta-bg shadow-xs" : "bg-pill hover:bg-hover"}`}
               />
             );
           })}
         </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <label className="flex items-center gap-2 text-[11.5px] text-fg-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <label className="flex cursor-pointer items-center justify-between gap-2 text-[11.5px] text-fg-2">
+            <span>横向铺满</span>
             <Switch checked={sx} label="横向铺满" onChange={(v) => patchLayer(update, l.id, { pinX: v ? "stretch" : "left" })} />
-            横向铺满
           </label>
-          <label className="flex items-center gap-2 text-[11.5px] text-fg-2">
+          <label className="flex cursor-pointer items-center justify-between gap-2 text-[11.5px] text-fg-2">
+            <span>纵向铺满</span>
             <Switch checked={sy} label="纵向铺满" onChange={(v) => patchLayer(update, l.id, { pinY: v ? "stretch" : "top" })} />
-            纵向铺满
           </label>
-          <p className="text-[11px] leading-relaxed text-fg-3">
-            {xName}、{yName}；导出其他尺寸时按这个规则重新摆放。
-          </p>
+          <p className="text-[11px] leading-relaxed text-fg-3">导出 3:4 / 9:16 等其他尺寸时按此规则自动重排。</p>
         </div>
       </div>
-    </Section>
+    </CollapsibleSection>
   );
 }
 
@@ -478,7 +565,7 @@ function AlignBar({ ids, doc, update }: { ids: string[]; doc: LayoutDoc; update:
     { mode: "bottom", icon: "alignBottom", label: "底部对齐" },
   ];
   return (
-    <div className="flex items-center justify-between rounded-lg border border-border bg-card p-0.5">
+    <div className="flex items-center justify-between rounded-xl border border-border bg-pill p-0.5">
       {items.map((it) => (
         <IconButton key={it.mode} icon={it.icon} label={ids.length > 1 ? it.label : `${it.label}（相对画板）`} onClick={() => align(update, ids, doc, it.mode)} />
       ))}
@@ -500,6 +587,7 @@ export function LayerProps({
   issues,
   onUpload,
   uploading,
+  onDelete,
 }: {
   layer: Layer;
   doc: LayoutDoc;
@@ -508,6 +596,7 @@ export function LayerProps({
   issues: RenderIssue[];
   onUpload: (file: File, replace: string) => void;
   uploading: boolean;
+  onDelete?: () => void;
 }) {
   const palette = doc.palette;
   const addToPalette = (c: string) => update((d) => ({ ...d, palette: [...d.palette, c].slice(0, 16) }));
@@ -515,21 +604,57 @@ export function LayerProps({
 
   return (
     <>
-      <Section title="图层">
-        <input
-          aria-label="图层名称"
-          value={l.name}
-          maxLength={30}
-          onChange={(e) => set({ name: e.target.value }, "name")}
-          className={fieldCls}
-        />
+      {/* 紧凑单行图层身份 + 快捷锁定/隐藏/删除 + 对齐条 */}
+      <div className="flex flex-col gap-2.5 border-b border-line px-4 py-3">
+        <div className="flex items-center gap-1.5">
+          <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-pill text-fg-2">
+            <Icon name={layerIcon(l)} size={13} />
+          </span>
+          <input
+            aria-label="图层名称"
+            value={l.name}
+            maxLength={30}
+            onChange={(e) => set({ name: e.target.value }, "name")}
+            className="h-7 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-1.5 text-xs font-semibold text-fg outline-none transition-colors hover:border-border focus:border-border-strong focus:bg-card"
+          />
+          <IconButton
+            icon={l.locked ? "lock" : "unlock"}
+            label={l.locked ? "解锁图层" : "锁定图层"}
+            active={l.locked}
+            size={26}
+            onClick={() => set({ locked: !l.locked || undefined })}
+          />
+          <IconButton
+            icon={l.hidden ? "eyeOff" : "eye"}
+            label={l.hidden ? "显示图层" : "隐藏图层"}
+            active={l.hidden}
+            size={26}
+            onClick={() => set({ hidden: !l.hidden || undefined })}
+          />
+          {onDelete && (
+            <button
+              type="button"
+              aria-label="删除图层"
+              title="删除图层（Delete）"
+              onClick={onDelete}
+              className="grid size-[26px] shrink-0 place-items-center rounded-lg text-fg-3 transition-colors hover:bg-danger-soft hover:text-danger"
+            >
+              <Icon name="trash" size={14} />
+            </button>
+          )}
+        </div>
         <AlignBar ids={[l.id]} doc={doc} update={update} />
-      </Section>
+      </div>
+
       <IssueNotes issues={issues} />
       {l.type === "text" && <TextProps l={l} update={update} product={product} palette={palette} addToPalette={addToPalette} />}
       {l.type === "image" && <ImageProps l={l} update={update} palette={palette} addToPalette={addToPalette} onUpload={onUpload} uploading={uploading} />}
       {l.type === "shape" && <ShapeProps l={l} update={update} palette={palette} addToPalette={addToPalette} />}
-      <Section title="位置与尺寸">
+
+      <CollapsibleSection
+        title="位置与尺寸"
+        summary={`${Math.round(l.x)}, ${Math.round(l.y)} · ${Math.round(l.w)}×${Math.round(l.h)}`}
+      >
         <Grid2>
           <NumberField label="X" value={l.x} onChange={(v) => set({ x: v ?? 0 }, "x")} />
           <NumberField label="Y" value={l.y} onChange={(v) => set({ y: v ?? 0 }, "y")} />
@@ -538,7 +663,7 @@ export function LayerProps({
           <NumberField label="旋转" suffix="°" value={l.rotation} min={-180} max={180} digits={1} onChange={(v) => set({ rotation: v ?? 0 }, "rotation")} />
           <NumberField label="不透明" suffix="%" value={Math.round(l.opacity * 100)} min={0} max={100} onChange={(v) => set({ opacity: (v ?? 100) / 100 }, "opacity")} />
         </Grid2>
-      </Section>
+      </CollapsibleSection>
       <PinFields l={l} update={update} />
     </>
   );
@@ -578,16 +703,16 @@ function TextProps({
 
   return (
     <>
-      <Section title="文字">
+      <Section title="内容与动态字段">
         <textarea
           ref={ref}
           id="layer-text-input"
           aria-label="文字内容"
           value={l.text}
-          rows={3}
+          rows={2}
           maxLength={500}
           onChange={(e) => set({ text: e.target.value }, "text")}
-          className="min-h-[72px] w-full resize-y rounded-lg border border-border bg-card px-2.5 py-2 text-[13px] leading-relaxed outline-none focus:border-accent"
+          className="min-h-[58px] w-full resize-y rounded-xl border border-border bg-card px-2.5 py-2 text-[12.5px] leading-relaxed text-fg outline-none transition-colors focus:border-border-strong"
         />
         <div className="flex flex-wrap gap-1">
           {LAYOUT_VARS.map((v) => (
@@ -596,41 +721,35 @@ function TextProps({
               type="button"
               onClick={() => insert(v.key)}
               title={`插入 {${v.key}}`}
-              className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] transition-colors ${
-                vars.includes(v.key) ? "bg-accent-soft text-accent-text" : "bg-chip text-fg-2 hover:text-fg"
+              className={`inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] transition-colors ${
+                vars.includes(v.key) ? "bg-accent-soft font-medium text-accent-text" : "bg-pill text-fg-2 hover:bg-hover hover:text-fg"
               }`}
             >
-              <Icon name="plus" size={10} strokeWidth={2.4} />
+              <Icon name="plus" size={9} strokeWidth={2.4} />
               {v.label}
             </button>
           ))}
         </div>
         {vars.length > 0 && (
-          <p className="rounded-lg bg-accent-soft px-2.5 py-2 text-[11.5px] leading-relaxed text-fg-2">
-            <span className="mr-1 inline-flex items-center gap-1 text-accent-text">
+          <p className="rounded-xl border border-accent-line/60 bg-accent-soft/70 px-2.5 py-1.5 text-[11px] leading-relaxed text-fg-2">
+            <span className="mr-1 inline-flex items-center gap-1 font-medium text-accent-text">
               <Icon name="link" size={11} />
               随 SKU 替换
             </span>
-            示例：{filled.empty ? <span className="text-fg-3">（空，图层会隐藏）</span> : filled.text}
+            {filled.empty ? <span className="text-fg-3">（当前示例为空，导出将自动隐藏）</span> : filled.text}
           </p>
         )}
       </Section>
-      <Section title="字体">
-        <select
-          aria-label="字体"
+
+      <Section title="排版与字体">
+        <FontSelect
+          fonts={LAYOUT_FONTS}
           value={l.font}
-          onChange={(e) => {
-            const f = fontFamily(e.target.value);
+          onChange={(fontId) => {
+            const f = fontFamily(fontId);
             set({ font: f.id, weight: nearestWeight(f, l.weight) });
           }}
-          className={fieldCls}
-        >
-          {LAYOUT_FONTS.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.name}
-            </option>
-          ))}
-        </select>
+        />
         {fam.weights.length > 1 && (
           <Seg
             label="字重"
@@ -675,60 +794,92 @@ function TextProps({
             ]}
           />
         </Grid2>
-        <Seg
-          label="装饰线"
-          value={l.decoration ?? "none"}
-          onChange={(v) => set({ decoration: v === "none" ? undefined : v })}
-          options={[
-            { value: "none", label: "无装饰" },
-            { value: "underline", label: "下划线" },
-            { value: "line-through", label: "删除线" },
-          ]}
-        />
-      </Section>
-      <Optional title="放不下时自动缩小" on={l.minSize !== undefined} onToggle={(v) => set({ minSize: v ? Math.max(4, Math.round(l.size * 0.6)) : undefined })}>
-        <NumberField label="最小字号" value={l.minSize} min={4} max={l.size} onChange={(v) => set({ minSize: v ?? Math.round(l.size * 0.6) }, "minSize")} />
-        <p className="text-[11px] leading-relaxed text-fg-3">文字过长时逐步缩小字号，缩到最小仍放不下再截断，末尾显示省略号。</p>
-      </Optional>
-      <Optional
-        title="底色"
-        on={!!l.box}
-        onToggle={(v) =>
-          set({
-            box: v ? { fill: { color: "#E5484D" }, radius: Math.round(l.size * 0.5), padX: Math.round(l.size * 0.6), padY: Math.round(l.size * 0.25), hug: true } : undefined,
-          })
-        }
-      >
-        {l.box && (
-          <>
-            <Seg
-              label="底色范围"
-              value={l.box.hug ? "hug" : "fill"}
-              onChange={(v) => set({ box: { ...l.box!, hug: v === "hug" } })}
-              options={[
-                { value: "hug", label: "包住文字" },
-                { value: "fill", label: "铺满图层" },
-              ]}
-            />
-            <FillField label="底色" fill={l.box.fill} onChange={(f, k) => set({ box: { ...l.box!, fill: f } }, k)} palette={palette} onAddToPalette={addToPalette} />
-            <div className="grid grid-cols-3 gap-2">
-              <NumberField label="圆角" value={l.box.radius} min={0} onChange={(v) => set({ box: { ...l.box!, radius: v ?? 0 } }, "box.radius")} />
-              <NumberField label="左右" value={l.box.padX} min={0} onChange={(v) => set({ box: { ...l.box!, padX: v ?? 0 } }, "box.padX")} />
-              <NumberField label="上下" value={l.box.padY} min={0} onChange={(v) => set({ box: { ...l.box!, padY: v ?? 0 } }, "box.padY")} />
-            </div>
-          </>
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <div role="radiogroup" aria-label="装饰线" className="flex h-7 items-center gap-0.5 rounded-xl border border-border bg-pill p-0.5 text-[11px]">
+            {(
+              [
+                ["none", "无", ""],
+                ["underline", "U", "underline"],
+                ["line-through", "S", "line-through"],
+              ] as const
+            ).map(([val, glyph, deco]) => {
+              const active = (l.decoration ?? "none") === val;
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  title={val === "none" ? "无装饰线" : val === "underline" ? "下划线" : "删除线"}
+                  onClick={() => set({ decoration: val === "none" ? undefined : val })}
+                  className={`grid h-full min-w-7 place-items-center rounded-lg px-2 font-medium transition-colors ${deco} ${
+                    active ? "bg-pill-active text-fg shadow-xs" : "text-fg-3 hover:text-fg"
+                  }`}
+                >
+                  {glyph}
+                </button>
+              );
+            })}
+          </div>
+          <label className="flex cursor-pointer items-center gap-1.5 text-[11.5px] text-fg-2" title="文字放不下时逐步缩小字号至最小字号">
+            <span>自动缩字</span>
+            <Switch checked={l.minSize !== undefined} label="放不下时自动缩小" onChange={(v) => set({ minSize: v ? Math.max(4, Math.round(l.size * 0.6)) : undefined })} />
+          </label>
+        </div>
+        {l.minSize !== undefined && (
+          <NumberField label="最小字号" suffix="px" value={l.minSize} min={4} max={l.size} onChange={(v) => set({ minSize: v ?? Math.round(l.size * 0.6) }, "minSize")} />
         )}
-      </Optional>
-      <Optional title="描边" on={!!l.stroke} onToggle={(v) => set({ stroke: v ? { color: "#FFFFFF", width: Math.max(1, Math.round(l.size * 0.06)) } : undefined })}>
-        {l.stroke && <StrokeFields stroke={l.stroke} onChange={(s, k) => set({ stroke: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
-      </Optional>
-      <Optional
-        title="阴影"
-        on={!!l.shadow}
-        onToggle={(v) => set({ shadow: v ? { color: "#000000", opacity: 0.3, blur: Math.round(l.size * 0.2), x: 0, y: Math.round(l.size * 0.08) } : undefined })}
-      >
-        {l.shadow && <ShadowFields shadow={l.shadow} onChange={(s, k) => set({ shadow: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
-      </Optional>
+      </Section>
+
+      <Section title="外观效果">
+        <div className="flex flex-col gap-1.5">
+          <EffectRow
+            title="文字底色"
+            on={!!l.box}
+            onToggle={(v) =>
+              set({
+                box: v ? { fill: { color: "#E5484D" }, radius: Math.round(l.size * 0.5), padX: Math.round(l.size * 0.6), padY: Math.round(l.size * 0.25), hug: true } : undefined,
+              })
+            }
+          >
+            {l.box && (
+              <>
+                <Seg
+                  label="底色范围"
+                  value={l.box.hug ? "hug" : "fill"}
+                  onChange={(v) => set({ box: { ...l.box!, hug: v === "hug" } })}
+                  options={[
+                    { value: "hug", label: "包住文字" },
+                    { value: "fill", label: "铺满图层" },
+                  ]}
+                />
+                <FillField label="底色" fill={l.box.fill} onChange={(f, k) => set({ box: { ...l.box!, fill: f } }, k)} palette={palette} onAddToPalette={addToPalette} />
+                <div className="grid grid-cols-3 gap-1.5">
+                  <NumberField label="圆角" value={l.box.radius} min={0} onChange={(v) => set({ box: { ...l.box!, radius: v ?? 0 } }, "box.radius")} />
+                  <NumberField label="左右" value={l.box.padX} min={0} onChange={(v) => set({ box: { ...l.box!, padX: v ?? 0 } }, "box.padX")} />
+                  <NumberField label="上下" value={l.box.padY} min={0} onChange={(v) => set({ box: { ...l.box!, padY: v ?? 0 } }, "box.padY")} />
+                </div>
+              </>
+            )}
+          </EffectRow>
+
+          <EffectRow
+            title="文字描边"
+            on={!!l.stroke}
+            onToggle={(v) => set({ stroke: v ? { color: "#FFFFFF", width: Math.max(1, Math.round(l.size * 0.06)) } : undefined })}
+          >
+            {l.stroke && <StrokeFields stroke={l.stroke} onChange={(s, k) => set({ stroke: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
+          </EffectRow>
+
+          <EffectRow
+            title="投影阴影"
+            on={!!l.shadow}
+            onToggle={(v) => set({ shadow: v ? { color: "#000000", opacity: 0.3, blur: Math.round(l.size * 0.2), x: 0, y: Math.round(l.size * 0.08) } : undefined })}
+          >
+            {l.shadow && <ShadowFields shadow={l.shadow} onChange={(s, k) => set({ shadow: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
+          </EffectRow>
+        </div>
+      </Section>
     </>
   );
 }
@@ -750,40 +901,65 @@ function ImageProps({
 }) {
   const set = (patch: Partial<ImageLayer>, key?: string) => patchLayer(update, l.id, patch, key);
   const file = useRef<HTMLInputElement>(null);
-  const kind = l.source.kind;
+  const [wantsUpload, setWantsUpload] = useState(false);
+  const kind = l.source.kind === "upload" ? "upload" : wantsUpload ? "upload" : l.source.kind;
+  const uploadUrl = l.source.kind === "upload" ? l.source.url : undefined;
+
   return (
     <>
-      <Section title="图片">
+      <Section title="图片来源与裁剪">
         <Seg
           label="图片来源"
           value={kind}
           onChange={(v) => {
-            if (v === "upload") return file.current?.click();
+            if (v === "upload") {
+              setWantsUpload(true);
+              return;
+            }
+            setWantsUpload(false);
             set({ source: { kind: v } });
           }}
           options={[
             { value: "main", label: "主图" },
             { value: "cutout", label: "透明图" },
-            { value: "upload", label: "固定图片" },
+            { value: "upload", label: "固定图" },
           ]}
         />
         <p className="text-[11px] leading-relaxed text-fg-3">
           {kind === "main"
-            ? "导出时换成要套排版的那张图（审核挑中的图、作品库里选的图）。"
+            ? "导出时自动替换为每张选中的生成主图。"
             : kind === "cutout"
-              ? "商品库里这个 SKU 的透明底图，没有时用商品原图。"
-              : "每张图都用同一张图片，适合 Logo、装饰素材。"}
+              ? "自动读取商品库里当前 SKU 的透明底图（无抠图时回退原图）。"
+              : "所有 SKU 共用同一张静态图，适合品牌 Logo 或角标贴纸。"}
         </p>
         {kind === "upload" && (
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => file.current?.click()}
-            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border text-xs text-fg-btn hover:bg-hover disabled:opacity-50"
-          >
-            <Icon name="upload" size={13} />
-            {uploading ? "上传中…" : "更换图片"}
-          </button>
+          uploadUrl ? (
+            <div className="flex items-center gap-2.5 rounded-xl border border-border bg-card p-2">
+              <div className="checker size-11 shrink-0 overflow-hidden rounded-lg border border-border/80">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={uploadUrl} alt="" className="size-full object-contain" />
+              </div>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => file.current?.click()}
+                className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-xl border border-border bg-pill text-xs font-medium text-fg-2 transition-colors hover:border-border-strong hover:text-fg disabled:opacity-50"
+              >
+                <Icon name="upload" size={13} />
+                {uploading ? "上传中…" : "更换图片"}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => file.current?.click()}
+              className="flex h-16 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border-strong bg-card/60 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
+            >
+              <Icon name="upload" size={15} />
+              <span>{uploading ? "上传中…" : "点击上传 Logo / 固定素材"}</span>
+            </button>
+          )
         )}
         <input
           ref={file}
@@ -793,7 +969,10 @@ function ImageProps({
           onChange={(e) => {
             const f = e.target.files?.[0];
             e.target.value = "";
-            if (f) onUpload(f, l.id);
+            if (f) {
+              setWantsUpload(false);
+              onUpload(f, l.id);
+            }
           }}
         />
         <Seg
@@ -805,14 +984,18 @@ function ImageProps({
             { value: "contain", label: "完整显示" },
           ]}
         />
-        <NumberField label="圆角" value={l.radius} min={0} onChange={(v) => set({ radius: v ?? 0 }, "radius")} />
+        <NumberField label="圆角" suffix="px" value={l.radius} min={0} onChange={(v) => set({ radius: v ?? 0 }, "radius")} />
       </Section>
-      <Optional title="描边" on={!!l.stroke} onToggle={(v) => set({ stroke: v ? { color: "#FFFFFF", width: 6 } : undefined })}>
-        {l.stroke && <StrokeFields stroke={l.stroke} onChange={(s, k) => set({ stroke: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
-      </Optional>
-      <Optional title="阴影" on={!!l.shadow} onToggle={(v) => set({ shadow: v ? { color: "#000000", opacity: 0.25, blur: 24, x: 0, y: 12 } : undefined })}>
-        {l.shadow && <ShadowFields shadow={l.shadow} onChange={(s, k) => set({ shadow: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
-      </Optional>
+      <Section title="外观效果">
+        <div className="flex flex-col gap-1.5">
+          <EffectRow title="描边" on={!!l.stroke} onToggle={(v) => set({ stroke: v ? { color: "#FFFFFF", width: 6 } : undefined })}>
+            {l.stroke && <StrokeFields stroke={l.stroke} onChange={(s, k) => set({ stroke: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
+          </EffectRow>
+          <EffectRow title="投影阴影" on={!!l.shadow} onToggle={(v) => set({ shadow: v ? { color: "#000000", opacity: 0.25, blur: 24, x: 0, y: 12 } : undefined })}>
+            {l.shadow && <ShadowFields shadow={l.shadow} onChange={(s, k) => set({ shadow: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
+          </EffectRow>
+        </div>
+      </Section>
     </>
   );
 }
@@ -821,7 +1004,7 @@ function ShapeProps({ l, update, palette, addToPalette }: { l: ShapeLayer; updat
   const set = (patch: Partial<ShapeLayer>, key?: string) => patchLayer(update, l.id, patch, key);
   return (
     <>
-      <Section title="形状">
+      <Section title="形状与填充">
         <Seg
           label="形状"
           value={l.shape}
@@ -832,14 +1015,18 @@ function ShapeProps({ l, update, palette, addToPalette }: { l: ShapeLayer; updat
           ]}
         />
         <FillField label="填充" fill={l.fill} onChange={(f, k) => set({ fill: f }, k)} palette={palette} onAddToPalette={addToPalette} />
-        {l.shape === "rect" && <NumberField label="圆角" value={l.radius} min={0} onChange={(v) => set({ radius: v ?? 0 }, "radius")} />}
+        {l.shape === "rect" && <NumberField label="圆角" suffix="px" value={l.radius} min={0} onChange={(v) => set({ radius: v ?? 0 }, "radius")} />}
       </Section>
-      <Optional title="描边" on={!!l.stroke} onToggle={(v) => set({ stroke: v ? { color: "#1B1B1F", width: 4 } : undefined })}>
-        {l.stroke && <StrokeFields stroke={l.stroke} onChange={(s, k) => set({ stroke: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
-      </Optional>
-      <Optional title="阴影" on={!!l.shadow} onToggle={(v) => set({ shadow: v ? { color: "#000000", opacity: 0.25, blur: 20, x: 0, y: 8 } : undefined })}>
-        {l.shadow && <ShadowFields shadow={l.shadow} onChange={(s, k) => set({ shadow: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
-      </Optional>
+      <Section title="外观效果">
+        <div className="flex flex-col gap-1.5">
+          <EffectRow title="描边" on={!!l.stroke} onToggle={(v) => set({ stroke: v ? { color: "#1B1B1F", width: 4 } : undefined })}>
+            {l.stroke && <StrokeFields stroke={l.stroke} onChange={(s, k) => set({ stroke: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
+          </EffectRow>
+          <EffectRow title="投影阴影" on={!!l.shadow} onToggle={(v) => set({ shadow: v ? { color: "#000000", opacity: 0.25, blur: 20, x: 0, y: 8 } : undefined })}>
+            {l.shadow && <ShadowFields shadow={l.shadow} onChange={(s, k) => set({ shadow: s }, k)} palette={palette} onAddToPalette={addToPalette} />}
+          </EffectRow>
+        </div>
+      </Section>
     </>
   );
 }

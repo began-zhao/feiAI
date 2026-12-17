@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 import type { ModelView, ProductView, TaskView, TemplateView } from "@/lib/types";
-import type { FlowNode, NodeState, ResolvedInputs } from "./graph";
+import type { CanvasEditOp, FlowNode, NodeState, ResolvedInputs } from "./graph";
 
 /** 生成节点「运行」时的情况：输入（上游没出图的按一起运行算）、要跑的节点数和总消耗。 */
 export interface RunInfo extends ResolvedInputs {
@@ -37,6 +37,19 @@ export interface CanvasContextValue {
   detachResult: (nodeId: string, result: { id: string; url: string }) => void;
   /** 节点在工作流里的角色（批量输入、输出、可调参数），节点上方显示一个标签 */
   roleOf: (nodeId: string) => NodeRole | null;
+  /** 打开节点操作菜单（标题栏 ⋯ 按钮） */
+  openNodeMenu: (nodeId: string, clientX: number, clientY: number) => void;
+  /** 进入皇家蓝「画布参考 / 标注」状态锁 */
+  enterSelectMode: (nodeId: string) => void;
+  /** 标星沉淀结果到资产中心 */
+  starResult: (resultId: string) => Promise<void>;
+  /** 直接打包导出指定结果 id */
+  quickExport: (resultIds: string[]) => void;
+  /** 当前画布标识与名称（供跨模块精修返回闭环使用） */
+  canvasId: string;
+  canvasName: string;
+  /** 在画布原地向下游派生并连线一个精修节点（超清 / 扩图 / 抠图零跳转） */
+  spawnEditNode: (sourceNodeId: string, op: CanvasEditOp) => void;
 }
 
 export interface NodeRole {

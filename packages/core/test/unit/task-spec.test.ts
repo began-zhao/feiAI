@@ -140,4 +140,27 @@ describe("buildSpec：视频", () => {
     const noImage = lookup({ products: [product({ originalImageKey: null, cutoutImageKey: null })] });
     expect(buildSpec(video({ linkedFrame: true }), noImage).input.referenceImageKeys).toEqual([]);
   });
+
+  it("首尾帧模式同时保留首帧与尾帧", () => {
+    const spec = buildSpec(video({ videoMode: "first_last", referenceKeys: ["results/a.jpg"], lastFrameKey: "results/b.jpg" }), lookup());
+    expect(spec.input.videoMode).toBe("first_last");
+    expect(spec.input.referenceImageKeys).toEqual(["results/a.jpg", "results/b.jpg"]);
+  });
+
+  it("文生视频无需首帧，但必须有描述或运镜模板", () => {
+    const spec = buildSpec(video({ videoMode: "text_to_video", productId: undefined, templateId: undefined, userPrompt: "清晨阳光穿过百叶窗" }), lookup());
+    expect(spec.input.videoMode).toBe("text_to_video");
+    expect(spec.input.referenceImageKeys).toEqual([]);
+    expect(spec.input.productId).toBeUndefined();
+    rejects(() => buildSpec(video({ videoMode: "text_to_video", productId: undefined, templateId: undefined, userPrompt: "   " }), lookup()), "invalid", /请填写描述/);
+  });
+
+  it("全能参考模式最多保留 4 张参考素材", () => {
+    const spec = buildSpec(
+      video({ videoMode: "omni_ref", referenceKeys: ["r/1.jpg", "r/2.jpg", "r/3.jpg", "r/4.jpg", "r/5.jpg"] }),
+      lookup(),
+    );
+    expect(spec.input.videoMode).toBe("omni_ref");
+    expect(spec.input.referenceImageKeys).toEqual(["r/1.jpg", "r/2.jpg", "r/3.jpg", "r/4.jpg"]);
+  });
 });

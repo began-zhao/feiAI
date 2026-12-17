@@ -1,24 +1,39 @@
 "use client";
 
+import { EDIT_META } from "@feiai/core/edit-ops";
+import { Handle, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  GitBranch,
+  Image as ImageIcon,
+  Layers,
+  Loader2,
+  Maximize2,
+  MoreHorizontal,
+  Package,
+  Play,
+  SlidersHorizontal,
+  Sparkles,
+  Star,
+  Target,
+  Type,
+  Unplug,
+  Upload,
+  Wand2,
+  ZoomIn,
+} from "lucide-react";
+import Link from "next/link";
+import { memo } from "react";
 import { TemplateSwatch } from "@/components/template-swatch";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { memo, useRef, useState } from "react";
-import { Icon, type IconName } from "../icon";
 import { VideoTile } from "../video-tile";
 import { useCanvas } from "./context";
-import { EDIT_META, UPSCALE_FACTORS } from "@feiai/core/edit-ops";
 import {
-  CANVAS_EDIT_OPS,
-  DEFAULT_EXPAND,
-  EXPAND_PRESETS,
-  MAX_COUNT,
-  MAX_VIDEO_COUNT,
   NODE_META,
-  RATIOS,
-  VIDEO_DURATIONS,
   currentTask,
   isActive,
-  type CanvasEditOp,
   type EditNodeData,
   type FlowNode,
   type GenerateNodeData,
@@ -32,670 +47,608 @@ import {
   type VideoNodeData,
 } from "./graph";
 
-const ICONS: Record<NodeKind, IconName> = {
-  product: "package",
-  template: "layers",
-  prompt: "type",
-  image: "image",
-  generate: "sparkle",
-  edit: "wand",
-  video: "video",
-  export: "download",
-};
-const TOOL_LABEL = { scene: "场景图", white_bg: "白底图", free: "自由生成", edit: "图片编辑", video: "商品视频" } as const;
-const PORT_LABEL: Record<PortType, string> = { product: "商品", template: "模板", text: "提示词", image: "参考图", video: "视频" };
+const TOOL_LABEL = { scene: "场景图生成", white_bg: "白底棚拍", free: "自由生成", edit: "智能精修", video: "商品视频" } as const;
 
-const textareaCls =
-  "nodrag nowheel w-full resize-none rounded-lg border border-border bg-card px-2.5 py-2 text-xs leading-relaxed text-fg outline-none placeholder:text-fg-3 focus:border-accent";
-const fieldCls =
-  "nodrag h-8 w-full rounded-lg border border-border bg-card px-2 text-xs text-fg outline-none focus:border-accent";
+/** 语义状态圆点（原型规范：只用语义状态点，不用彩虹色块） */
+function statusDotClass(id: string, d?: RunData) {
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  const { tasks, stateOf } = useCanvas();
+  if (!d) return "bg-fg-3";
+  const task = currentTask(d, tasks);
+  const view = task ? tasks.get(task.id) : undefined;
+  if (isActive(task)) return "bg-accent animate-pulse";
+  if (view?.status === "failed") return "bg-danger";
+  if (stateOf(id) === "stale") return "bg-accent";
+  if (view?.status === "succeeded") return "bg-success";
+  return "bg-fg-3";
+}
 
-// ---------- 外壳 ----------
+// ---------- 轻媒体画框外壳（1:1 对齐 V3 定稿原型） ----------
 
-function Shell({
+function MediaShell({
   id,
-  kind,
+  title,
+  dotClass,
   selected,
-  status,
-  width = 248,
+  width = 224,
+  toolbar,
   children,
 }: {
   id: string;
-  kind: NodeKind;
+  title: string;
+  dotClass: string;
   selected: boolean;
-  status?: React.ReactNode;
   width?: number;
+  toolbar?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const role = useCanvas().roleOf(id);
+  const { roleOf, openNodeMenu } = useCanvas();
+  const role = roleOf(id);
+
   return (
     <div
       style={{ width }}
-      className={`relative rounded-xl border bg-panel text-fg shadow-[0_6px_20px_rgb(0_0_0/0.18)] transition-[border-color,box-shadow] ${
-        selected ? "border-accent shadow-[0_0_0_1px_var(--accent)]" : "border-border"
+      className={`relative rounded-2xl border bg-card text-fg transition-[border-color,box-shadow] duration-150 ${
+        selected
+          ? "border-cta-bg shadow-[0_0_0_1.5px_var(--cta-bg),var(--shadow-sm)]"
+          : "border-border-strong shadow-soft hover:border-fg-3/50"
       }`}
     >
+      {/* 选中正上方高频浮条（原型同款 .glass-sm 深玻璃；存在工作流角色徽章时自动抬高避让） */}
+      {toolbar && (
+        <NodeToolbar isVisible={selected} position={Position.Top} offset={role ? 34 : 10}>
+          <div className="glass-sm fade-in flex items-center gap-0.5 rounded-xl px-1.5 py-1 text-xs whitespace-nowrap">
+            {toolbar}
+          </div>
+        </NodeToolbar>
+      )}
+
+      {/* 工作流角色徽章（打开工作流发布面板时显示） */}
       {role && (
         <span
           title={role.hint}
-          className={`absolute -top-[22px] left-1 inline-flex h-[18px] max-w-[calc(100%-8px)] items-center gap-1 truncate rounded-md px-1.5 text-[10.5px] font-medium ${
-            role.tone === "output" ? "bg-accent text-accent-fg" : "border border-border bg-panel text-fg-2"
+          className={`absolute -top-6 left-1 inline-flex h-5 max-w-[calc(100%-8px)] items-center gap-1 truncate rounded-full px-2 text-[10.5px] font-medium ${
+            role.tone === "output" ? "bg-cta-bg text-cta-fg" : "border border-border bg-elevated text-fg-2"
           }`}
         >
-          <Icon name={role.tone === "output" ? "columns" : role.tone === "input" ? "package" : "sliders"} size={10} strokeWidth={2.2} />
+          {role.tone === "output" ? (
+            <GitBranch className="size-2.5" strokeWidth={2.2} />
+          ) : role.tone === "input" ? (
+            <Package className="size-2.5" strokeWidth={2.2} />
+          ) : (
+            <SlidersHorizontal className="size-2.5" strokeWidth={2.2} />
+          )}
           {role.label}
         </span>
       )}
-      <div className="flex h-9 items-center gap-2 border-b border-line px-3">
-        <Icon name={ICONS[kind]} size={14} className="text-fg-2" />
-        <span className="text-[12.5px] font-medium">{NODE_META[kind].label}</span>
-        <span className="flex-1" />
-        {status}
+
+      {/* 极简卡片头：状态圆点 + 标题 + ⋯ 菜单 */}
+      <div className="flex h-9 items-center justify-between gap-2 border-b border-line px-3 text-xs">
+        <span className="flex min-w-0 items-center gap-1.5 font-medium text-fg">
+          <span className={`size-2 shrink-0 rounded-full ${dotClass}`} />
+          <span className="truncate">{title}</span>
+        </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            openNodeMenu(id, e.clientX, e.clientY);
+          }}
+          aria-label="节点操作"
+          className="nodrag grid size-6 shrink-0 place-items-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg"
+        >
+          <MoreHorizontal className="size-3.5" strokeWidth={2} />
+        </button>
       </div>
-      <div className="flex flex-col gap-2.5 p-3">{children}</div>
+
+      {/* 纯视觉主体 */}
+      <div className="p-2.5">{children}</div>
     </div>
   );
 }
 
-/** 输出端口：放在节点右侧边缘，带类型颜色。 */
+const barBtn =
+  "inline-flex h-6.5 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-fg-2 transition-colors hover:bg-hover hover:text-fg";
+
 function Out({ port }: { port: PortType }) {
   return <Handle type="source" position={Position.Right} id={port} className={`feiai-handle feiai-port-${port}`} />;
 }
 
-/** 带文字标签的输入端口，一行一个。 */
-function In({ port, filled, label, children }: { port: PortType; filled?: boolean; label?: string; children?: React.ReactNode }) {
-  return (
-    <div className="relative -mx-3 flex min-h-6 items-center gap-2 px-3 text-[11.5px]">
-      <Handle type="target" position={Position.Left} id={port} className={`feiai-handle feiai-port-${port}`} />
-      <span className={filled ? "text-fg-2" : "text-fg-3"}>{label ?? PORT_LABEL[port]}</span>
-      <span className="min-w-0 flex-1 truncate text-right text-fg-3">{children}</span>
-    </div>
-  );
-}
-
-// ---------- 商品 ----------
-
-export const ProductNode = memo(function ProductNode({ id, data, selected }: NodeProps<FlowNode & { type: "product" }>) {
-  const { products, productById, update } = useCanvas();
-  const d = data as ProductNodeData;
-  const p = d.productId ? productById.get(d.productId) : undefined;
-  return (
-    <Shell id={id} kind="product" selected={selected}>
-      <select
-        aria-label="选择商品"
-        value={d.productId ?? ""}
-        onChange={(e) => update(id, { productId: e.target.value || undefined })}
-        className={fieldCls}
-      >
-        <option value="">选择商品…</option>
-        {products
-          .filter((x) => !x.archived || x.id === d.productId)
-          .map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.sku} · {x.name}
-              {x.archived ? "（已归档）" : ""}
-            </option>
-          ))}
-      </select>
-      {p && (
-        <div className="flex gap-2.5">
-          <span className="checker relative size-14 shrink-0 overflow-hidden rounded-lg">
-            {p.imageUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files
-              <img src={p.imageUrl} alt="" className="absolute inset-0 size-full object-contain" />
-            ) : (
-              <span className="absolute inset-0 grid place-items-center text-[10px] text-accent-text">无商品图</span>
-            )}
-          </span>
-          <div className="min-w-0 text-[11.5px] leading-relaxed text-fg-2">
-            <div className="truncate text-fg">{p.name}</div>
-            <div className="line-clamp-2">{p.sellingPoints.join("、") || "没有填写卖点"}</div>
-          </div>
-        </div>
-      )}
-      <Out port="product" />
-    </Shell>
-  );
-});
-
-// ---------- 模板 ----------
-
-export const TemplateNode = memo(function TemplateNode({ id, data, selected }: NodeProps<FlowNode & { type: "template" }>) {
-  const { templates, templateById, update } = useCanvas();
-  const d = data as TemplateNodeData;
-  const t = d.templateId ? templateById.get(d.templateId) : undefined;
-  return (
-    <Shell id={id}
-      kind="template"
-      selected={selected}
-      status={t && <span className="text-[11px] text-fg-3">{TOOL_LABEL[t.tool as keyof typeof TOOL_LABEL] ?? t.tool}</span>}
-    >
-      <div className="flex items-center gap-2">
-        {t ? <TemplateSwatch template={t} className="size-8 shrink-0 rounded-lg border border-line" /> : <span className="size-8 shrink-0 rounded-lg border border-line" />}
-        <select
-          aria-label="选择模板"
-          value={d.templateId ?? ""}
-          onChange={(e) => update(id, { templateId: e.target.value || undefined })}
-          className={fieldCls}
-        >
-          <option value="">选择模板…</option>
-          {(["white_bg", "scene", "video"] as const).map((tool) => (
-            <optgroup key={tool} label={tool === "video" ? "镜头（连到视频节点）" : TOOL_LABEL[tool]}>
-              {templates
-                .filter((x) => x.tool === tool && (!x.archived || x.id === d.templateId))
-                .map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name}
-                    {x.archived ? "（已归档）" : ""}
-                  </option>
-                ))}
-            </optgroup>
-          ))}
-        </select>
-      </div>
-      <Out port="template" />
-    </Shell>
-  );
-});
-
-// ---------- 提示词 ----------
-
-export const PromptNode = memo(function PromptNode({ id, data, selected }: NodeProps<FlowNode & { type: "prompt" }>) {
-  const { update } = useCanvas();
-  const d = data as PromptNodeData;
-  return (
-    <Shell id={id} kind="prompt" selected={selected} status={<span className="text-[11px] text-fg-3 tabular-nums">{d.text.length}/2000</span>}>
-      <textarea
-        aria-label="提示词"
-        value={d.text}
-        maxLength={2000}
-        rows={4}
-        placeholder="可以复用的描述，例如品牌调性：干净、高级、留白多"
-        onChange={(e) => update(id, { text: e.target.value })}
-        className={textareaCls}
-      />
-      <Out port="text" />
-    </Shell>
-  );
-});
-
-// ---------- 图片 ----------
-
-export const ImageNode = memo(function ImageNode({ id, data, selected }: NodeProps<FlowNode & { type: "image" }>) {
-  const { uploadImage, pickImage, preview, update } = useCanvas();
-  const d = data as ImageNodeData;
-  const file = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function onFile(f: File | undefined) {
-    if (!f) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await uploadImage(id, f);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Shell id={id}
-      kind="image"
-      selected={selected}
-      status={d.ref && <span className="text-[11px] text-fg-3">{d.ref.kind === "upload" ? "上传" : "作品库"}</span>}
-    >
-      {d.ref ? (
-        <div className="group relative">
-          <button
-            type="button"
-            onDoubleClick={() => d.ref?.url && preview(d.ref.url, "参考图")}
-            className="checker block aspect-square w-full overflow-hidden rounded-lg"
-            aria-label="参考图，双击查看大图"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files */}
-            <img src={d.ref.url} alt="" className="size-full object-contain" />
-          </button>
-          <button
-            type="button"
-            onClick={() => update(id, { ref: undefined })}
-            className="nodrag absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-md bg-black/55 text-white opacity-0 transition-opacity group-hover:opacity-100"
-            aria-label="移除图片"
-          >
-            <Icon name="close" size={12} />
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => file.current?.click()}
-            className="nodrag flex h-16 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border text-[11px] text-fg-2 hover:border-fg-3 hover:text-fg disabled:opacity-50"
-          >
-            <Icon name="upload" size={15} />
-            {busy ? "上传中…" : "上传"}
-          </button>
-          <button
-            type="button"
-            onClick={() => pickImage(id)}
-            className="nodrag flex h-16 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border text-[11px] text-fg-2 hover:border-fg-3 hover:text-fg"
-          >
-            <Icon name="image" size={15} />
-            从作品库选
-          </button>
-        </div>
-      )}
-      {error && <p className="text-[11px] text-danger">{error}</p>}
-      <input
-        ref={file}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        className="sr-only"
-        onChange={(e) => {
-          void onFile(e.target.files?.[0]);
-          e.target.value = "";
-        }}
-      />
-      <Out port="image" />
-    </Shell>
-  );
-});
-
-// ---------- 生成 ----------
-
-const COUNTS = [1, 2, MAX_COUNT];
-
-function Mini<T extends string | number>({
-  options,
-  value,
-  onChange,
-  label,
-  format,
-}: {
-  options: readonly T[];
-  value: T;
-  onChange: (v: T) => void;
-  label: string;
-  format?: (v: T) => string;
-}) {
-  return (
-    <div role="radiogroup" aria-label={label} className="nodrag grid gap-0.5 rounded-lg border border-border bg-card p-0.5" style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
-      {options.map((o) => (
-        <button
-          key={o}
-          type="button"
-          role="radio"
-          aria-checked={o === value}
-          onClick={() => onChange(o)}
-          className={`h-6 min-w-6 rounded-md px-1.5 text-[11px] whitespace-nowrap transition-colors ${o === value ? "bg-selected text-fg" : "text-fg-2 hover:text-fg"}`}
-        >
-          {format ? format(o) : o}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-export const GenerateNode = memo(function GenerateNode({ id, data, selected }: NodeProps<FlowNode & { type: "generate" }>) {
-  return <GenNode id={id} kind="generate" data={data as GenerateNodeData} selected={selected} />;
-});
-
-export const VideoNode = memo(function VideoNode({ id, data, selected }: NodeProps<FlowNode & { type: "video" }>) {
-  return <GenNode id={id} kind="video" data={data as VideoNodeData} selected={selected} />;
-});
-
-const VIDEO_COUNTS = Array.from({ length: MAX_VIDEO_COUNT }, (_, i) => i + 1);
-const AUDIO = ["无声", "配音"] as const;
-
-/** 生成节点和视频节点：同一套运行记录、结果翻页和运行按钮，视频多了时长和声音。 */
-function GenNode({ id, kind, data: d, selected }: { id: string; kind: "generate" | "video"; data: GenerateNodeData | VideoNodeData; selected: boolean }) {
-  const { models, update, inputsOf, run, productById, templateById } = useCanvas();
-  const video = kind === "video" ? (d as VideoNodeData) : null;
-  const info = inputsOf(id);
-  const toolModels = models.filter((m) => m.tools.includes(info.tool));
-
-  return (
-    <Shell id={id} kind={kind} selected={selected} status={<RunStatus id={id} d={d} />} width={288}>
-      <div className="-mt-0.5 flex flex-col">
-        <In port="product" filled={!!info.productId}>
-          {info.productId ? productById.get(info.productId)?.sku : ""}
-        </In>
-        <In port="template" label={video ? "镜头" : undefined} filled={!!info.templateId}>
-          {info.templateId ? templateById.get(info.templateId)?.name : ""}
-        </In>
-        <In port="text" filled={info.linkedTexts > 0}>
-          {info.linkedTexts > 0 ? `${info.linkedTexts} 段` : ""}
-        </In>
-        <In port="image" label={video ? "首帧" : undefined} filled={info.refs.length > 0}>
-          {video ? (info.refs.length ? "已连接" : info.productId ? "用商品图" : "") : info.refs.length ? `${info.refs.length} 张` : ""}
-        </In>
-      </div>
-
-      <textarea
-        aria-label="提示词"
-        value={d.prompt ?? ""}
-        maxLength={2000}
-        rows={3}
-        placeholder={
-          video
-            ? "描述画面里的运动（可选），例如：杯口冒出热气，镜头慢慢推近"
-            : info.tool === "free"
-              ? "描述想要的画面，或者连一个模板"
-              : "补充描述（可选），例如：画面右侧留出文字区域"
-        }
-        onChange={(e) => update(id, { prompt: e.target.value })}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            run(id);
-          }
-        }}
-        className={textareaCls}
-      />
-
-      <div className="flex items-center gap-1.5">
-        <span className="shrink-0 rounded bg-chip px-1.5 py-0.5 text-[11px] text-fg-2">{TOOL_LABEL[info.tool]}</span>
-        <select
-          aria-label="模型"
-          value={info.model ? `${info.model.providerId}::${info.model.id}` : ""}
-          onChange={(e) => update(id, { modelKey: e.target.value })}
-          className={fieldCls}
-        >
-          {toolModels.map((m) => (
-            <option key={`${m.providerId}::${m.id}`} value={`${m.providerId}::${m.id}`}>
-              {m.name}（{m.creditsPerImage} 点/{video ? "秒" : "张"}）
-            </option>
-          ))}
-        </select>
-      </div>
-      {video ? (
-        <>
-          <Mini label="比例" options={RATIOS} value={d.ratio} onChange={(v) => update(id, { ratio: v })} />
-          <div className="grid grid-cols-[5fr_3fr_4fr] gap-1.5">
-            <Mini label="时长" options={VIDEO_DURATIONS} value={video.duration as 5 | 10} format={(v) => `${v} 秒`} onChange={(v) => update(id, { duration: v })} />
-            <Mini label="条数" options={VIDEO_COUNTS} value={d.count} onChange={(v) => update(id, { count: v })} />
-            <Mini label="声音" options={AUDIO} value={video.audio ? "配音" : "无声"} onChange={(v) => update(id, { audio: v === "配音" })} />
-          </div>
-        </>
-      ) : (
-        <div className="grid grid-cols-[1fr_auto] gap-1.5">
-          <Mini label="比例" options={RATIOS} value={d.ratio} onChange={(v) => update(id, { ratio: v })} />
-          <Mini label="张数" options={COUNTS} value={d.count} onChange={(v) => update(id, { count: v })} />
-        </div>
-      )}
-
-      <RunOutput id={id} d={d} ratio={d.ratio} runLabel="生成" />
-      <Out port={video ? "video" : "image"} />
-    </Shell>
-  );
-}
-
-/** 运行状态：等待上游、排队、生成中、失败、输入已改动、完成。 */
-function RunStatus({ id, d }: { id: string; d: RunData }) {
-  const { tasks, stateOf } = useCanvas();
-  const task = currentTask(d, tasks);
-  const view = task ? tasks.get(task.id) : undefined;
-  if (view?.status === "blocked") return <span className="text-[11px] text-fg-3">等待上游</span>;
-  if (isActive(task)) return <span className="text-[11px] text-accent-text">{view?.status === "queued" ? "排队中" : "生成中…"}</span>;
-  if (view?.status === "failed") return <span className="text-[11px] text-danger">失败</span>;
-  if (stateOf(id) === "stale")
-    return (
-      <span className="text-[11px] text-accent-text" title="输入改过了，结果不是最新的；运行全部时会重新生成">
-        输入已改动
-      </span>
-    );
-  if (view?.status === "succeeded") return <span className="text-[11px] text-success-text">完成</span>;
-  return null;
-}
-
-/** 结果格子、历史翻页、问题提示和运行按钮（生成、编辑、视频节点共用）。 */
-function RunOutput({ id, d, ratio, runLabel }: { id: string; d: RunData; ratio: string; runLabel: string }) {
-  const { tasks, update, inputsOf, run, submitting, preview, detachResult } = useCanvas();
-  const info = inputsOf(id);
-  const task = currentTask(d, tasks);
-  const view = task ? tasks.get(task.id) : undefined;
-  const active = isActive(task);
-  const busy = submitting.has(id);
-  const pos = d.taskIds.length ? Math.min(d.cursor ?? d.taskIds.length - 1, d.taskIds.length - 1) : -1;
-  const outId = view?.status === "succeeded" ? (view.results.find((r) => r.id === d.selected) ?? view.results[0])?.id : undefined;
-  const [w, h] = ratio.split(":").map(Number) as [number, number];
+function InPorts({ ports }: { ports: { port: PortType; top: string }[] }) {
   return (
     <>
-      {/* 结果 */}
-      {view && (
-        <div>
-          {active ? (
-            <div className="grid grid-cols-2 gap-1.5">
-              {Array.from({ length: view.count }, (_, i) => (
-                <div key={i} className="skeleton rounded-lg" style={{ aspectRatio: `${w} / ${h}` }} />
-              ))}
-            </div>
-          ) : view.status === "failed" ? (
-            <p className="rounded-lg border border-danger-line bg-danger-soft px-2.5 py-2 text-[11.5px] text-danger">
-              {view.errorLabel ?? `${runLabel}失败`}，额度已退回
-            </p>
-          ) : (
-            <div className="grid grid-cols-2 gap-1.5">
-              {view.results.map((r, i) =>
-                r.type === "video" ? (
-                  <div key={r.id} data-video-hover className="nodrag fade-in relative overflow-hidden rounded-lg bg-card" style={{ aspectRatio: `${w} / ${h}` }}>
-                    <VideoTile url={r.url} posterUrl={r.posterUrl} durationMs={r.durationMs} label={`视频 ${i + 1}`} className="size-full" />
-                    <a
-                      href={r.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label={`在新标签页打开视频 ${i + 1}`}
-                      className="absolute top-1 right-1 grid size-6 place-items-center rounded-md bg-black/55 text-white"
-                    >
-                      <Icon name="external" size={12} />
-                    </a>
-                  </div>
-                ) : (
-                <div key={r.id} className="group relative">
-                  <button
-                    type="button"
-                    onClick={() => update(id, { selected: r.id })}
-                    onDoubleClick={() => preview(r.url, `${runLabel}结果 ${i + 1}`)}
-                    aria-pressed={r.id === outId}
-                    aria-label={`结果 ${i + 1}${r.id === outId ? "（传给下游）" : ""}，双击查看大图`}
-                    className={`nodrag checker fade-in relative block w-full overflow-hidden rounded-lg transition-shadow ${
-                      r.id === outId ? "ring-2 ring-accent" : "opacity-80 hover:opacity-100"
-                    }`}
-                    style={{ aspectRatio: `${w} / ${h}` }}
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files */}
-                    <img src={r.url} alt="" className="absolute inset-0 size-full object-cover" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => detachResult(id, r)}
-                    title="拆成单独的图片节点"
-                    aria-label={`把结果 ${i + 1} 拆成图片节点`}
-                    className="nodrag absolute top-1 right-1 grid size-6 place-items-center rounded-md bg-black/55 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                  >
-                    <Icon name="detach" size={12} />
-                  </button>
-                </div>
-                ),
-              )}
-            </div>
-          )}
-          {d.taskIds.length > 1 && (
-            <div className="mt-1.5 flex items-center justify-center gap-1 text-[11px] text-fg-3">
-              <button
-                type="button"
-                aria-label="上一次运行"
-                disabled={pos <= 0}
-                onClick={() => update(id, { cursor: pos - 1, selected: undefined })}
-                className="nodrag grid size-5 place-items-center rounded hover:bg-hover disabled:opacity-30"
-              >
-                <Icon name="chevronLeft" size={12} />
-              </button>
-              <span className="tabular-nums">
-                第 {pos + 1} / {d.taskIds.length} 次
-              </span>
-              <button
-                type="button"
-                aria-label="下一次运行"
-                disabled={pos >= d.taskIds.length - 1}
-                onClick={() => update(id, { cursor: pos + 1 === d.taskIds.length - 1 ? undefined : pos + 1, selected: undefined })}
-                className="nodrag grid size-5 place-items-center rounded hover:bg-hover disabled:opacity-30"
-              >
-                <Icon name="chevronRight" size={12} />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {info.problems.length > 0 && !active && <p className="text-[11px] leading-relaxed text-fg-3">{info.problems[0]}</p>}
-      <button
-        type="button"
-        onClick={() => run(id)}
-        disabled={busy || active || info.problems.length > 0}
-        title={info.upstream ? `会先运行 ${info.upstream} 个还没出图的上游节点` : "Ctrl / ⌘ + Enter"}
-        className="nodrag inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-accent text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-40"
-      >
-        <Icon name="sparkle" size={13} />
-        {busy
-          ? "提交中…"
-          : `${view ? "再来一次" : "运行"}${info.upstream ? `（含上游 ${info.upstream} 个）` : ""} · ${info.total} 点`}
-      </button>
+      {ports.map((p) => (
+        <Handle
+          key={p.port}
+          type="target"
+          position={Position.Left}
+          id={p.port}
+          style={{ top: p.top }}
+          className={`feiai-handle feiai-port-${p.port}`}
+        />
+      ))}
     </>
   );
 }
 
-// ---------- 编辑 ----------
+// ---------- 1. 商品输入节点 ----------
 
-const EDIT_ICONS: Record<CanvasEditOp, IconName> = { outpaint: "expand", upscale: "upscale", instruct: "wand", remove_text: "textOff", cutout: "scissors" };
-
-export const EditNode = memo(function EditNode({ id, data, selected }: NodeProps<FlowNode & { type: "edit" }>) {
-  const { models, update, inputsOf, run, nodeRatio } = useCanvas();
-  const d = data as EditNodeData;
-  const info = inputsOf(id);
-  const meta = EDIT_META[d.op];
-  const opModels = models.filter((m) => m.tools.includes("edit") && m.editOps?.includes(d.op));
-  const preset = EXPAND_PRESETS.find((p) => JSON.stringify(p.expand) === JSON.stringify(d.expand ?? DEFAULT_EXPAND))?.id ?? "custom";
+export const ProductNode = memo(function ProductNode({ id, data, selected }: NodeProps<FlowNode & { type: "product" }>) {
+  const { productById, canvasId, canvasName } = useCanvas();
+  const d = data as ProductNodeData;
+  const p = d.productId ? productById.get(d.productId) : undefined;
+  const returnQuery = `&returnTo=${encodeURIComponent(`/canvas/${canvasId}`)}&returnTitle=${encodeURIComponent(canvasName)}`;
 
   return (
-    <Shell id={id} kind="edit" selected={selected} status={<RunStatus id={id} d={d} />} width={268}>
-      <div className="-mt-0.5 flex flex-col">
-        <In port="image" label="原图" filled={info.refs.length > 0}>
-          {info.refs.length ? "已连接" : ""}
-        </In>
-        {meta.prompt !== "none" && (
-          <In port="text" filled={info.linkedTexts > 0}>
-            {info.linkedTexts > 0 ? `${info.linkedTexts} 段` : ""}
-          </In>
-        )}
-      </div>
-
-      <div role="radiogroup" aria-label="编辑操作" className="nodrag grid grid-cols-5 gap-0.5 rounded-lg border border-border bg-card p-0.5">
-        {CANVAS_EDIT_OPS.map((op) => (
-          <button
-            key={op}
-            type="button"
-            role="radio"
-            aria-checked={op === d.op}
-            aria-label={EDIT_META[op].label}
-            title={`${EDIT_META[op].label}：${EDIT_META[op].hint}`}
-            onClick={() => update(id, { op, modelKey: undefined })}
-            className={`grid h-7 place-items-center rounded-md transition-colors ${op === d.op ? "bg-selected text-fg" : "text-fg-2 hover:text-fg"}`}
-          >
-            <Icon name={EDIT_ICONS[op]} size={14} />
-          </button>
-        ))}
-      </div>
-      <p className="-mt-1 text-[11px] leading-relaxed text-fg-3">
-        <span className="font-medium text-fg-2">{meta.label}</span> · {meta.hint}
-      </p>
-
-      {d.op === "outpaint" && (
-        <select
-          aria-label="扩图方向"
-          value={preset}
-          onChange={(e) => update(id, { expand: EXPAND_PRESETS.find((p) => p.id === e.target.value)?.expand })}
-          className={fieldCls}
-        >
-          {EXPAND_PRESETS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-          {preset === "custom" && <option value="custom">自定义</option>}
-        </select>
+    <MediaShell
+      id={id}
+      title="商品输入"
+      dotClass={p ? "bg-success" : "bg-fg-3"}
+      selected={selected}
+      width={220}
+      toolbar={
+        <>
+          <span className="px-2 text-[11px] text-fg-3">下方操作台可快速切换 SKU</span>
+          {p && (
+            <Link href={`/edit?src=product:${p.id}${returnQuery}`} className={barBtn}>
+              <Wand2 className="size-3" />
+              精修原图
+            </Link>
+          )}
+        </>
+      }
+    >
+      {p ? (
+        <div className="flex items-center gap-2.5">
+          <div className="studio-stage relative size-16 shrink-0 overflow-hidden rounded-xl border border-line">
+            {p.imageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={p.imageUrl} alt={p.name} className="size-full object-contain p-1.5" />
+            ) : (
+              <span className="grid size-full place-items-center text-[10px] text-fg-3">无图</span>
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-xs font-semibold text-fg">{p.name}</div>
+            <div className="mt-1 font-mono text-[11px] text-fg-3">{p.sku}</div>
+          </div>
+        </div>
+      ) : (
+        <div className="grid h-16 place-items-center rounded-xl border border-dashed border-border text-xs text-fg-3">
+          点击底部选择商品 SKU
+        </div>
       )}
-      {d.op === "upscale" && (
-        <Mini label="放大倍数" options={UPSCALE_FACTORS} value={(d.scale ?? 2) as 2 | 3 | 4} format={(v) => `${v} 倍`} onChange={(v) => update(id, { scale: v })} />
-      )}
-      {meta.prompt !== "none" && (
-        <textarea
-          aria-label="提示词"
-          value={d.prompt ?? ""}
-          maxLength={800}
-          rows={2}
-          placeholder={d.op === "instruct" ? "怎么改，例如：背景换成海边日落" : "扩出来的部分画什么（可选），例如：木质桌面延伸"}
-          onChange={(e) => update(id, { prompt: e.target.value })}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              run(id);
-            }
-          }}
-          className={textareaCls}
-        />
-      )}
-
-      <div className={`grid gap-1.5 ${meta.multi ? "grid-cols-[1fr_auto]" : ""}`}>
-        <select
-          aria-label="模型"
-          value={info.model ? `${info.model.providerId}::${info.model.id}` : ""}
-          onChange={(e) => update(id, { modelKey: e.target.value })}
-          className={fieldCls}
-        >
-          {opModels.length === 0 && <option value="">没有支持「{meta.label}」的模型</option>}
-          {opModels.map((m) => (
-            <option key={`${m.providerId}::${m.id}`} value={`${m.providerId}::${m.id}`}>
-              {m.name}（{m.creditsPerImage ? `${m.creditsPerImage} 点/张` : "免费"}）
-            </option>
-          ))}
-        </select>
-        {meta.multi && <Mini label="张数" options={EDIT_COUNTS} value={d.count} onChange={(v) => update(id, { count: v })} />}
-      </div>
-
-      <RunOutput id={id} d={d} ratio={nodeRatio(id)} runLabel="编辑" />
-      <Out port="image" />
-    </Shell>
+      <Out port="product" />
+    </MediaShell>
   );
 });
 
-const EDIT_COUNTS = [1, 2, 4];
+// ---------- 2. 风格模板节点 ----------
 
-// ---------- 导出 ----------
+export const TemplateNode = memo(function TemplateNode({ id, data, selected }: NodeProps<FlowNode & { type: "template" }>) {
+  const { templateById } = useCanvas();
+  const d = data as TemplateNodeData;
+  const t = d.templateId ? templateById.get(d.templateId) : undefined;
+
+  return (
+    <MediaShell id={id} title="风格模板" dotClass={t ? "bg-success" : "bg-fg-3"} selected={selected} width={212}>
+      {t ? (
+        <div className="flex items-center gap-2.5">
+          <TemplateSwatch template={t} className="size-12 shrink-0 rounded-xl border border-line" />
+          <div className="min-w-0">
+            <div className="truncate text-xs font-semibold text-fg">{t.name}</div>
+            <div className="mt-0.5 text-[11px] text-fg-3">{TOOL_LABEL[t.tool as keyof typeof TOOL_LABEL] ?? t.tool}</div>
+          </div>
+        </div>
+      ) : (
+        <div className="grid h-12 place-items-center rounded-xl border border-dashed border-border text-xs text-fg-3">
+          点击底部选择风格模板
+        </div>
+      )}
+      <Out port="template" />
+    </MediaShell>
+  );
+});
+
+// ---------- 3. 提示词节点 ----------
+
+export const PromptNode = memo(function PromptNode({ id, data, selected }: NodeProps<FlowNode & { type: "prompt" }>) {
+  const d = data as PromptNodeData;
+  return (
+    <MediaShell id={id} title="提示词" dotClass={d.text.trim() ? "bg-success" : "bg-fg-3"} selected={selected} width={220}>
+      <div className="min-h-[56px] rounded-xl bg-surface/80 p-2.5 text-xs leading-relaxed text-fg-2">
+        {d.text.trim() ? <p className="line-clamp-3">{d.text}</p> : <span className="text-fg-3">选中节点后在底部输入可复用提示词…</span>}
+      </div>
+      <Out port="text" />
+    </MediaShell>
+  );
+});
+
+// ---------- 4. 参考图片节点 ----------
+
+export const ImageNode = memo(function ImageNode({ id, data, selected }: NodeProps<FlowNode & { type: "image" }>) {
+  const { pickImage, preview } = useCanvas();
+  const d = data as ImageNodeData;
+
+  return (
+    <MediaShell
+      id={id}
+      title="参考图片"
+      dotClass={d.ref ? "bg-success" : "bg-fg-3"}
+      selected={selected}
+      width={200}
+      toolbar={
+        <>
+          <button type="button" onClick={() => pickImage(id)} className={barBtn}>
+            <ImageIcon className="size-3" />
+            更换图片
+          </button>
+          {d.ref?.url && (
+            <button type="button" onClick={() => d.ref?.url && preview(d.ref.url, "参考图")} className={barBtn}>
+              查看大图
+            </button>
+          )}
+        </>
+      }
+    >
+      {d.ref ? (
+        <button
+          type="button"
+          onDoubleClick={() => d.ref?.url && preview(d.ref.url, "参考图")}
+          className="nodrag checker block aspect-square w-full overflow-hidden rounded-xl border border-line"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={d.ref.url} alt="" className="size-full object-cover" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => pickImage(id)}
+          className="nodrag flex aspect-[4/3] w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border text-xs text-fg-3 transition-colors hover:border-border-strong hover:text-fg"
+        >
+          <Upload className="size-4" strokeWidth={1.75} />
+          <span>选图 / 上传</span>
+        </button>
+      )}
+      <Out port="image" />
+    </MediaShell>
+  );
+});
+
+// ---------- 5 & 6. 场景图生成 & 商品视频节点（媒体画框流） ----------
+
+export const GenerateNode = memo(function GenerateNode({ id, data, selected }: NodeProps<FlowNode & { type: "generate" }>) {
+  return <GenMediaNode id={id} kind="generate" data={data as GenerateNodeData} selected={selected} />;
+});
+
+export const VideoNode = memo(function VideoNode({ id, data, selected }: NodeProps<FlowNode & { type: "video" }>) {
+  return <GenMediaNode id={id} kind="video" data={data as VideoNodeData} selected={selected} />;
+});
+
+function GenMediaNode({ id, kind, data: d, selected }: { id: string; kind: "generate" | "video"; data: GenerateNodeData | VideoNodeData; selected: boolean }) {
+  const { tasks, update, inputsOf, templateById, preview, detachResult, enterSelectMode, starResult, quickExport, run, spawnEditNode, canvasId, canvasName } =
+    useCanvas();
+  const isVid = kind === "video";
+  const video = isVid ? (d as VideoNodeData) : null;
+  const info = inputsOf(id);
+  const task = currentTask(d, tasks);
+  const view = task ? tasks.get(task.id) : undefined;
+  const active = isActive(task);
+  const dot = statusDotClass(id, d);
+
+  const selectedRes = view?.status === "succeeded" ? view.results.find((r) => r.id === d.selected) ?? view.results[0] : undefined;
+  const selectedIdx = selectedRes && view ? view.results.findIndex((r) => r.id === selectedRes.id) : -1;
+  const tplName = info.templateId ? templateById.get(info.templateId)?.name : undefined;
+  const pos = d.taskIds.length ? Math.min(d.cursor ?? d.taskIds.length - 1, d.taskIds.length - 1) : -1;
+  const returnQuery = `&returnTo=${encodeURIComponent(`/canvas/${canvasId}`)}&returnTitle=${encodeURIComponent(canvasName)}`;
+
+  const title = isVid ? `商品视频 · ${video?.duration ?? 5}s` : TOOL_LABEL[info.tool] ?? "场景图生成";
+
+  const toolbar = isVid ? (
+    <>
+      {selectedRes && (
+        <a href={selectedRes.url} target="_blank" rel="noreferrer" className={barBtn}>
+          <Play className="size-3" />
+          预览
+        </a>
+      )}
+      <button type="button" onClick={() => enterSelectMode(id)} className={barBtn}>
+        <Target className="size-3" />
+        画布参考
+      </button>
+      {selectedRes && (
+        <button type="button" onClick={() => void starResult(selectedRes.id)} className={`${barBtn} !text-accent`}>
+          <Star className="size-3" />
+          存资产
+        </button>
+      )}
+      {selectedRes && (
+        <a href={selectedRes.url} download className={barBtn}>
+          <Download className="size-3" />
+          下载
+        </a>
+      )}
+    </>
+  ) : (
+    <>
+      {selectedRes && (
+        <Link href={`/edit?src=result:${selectedRes.id}${returnQuery}`} className={barBtn}>
+          <Wand2 className="size-3" />
+          消除/重绘
+        </Link>
+      )}
+      <button type="button" onClick={() => spawnEditNode(id, "upscale")} title="在画布原地派生下游 2× 超清节点（零跳转）" className={barBtn}>
+        <ZoomIn className="size-3" />
+        高清 2×
+      </button>
+      <button type="button" onClick={() => spawnEditNode(id, "outpaint")} title="在画布原地派生下游智能扩图节点（零跳转）" className={barBtn}>
+        <Maximize2 className="size-3" />
+        扩图
+      </button>
+      {selectedRes && (
+        <button type="button" onClick={() => detachResult(id, selectedRes)} className={barBtn}>
+          <Unplug className="size-3" />
+          拆图
+        </button>
+      )}
+      <button type="button" onClick={() => enterSelectMode(id)} className={barBtn}>
+        <Target className="size-3" />
+        标注
+      </button>
+      {selectedRes && (
+        <button type="button" onClick={() => void starResult(selectedRes.id)} className={`${barBtn} !text-accent`}>
+          <Star className="size-3" />
+          存资产
+        </button>
+      )}
+      {view?.status === "succeeded" && view.results.length > 0 && (
+        <button type="button" onClick={() => quickExport(view.results.map((r) => r.id))} className={barBtn}>
+          <Download className="size-3" />
+          导出
+        </button>
+      )}
+    </>
+  );
+
+  return (
+    <MediaShell id={id} title={title} dotClass={dot} selected={selected} width={236} toolbar={toolbar}>
+      <InPorts
+        ports={[
+          { port: "product", top: "24%" },
+          { port: "template", top: "44%" },
+          { port: "text", top: "64%" },
+          { port: "image", top: "82%" },
+        ]}
+      />
+
+      {/* 媒体画框主体 */}
+      {active ? (
+        <div className="grid grid-cols-2 gap-1.5">
+          {Array.from({ length: Math.min(4, view?.count ?? d.count) }, (_, i) => (
+            <div key={i} className="breathe-card grid aspect-square place-items-center rounded-xl border border-line">
+              <Loader2 className="size-4 animate-spin text-accent" />
+            </div>
+          ))}
+        </div>
+      ) : view?.status === "failed" ? (
+        <div className="rounded-xl border border-danger-line bg-danger-soft p-3 text-xs text-danger">
+          {view.errorLabel ?? "生成失败"}，额度已退回
+        </div>
+      ) : view?.status === "succeeded" && view.results.length > 0 ? (
+        isVid ? (
+          <div className="nodrag relative aspect-[16/9] overflow-hidden rounded-xl bg-surface">
+            <VideoTile
+              url={view.results[0]!.url}
+              posterUrl={view.results[0]!.posterUrl}
+              durationMs={view.results[0]!.durationMs}
+              label="商品视频"
+              className="size-full"
+            />
+            <a
+              href={view.results[0]!.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="新标签打开视频"
+              className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-md bg-black/60 text-white"
+            >
+              <ExternalLink className="size-3" />
+            </a>
+          </div>
+        ) : (
+          <div className={`grid gap-1.5 ${view.results.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+            {view.results.map((r, i) => {
+              const isOut = r.id === selectedRes?.id;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    update(id, { selected: r.id });
+                  }}
+                  onDoubleClick={() => preview(r.url, `${title} #${i + 1}`)}
+                  className={`nodrag checker blur-in relative aspect-square w-full overflow-hidden rounded-xl transition-all ${
+                    isOut ? "ring-[1.5px] ring-cta-bg" : "opacity-80 hover:opacity-100"
+                  }`}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={r.url} alt="" className="size-full object-cover" />
+                </button>
+              );
+            })}
+          </div>
+        )
+      ) : (
+        <button
+          type="button"
+          onClick={() => run(id)}
+          disabled={info.problems.length > 0}
+          className="nodrag flex aspect-[16/10] w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-surface/60 text-xs text-fg-3 transition-colors hover:border-border-strong hover:text-fg disabled:cursor-default disabled:opacity-70"
+        >
+          <Sparkles className="size-4 text-accent opacity-80" strokeWidth={1.75} />
+          <span>{info.problems[0] ?? "点击底部配置或运行生成"}</span>
+        </button>
+      )}
+
+      {/* 底部 1 行精简元信息（模板名 + 已选编号 / 翻页） */}
+      <div className="mt-2 flex items-center justify-between gap-2 px-0.5 text-[11px] text-fg-2">
+        <span className="truncate">{tplName ? `模板：${tplName}` : `${d.ratio} · ${d.count}${isVid ? "条" : "张"}`}</span>
+        <div className="flex shrink-0 items-center gap-1 text-fg-3 tabular-nums">
+          {selectedIdx >= 0 && !isVid && <span>已选 #{selectedIdx + 1}</span>}
+          {d.taskIds.length > 1 && (
+            <>
+              <button
+                type="button"
+                disabled={pos <= 0}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  update(id, { cursor: pos - 1, selected: undefined });
+                }}
+                aria-label="上一次"
+                className="nodrag grid size-4 place-items-center rounded hover:bg-hover disabled:opacity-30"
+              >
+                <ChevronLeft className="size-3" />
+              </button>
+              <span>
+                {pos + 1}/{d.taskIds.length}
+              </span>
+              <button
+                type="button"
+                disabled={pos >= d.taskIds.length - 1}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  update(id, { cursor: pos + 1 === d.taskIds.length - 1 ? undefined : pos + 1, selected: undefined });
+                }}
+                aria-label="下一次"
+                className="nodrag grid size-4 place-items-center rounded hover:bg-hover disabled:opacity-30"
+              >
+                <ChevronRight className="size-3" />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <Out port={isVid ? "video" : "image"} />
+    </MediaShell>
+  );
+}
+
+// ---------- 7. 智能精修节点 ----------
+
+export const EditNode = memo(function EditNode({ id, data, selected }: NodeProps<FlowNode & { type: "edit" }>) {
+  const { tasks, inputsOf, preview, starResult, quickExport, canvasId, canvasName } = useCanvas();
+  const d = data as EditNodeData;
+  const meta = EDIT_META[d.op];
+  const info = inputsOf(id);
+  const task = currentTask(d, tasks);
+  const view = task ? tasks.get(task.id) : undefined;
+  const active = isActive(task);
+  const dot = statusDotClass(id, d);
+  const selectedRes = view?.status === "succeeded" ? view.results.find((r) => r.id === d.selected) ?? view.results[0] : undefined;
+  const title = d.op === "upscale" ? `超清精修 ${d.scale ?? 2}×` : meta.label;
+  const returnQuery = `&returnTo=${encodeURIComponent(`/canvas/${canvasId}`)}&returnTitle=${encodeURIComponent(canvasName)}`;
+
+  return (
+    <MediaShell
+      id={id}
+      title={title}
+      dotClass={dot}
+      selected={selected}
+      width={220}
+      toolbar={
+        <>
+          {selectedRes && (
+            <Link href={`/edit?src=result:${selectedRes.id}${returnQuery}`} className={barBtn}>
+              <Wand2 className="size-3" />
+              画笔精修
+            </Link>
+          )}
+          {selectedRes && (
+            <button type="button" onClick={() => void starResult(selectedRes.id)} className={`${barBtn} !text-accent`}>
+              <Star className="size-3" />
+              存资产
+            </button>
+          )}
+          {selectedRes && (
+            <button type="button" onClick={() => quickExport([selectedRes.id])} className={barBtn}>
+              <Download className="size-3" />
+              导出
+            </button>
+          )}
+        </>
+      }
+    >
+      <InPorts
+        ports={[
+          { port: "image", top: "38%" },
+          { port: "text", top: "68%" },
+        ]}
+      />
+      {active ? (
+        <div className="breathe-card grid aspect-[16/10] place-items-center rounded-xl border border-line">
+          <Loader2 className="size-4 animate-spin text-accent" />
+        </div>
+      ) : selectedRes ? (
+        <button
+          type="button"
+          onDoubleClick={() => preview(selectedRes.url, title)}
+          className="nodrag checker blur-in block aspect-[16/10] w-full overflow-hidden rounded-xl"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={selectedRes.url} alt="" className="size-full object-cover" />
+        </button>
+      ) : (
+        <div className="grid aspect-[16/10] place-items-center rounded-xl border border-dashed border-border bg-surface/60 px-3 text-center text-[11px] text-fg-3">
+          {info.refs.length ? `已连原图 · 底部配置「${meta.label}」` : "连入上游图片节点"}
+        </div>
+      )}
+      <Out port="image" />
+    </MediaShell>
+  );
+});
+
+// ---------- 8. 多平台导出节点 ----------
 
 export const ExportNode = memo(function ExportNode({ id, selected }: NodeProps<FlowNode & { type: "export" }>) {
   const { exportCount, openExport } = useCanvas();
   const n = exportCount(id);
+
   return (
-    <Shell id={id} kind="export" selected={selected} width={220}>
-      <In port="image" filled={n > 0}>
-        {n ? `${n} 个` : ""}
-      </In>
-      <In port="video" />
-      <p className="text-[11px] leading-relaxed text-fg-3">连接生成、编辑或视频节点，导出它当前那次运行的全部结果；图片按平台尺寸打包，视频原样导出，按 SKU 分目录。</p>
+    <MediaShell
+      id={id}
+      title="多平台导出"
+      dotClass={n > 0 ? "bg-success" : "bg-fg-3"}
+      selected={selected}
+      width={176}
+      toolbar={
+        <button type="button" disabled={n === 0} onClick={() => openExport(id)} className={`${barBtn} !font-semibold !text-fg disabled:opacity-40`}>
+          <Download className="size-3" />
+          立即打包导出 {n ? `(${n})` : ""}
+        </button>
+      }
+    >
+      <InPorts
+        ports={[
+          { port: "image", top: "38%" },
+          { port: "video", top: "68%" },
+        ]}
+      />
+      <div className="space-y-1.5 text-[11px] text-fg-2">
+        <div className="rounded-lg bg-pill px-2.5 py-1">淘宝 800×800</div>
+        <div className="rounded-lg bg-pill px-2.5 py-1">小红书 3:4</div>
+        <div className="rounded-lg bg-pill px-2.5 py-1">抖店 9:16</div>
+      </div>
       <button
         type="button"
         disabled={n === 0}
         onClick={() => openExport(id)}
-        className="nodrag inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border text-xs text-fg-btn hover:bg-hover disabled:opacity-40"
+        className="nodrag mt-2.5 inline-flex h-7.5 w-full items-center justify-center gap-1 rounded-xl bg-cta-bg text-[11.5px] font-semibold text-cta-fg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
       >
-        <Icon name="download" size={13} />
-        {n ? `导出 ${n} 个` : "导出"}
+        <Download className="size-3" strokeWidth={2} />
+        {n ? `打包导出 ${n} 项` : "等待连接"}
       </button>
-    </Shell>
+    </MediaShell>
   );
 });
 

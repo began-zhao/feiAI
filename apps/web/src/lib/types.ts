@@ -11,8 +11,9 @@ export interface TaskView {
   cost: number;
   count: number;
   aspectRatio: string;
-  /** 视频任务的时长（秒） */
+  /** 视频任务的时长（秒）与模式 */
   duration: number | null;
+  videoMode?: "first_frame" | "first_last" | "text_to_video" | "omni_ref" | null;
   userPrompt: string | null;
   productId: string | null;
   templateId: string | null;

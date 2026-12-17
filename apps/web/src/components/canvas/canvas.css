@@ -1,94 +1,115 @@
-/* 节点画布：把 React Flow 的变量映射到 Graphite Studio 的颜色 token，深浅色自动跟随 */
+/* 节点画布：1:1 对齐 V3 定稿原型（克制黑曜点阵 + 中性灰/柔和暖橙连线 + 皇家蓝参考状态锁） */
 .feiai-flow {
-  --port-product: #ff7a2f;
-  --port-template: #a78bfa;
-  --port-text: #60a5fa;
-  --port-image: #34d399;
-  --port-video: #f472b6;
+  --port-neutral: #787f8c;
+  --port-product: #ff782e;
+  --edge-neutral: rgba(161, 167, 179, 0.34);
+  --edge-product: rgba(255, 120, 46, 0.58);
 }
 [data-theme="light"] .feiai-flow {
-  --port-template: #7c5cf0;
-  --port-text: #2f7fe0;
-  --port-image: #1fa874;
-  --port-video: #d6337f;
+  --port-neutral: #7c828f;
+  --port-product: #e8641c;
+  --edge-neutral: rgba(82, 88, 102, 0.32);
+  --edge-product: rgba(232, 100, 28, 0.56);
 }
 
 .feiai-flow .react-flow {
   --xy-background-color: var(--canvas);
-  --xy-background-pattern-color: var(--border);
-  --xy-edge-stroke: var(--fg-3);
-  --xy-edge-stroke-width: 1.6;
+  --xy-background-pattern-color: var(--dot);
+  --xy-edge-stroke: var(--edge-neutral);
+  --xy-edge-stroke-width: 1.65;
   --xy-edge-stroke-selected: var(--accent);
   --xy-connectionline-stroke: var(--accent);
-  --xy-connectionline-stroke-width: 1.6;
-  --xy-minimap-background-color: var(--panel);
-  --xy-minimap-mask-background-color: rgb(0 0 0 / 0.35);
-  --xy-minimap-node-background-color: var(--chip);
-  --xy-controls-button-background-color: var(--panel);
-  --xy-controls-button-background-color-hover: var(--hover);
-  --xy-controls-button-color: var(--fg-2);
-  --xy-controls-button-color-hover: var(--fg);
-  --xy-controls-button-border-color: var(--line);
-  --xy-controls-box-shadow: var(--shadow);
-  --xy-selection-background-color: color-mix(in srgb, var(--accent) 10%, transparent);
-  --xy-selection-border: 1px dashed var(--accent);
+  --xy-connectionline-stroke-width: 1.75;
+  --xy-minimap-background-color: var(--dock);
+  --xy-minimap-mask-background-color: rgb(0 0 0 / 0.42);
+  --xy-minimap-node-background-color: var(--pill-active);
+  --xy-selection-background-color: color-mix(in srgb, var(--cta-bg) 8%, transparent);
+  --xy-selection-border: 1px dashed var(--border-strong);
   --xy-node-boxshadow-selected: none;
 }
 [data-theme="light"] .feiai-flow .react-flow {
-  --xy-minimap-mask-background-color: rgb(16 18 24 / 0.08);
+  --xy-minimap-mask-background-color: rgb(15 23 42 / 0.08);
 }
 
-.feiai-flow .react-flow__controls {
-  border-radius: 10px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  margin: 12px;
-}
 .feiai-flow .react-flow__minimap {
-  border-radius: 10px;
+  border-radius: 14px;
   overflow: hidden;
   border: 1px solid var(--border);
-  margin: 12px;
+  backdrop-filter: blur(18px);
+  box-shadow: var(--shadow-sm);
+  margin: 14px;
 }
 
-/* 自定义节点自带外壳，去掉默认节点样式 */
 .feiai-flow .react-flow__node {
-  border-radius: 12px;
+  border-radius: 16px;
 }
 
-/* 端口：按类型着色，放大命中区域 */
+/* 端口：去彩虹化，仅商品主输入端口用克制暖橙，其余端口为中性金属灰 */
 .feiai-flow .feiai-handle {
-  width: 11px;
-  height: 11px;
-  border: 2px solid var(--panel);
-  background: var(--port-image);
-  transition: transform 120ms ease;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--card);
+  background: var(--port-neutral);
+  transition: transform 140ms ease, background-color 140ms ease;
 }
 .feiai-flow .feiai-handle:hover,
 .feiai-flow .react-flow__handle.connectingto {
-  transform: translate(-50%, -50%) scale(1.35);
+  background: var(--cta-bg);
+  transform: translate(-50%, -50%) scale(1.38);
 }
 .feiai-flow .react-flow__handle-right.feiai-handle:hover {
-  transform: translate(50%, -50%) scale(1.35);
+  transform: translate(50%, -50%) scale(1.38);
 }
 .feiai-flow .react-flow__handle.connectionindicator:not(.valid) {
   cursor: crosshair;
 }
-.feiai-flow .feiai-port-product { background: var(--port-product); }
-.feiai-flow .feiai-port-template { background: var(--port-template); }
-.feiai-flow .feiai-port-text { background: var(--port-text); }
-.feiai-flow .feiai-port-image { background: var(--port-image); }
-.feiai-flow .feiai-port-video { background: var(--port-video); }
+.feiai-flow .feiai-port-product {
+  background: var(--port-product);
+}
+.feiai-flow .feiai-port-template,
+.feiai-flow .feiai-port-text,
+.feiai-flow .feiai-port-image,
+.feiai-flow .feiai-port-video {
+  background: var(--port-neutral);
+}
 
-/* 连线颜色和端口类型一致，选中时用强调色 */
-.feiai-flow .feiai-edge-product path { stroke: var(--port-product); }
-.feiai-flow .feiai-edge-template path { stroke: var(--port-template); }
-.feiai-flow .feiai-edge-text path { stroke: var(--port-text); }
-.feiai-flow .feiai-edge-image path { stroke: var(--port-image); }
-.feiai-flow .feiai-edge-video path { stroke: var(--port-video); }
-.feiai-flow .react-flow__edge path { stroke-opacity: 0.75; }
-.feiai-flow .react-flow__edge.selected path,
-.feiai-flow .react-flow__edge:hover path {
-  stroke-opacity: 1;
-  stroke-width: 2.4;
+/* 连线：精准作用于 .react-flow__edge-path（不染 20px 透明热区），主链路暖橙、其余中性灰 */
+.feiai-flow .react-flow__edge-path {
+  stroke: var(--edge-neutral);
+  stroke-width: 1.65;
+  transition: stroke 150ms ease, stroke-width 150ms ease;
+}
+.feiai-flow .feiai-edge-product .react-flow__edge-path {
+  stroke: var(--edge-product);
+  stroke-width: 1.8;
+}
+.feiai-flow .react-flow__edge.selected .react-flow__edge-path,
+.feiai-flow .react-flow__edge:hover .react-flow__edge-path {
+  stroke: var(--accent);
+  stroke-width: 2.2;
+}
+
+/* 皇家蓝「画布参考 / 标记」状态锁：悬停节点亮起皇家蓝外发光 + 十字准星 */
+.feiai-flow.canvas-select-mode .react-flow__node:hover > div {
+  border-color: #3b82f6 !important;
+  box-shadow: 0 0 0 2px #3b82f6, 0 0 28px rgba(37, 99, 235, 0.42) !important;
+  cursor: crosshair !important;
+}
+
+/* 左侧悬浮工具轨：借鉴即梦 AI「鼠标移入整条统一展开文字标签」 */
+.canvas-rail-label {
+  opacity: 0;
+  max-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  transition:
+    opacity 150ms ease,
+    max-width 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-right 150ms ease;
+}
+.canvas-rail-wrap:hover .canvas-rail-label,
+.canvas-rail-wrap:focus-within .canvas-rail-label {
+  opacity: 1;
+  max-width: 96px;
+  padding-right: 10px;
 }

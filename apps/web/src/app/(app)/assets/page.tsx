@@ -20,7 +20,6 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
 
   return (
     <AssetLibrary
-      key={JSON.stringify(filters)}
       filters={filters}
       initialItems={items.map((a) => toAssetView(a, user.id))}
       initialNext={next}

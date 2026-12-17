@@ -34,7 +34,7 @@ import {
   updateLayoutSchema,
   updateMemberSchema,
 } from "@feiai/core/validation";
-import { toAssetView, toBatchSummaryView, toLayoutSummaryView, toProductView, toTemplateRowView, toTemplateView } from "@/lib/view-model";
+import { toAssetView, toBatchSummaryView, toLayoutSummaryView, toProductView, toTemplateRowView, toTemplateView, toWorkflowView } from "@/lib/view-model";
 import { z } from "zod";
 import type { DemoUser } from "./dataset";
 import { exportZip } from "./export";
@@ -109,7 +109,10 @@ on("GET", "/api/tasks", ({ url, s }) => {
     const ids = new Set(z.array(z.uuid("id 无效")).max(100).parse(raw.split(",").filter(Boolean)));
     return json({ tasks: tasksWhere(s, (t) => t.userId === meId && ids.has(t.id)).map(taskView) });
   }
-  return json({ tasks: tasksWhere(s, (t) => t.userId === meId && !t.batchId && !t.canvasId, 30).map(taskView) });
+  const includeAll = url.searchParams.get("all") === "1";
+  return json({
+    tasks: tasksWhere(s, (t) => t.userId === meId && (includeAll || (!t.batchId && !t.canvasId)), includeAll ? 20 : 30).map(taskView),
+  });
 });
 
 on("POST", "/api/tasks", async ({ req, s }) => {
@@ -368,6 +371,13 @@ on("POST", "/api/canvases/:id/workflow", async ({ req, params, s }) => {
   });
   return json({ id: wf.id, version: wf.version }, 201);
 });
+
+on("GET", "/api/workflows", ({ s }) =>
+  json({
+    workflows: L.listWorkflows(s).map(toWorkflowView),
+    isAdmin: me(s).role === "admin",
+  }),
+);
 
 on("DELETE", "/api/workflows/:id", ({ params, s }) => {
   L.deleteWorkflow(s, id(params[0]));

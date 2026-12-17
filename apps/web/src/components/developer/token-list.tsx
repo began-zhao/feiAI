@@ -1,11 +1,12 @@
 "use client";
 
+import { KeyRound, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/client";
 import type { AdminApiTokenView, ApiTokenView } from "@/lib/types";
-import { Icon } from "../icon";
-import { Dialog, ErrorNote, Field, btnPrimary, btnSecondary, btnSmall, inputCls } from "../ui";
+import { toast } from "../toast";
+import { ConfirmDialog, Dialog, ErrorNote, Field, btnPrimary, btnSecondary, btnSmall, inputCls } from "../ui";
 import { CodeBlock, CopyButton } from "./code";
 
 const fmt = (n: number) => n.toLocaleString("zh-CN");
@@ -38,54 +39,95 @@ function useRevoke() {
   const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  async function revoke(t: { id: string; name: string }, who?: string) {
-    if (!confirm(`吊销${who ? ` ${who} 的` : ""} Token「${t.name}」？吊销后立即失效，用它的脚本和 AI 助手会无法调用，已经提交的任务照常执行。`)) return;
+  const [pending, setPending] = useState<{ id: string; name: string; who?: string } | null>(null);
+
+  async function confirmRevoke() {
+    if (!pending) return;
+    const t = pending;
     setBusyId(t.id);
     setError(null);
     const res = await api(`/api/tokens/${t.id}`, { method: "DELETE" });
     setBusyId(null);
+    setPending(null);
     if (!res.ok) return setError(res.error);
+    toast.success(`已吊销 Token「${t.name}」`);
     router.refresh();
   }
-  return { busyId, error, revoke };
+
+  return {
+    busyId,
+    error,
+    revoke: (t: { id: string; name: string }, who?: string) => setPending({ id: t.id, name: t.name, who }),
+    confirmDialog: (
+      <ConfirmDialog
+        open={!!pending}
+        onClose={() => setPending(null)}
+        onConfirm={confirmRevoke}
+        busy={!!busyId}
+        title={`吊销${pending?.who ? ` ${pending.who} 的` : ""} Token「${pending?.name ?? ""}」？`}
+        description="吊销后立即失效，使用该 Token 的脚本与 AI 助手将无法继续调用；已提交的任务照常执行。"
+        confirmLabel="确认吊销"
+      />
+    ),
+  };
 }
 
 /** 自己的 Token：新建、查看用量、吊销。 */
-export function TokenList({ tokens, origin }: { tokens: ApiTokenView[]; origin: string }) {
+export function TokenList({
+  tokens,
+  origin,
+  hideCreateButton,
+  createOpen,
+  onCreateOpenChange,
+}: {
+  tokens: ApiTokenView[];
+  origin: string;
+  hideCreateButton?: boolean;
+  createOpen?: boolean;
+  onCreateOpenChange?: (open: boolean) => void;
+}) {
   const router = useRouter();
-  const [creating, setCreating] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const creating = createOpen ?? internalOpen;
+  const setCreating = onCreateOpenChange ?? setInternalOpen;
   const [secret, setSecret] = useState<{ token: string; name: string } | null>(null);
-  const { busyId, error, revoke } = useRevoke();
+  const { busyId, error, revoke, confirmDialog } = useRevoke();
   const active = tokens.filter((t) => t.status === "active").length;
 
   return (
     <section aria-labelledby="tokens-title">
-      <div className="mb-3 flex flex-wrap items-start gap-3">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <h2 id="tokens-title" className="text-[15px] font-semibold">
-            我的 Token
+          <h2 id="tokens-title" className="text-sm font-semibold text-fg">
+            我的个人 Token
           </h2>
-          <p className="mt-1 max-w-[640px] text-[12.5px] leading-relaxed text-fg-3">
-            Token 等同于你的账号：用它提交的任务记在你名下、扣你的额度。只在创建时显示一次，请妥善保存，不要发给别人或提交到代码仓库。
+          <p className="mt-1 max-w-[640px] text-xs leading-relaxed text-fg-3">
+            Token 等同于你的账号权限：提交的任务计入你名下并扣除你的额度，仅创建时明文展示一次。
           </p>
         </div>
-        <button type="button" onClick={() => setCreating(true)} className={`${btnPrimary} h-8 px-3 text-[12.5px]`}>
-          <Icon name="plus" size={14} strokeWidth={2.2} />
-          新建 Token
-        </button>
+        {!hideCreateButton && (
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-cta-bg px-3.5 text-xs font-semibold text-cta-fg transition-opacity hover:opacity-90"
+          >
+            <Plus className="size-3.5" strokeWidth={2.2} />
+            新建 Token
+          </button>
+        )}
       </div>
       <ErrorNote>{error}</ErrorNote>
 
       {tokens.length === 0 ? (
-        <div className="mt-3 rounded-2xl border border-dashed border-border px-6 py-10 text-center">
-          <div className="mx-auto grid size-10 place-items-center rounded-xl bg-chip text-fg-2">
-            <Icon name="key" size={18} />
+        <div className="mt-3 rounded-3xl border border-dashed border-border-strong px-6 py-14 text-center">
+          <div className="mx-auto grid size-11 place-items-center rounded-2xl bg-pill text-fg-3">
+            <KeyRound className="size-5" strokeWidth={1.75} />
           </div>
-          <p className="mt-3 text-[13px]">还没有 Token</p>
-          <p className="mt-1 text-[12.5px] text-fg-3">新建一个，就能在脚本、自动化工具或 AI 助手里调用 feiAI。</p>
+          <p className="mt-3 text-sm font-medium text-fg">还没有个人 Token</p>
+          <p className="mt-1 text-xs text-fg-3">创建一个 Token，即可在自动化脚本或 MCP AI 助手中调用 feiAI。</p>
         </div>
       ) : (
-        <div className="mt-3 overflow-x-auto rounded-2xl border border-line">
+        <div className="mt-3 overflow-x-auto rounded-2xl border border-border bg-panel">
           <table className="w-full min-w-[720px] text-left text-[12.5px]">
             <thead className="bg-panel text-xs text-fg-2">
               <tr>
@@ -141,6 +183,7 @@ export function TokenList({ tokens, origin }: { tokens: ApiTokenView[]; origin: 
         }}
       />
       {secret && <TokenSecretDialog {...secret} origin={origin} onClose={() => setSecret(null)} />}
+      {confirmDialog}
     </section>
   );
 }
@@ -153,6 +196,7 @@ const EXPIRY = [
 ];
 
 function CreateTokenDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (token: string, name: string) => void }) {
+  const [expires, setExpires] = useState<string>("90");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -160,10 +204,9 @@ function CreateTokenDialog({ open, onClose, onCreated }: { open: boolean; onClos
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const name = String(f.get("name") ?? "");
-    const exp = String(f.get("expires"));
     setBusy(true);
     setError(null);
-    const res = await api<{ token: string }>("/api/tokens", { body: { name, expiresInDays: exp === "never" ? null : Number(exp) } });
+    const res = await api<{ token: string }>("/api/tokens", { body: { name, expiresInDays: expires === "never" ? null : Number(expires) } });
     setBusy(false);
     if (!res.ok) return setError(res.error);
     onCreated(res.data.token, name.trim());
@@ -184,13 +227,25 @@ function CreateTokenDialog({ open, onClose, onCreated }: { open: boolean; onClos
           <input name="name" required maxLength={40} autoFocus autoComplete="off" className={inputCls} placeholder="Claude Desktop" />
         </Field>
         <Field label="有效期">
-          <select name="expires" defaultValue="90" className={inputCls}>
-            {EXPIRY.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+          <div className="grid grid-cols-4 gap-1.5 text-xs">
+            {EXPIRY.map((o) => {
+              const active = expires === o.value;
+              return (
+                <button
+                  key={o.value}
+                  type="button"
+                  onClick={() => setExpires(o.value)}
+                  className={`h-8.5 rounded-xl border font-medium transition-colors ${
+                    active
+                      ? "border-cta-bg bg-cta-bg text-cta-fg"
+                      : "border-border-strong bg-pill text-fg-2 hover:bg-hover hover:text-fg"
+                  }`}
+                >
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
         </Field>
         <ErrorNote>{error}</ErrorNote>
         <div className="flex justify-end gap-2 pt-1">
@@ -211,7 +266,7 @@ function TokenSecretDialog({ token, name, origin, onClose }: { token: string; na
     <Dialog open onClose={onClose} title={`Token「${name}」已创建`} width={560}>
       <p className="text-[13px] text-fg-2">请现在复制保存。关闭后无法再次查看，丢了只能吊销后重新建一个。</p>
       <div className="flex items-center gap-2 rounded-xl border border-border bg-card py-2 pr-2 pl-3">
-        <code className="min-w-0 flex-1 font-mono text-[13px] break-all text-accent-text select-all">{token}</code>
+        <code className="min-w-0 flex-1 font-mono text-[13px] font-semibold break-all text-fg select-all">{token}</code>
         <CopyButton text={token} />
       </div>
       <CodeBlock label="试一下：查询账号和额度" code={`curl ${origin}/api/v1/me \\\n  -H "Authorization: Bearer ${token}"`} />
@@ -226,21 +281,20 @@ function TokenSecretDialog({ token, name, origin, onClose }: { token: string; na
 
 /** 管理后台：所有人的 Token，可以吊销。 */
 export function AdminTokenList({ tokens }: { tokens: AdminApiTokenView[] }) {
-  const { busyId, error, revoke } = useRevoke();
+  const { busyId, error, revoke, confirmDialog } = useRevoke();
   const active = tokens.filter((t) => t.status === "active");
   const credits = tokens.reduce((n, t) => n + t.credits, 0);
 
   return (
     <>
       <p className="mb-3 text-[12.5px] text-fg-3">
-        成员在「账号菜单 → API 与 MCP」里创建 Token，用于脚本和 AI 助手。用 Token 提交的任务扣 Token 主人的额度。共 {active.length} 个有效 Token，累计消耗{" "}
-        {fmt(credits)} 点。
+        展示全团队已创建的 API Token，调用消耗计入各自名下额度。共 {active.length} 个有效 Token，累计消耗 {fmt(credits)} 点。
       </p>
       <ErrorNote>{error}</ErrorNote>
       {tokens.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border px-6 py-10 text-center text-[12.5px] text-fg-3">还没有人创建 Token</div>
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-line">
+        <div className="overflow-x-auto rounded-2xl border border-border bg-panel">
           <table className="w-full min-w-[860px] text-left text-[12.5px]">
             <thead className="bg-panel text-xs text-fg-2">
               <tr>
@@ -292,6 +346,7 @@ export function AdminTokenList({ tokens }: { tokens: AdminApiTokenView[] }) {
           </table>
         </div>
       )}
+      {confirmDialog}
     </>
   );
 }

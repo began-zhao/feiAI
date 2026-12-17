@@ -46,8 +46,8 @@ function unzipImages(data: Uint8Array): Promise<Images> {
 const ACTION_LABEL: Record<PreviewRow["action"], string> = { create: "新建", update: "更新", unchanged: "不变", error: "有问题" };
 const ACTION_TONE: Record<PreviewRow["action"], string> = {
   create: "bg-success-soft text-success-text",
-  update: "bg-accent-soft text-accent-text",
-  unchanged: "bg-chip text-fg-3",
+  update: "bg-pill-active text-fg",
+  unchanged: "bg-pill text-fg-3",
   error: "bg-danger-soft text-danger",
 };
 const FIELD_LABEL = { name: "名称", category: "类目", sellingPoints: "卖点", image: "图片", sku: "SKU" };
@@ -63,7 +63,7 @@ export function ImportProductsButton({ cutoutEnabled }: { cutoutEnabled: boolean
           setRound((r) => r + 1);
           setOpen(true);
         }}
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-[12.5px] text-fg-btn transition-colors duration-150 hover:bg-hover"
+        className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-fg-2 transition-colors duration-150 hover:bg-hover hover:text-fg"
       >
         <Icon name="upload" size={14} />
         批量导入
@@ -223,7 +223,7 @@ function ImportFlow({ cutoutEnabled, onClose }: { cutoutEnabled: boolean; onClos
           <a
             href={`data:text/csv;charset=utf-8,${encodeURIComponent(IMPORT_TEMPLATE_CSV)}`}
             download="商品导入模板.csv"
-            className="ml-1 text-accent-text underline-offset-2 hover:underline"
+            className="ml-1 font-medium text-fg underline underline-offset-2 hover:opacity-80"
           >
             下载表格模板
           </a>
@@ -264,7 +264,7 @@ function ImportFlow({ cutoutEnabled, onClose }: { cutoutEnabled: boolean; onClos
               type="button"
               aria-pressed={show === v}
               onClick={() => setShow(v)}
-              className={`h-7 rounded-md px-2.5 transition-colors ${show === v ? "bg-selected text-fg" : "text-fg-2 hover:bg-hover"}`}
+              className={`h-7 rounded-full px-3 font-medium transition-colors ${show === v ? "bg-pill-active text-fg" : "text-fg-2 hover:bg-hover"}`}
             >
               {label}
             </button>
@@ -314,7 +314,7 @@ function ImportFlow({ cutoutEnabled, onClose }: { cutoutEnabled: boolean; onClos
         <div className="flex flex-wrap items-center gap-3">
           {counts.update > 0 && (
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-fg-2">
-              <input type="checkbox" checked={updateExisting} onChange={(e) => setUpdateExisting(e.target.checked)} className="accent-[var(--accent)]" />
+              <input type="checkbox" checked={updateExisting} onChange={(e) => setUpdateExisting(e.target.checked)} className="accent-[var(--cta-bg)]" />
               更新已存在的 {counts.update} 个商品（不勾选则只新建）
             </label>
           )}

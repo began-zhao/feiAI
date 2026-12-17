@@ -1,4 +1,4 @@
-import type { EditOp, TaskEdit, ToolKind } from "@feiai/db";
+import type { EditOp, TaskEdit, ToolKind, VideoMode } from "@feiai/db";
 
 export type AspectRatio = "1:1" | "3:4" | "9:16" | "16:9";
 export const ASPECT_RATIOS: AspectRatio[] = ["1:1", "3:4", "9:16", "16:9"];
@@ -56,6 +56,8 @@ export interface VideoOptions {
   duration: number;
   /** 让模型生成配音 / 音效（模型支持时） */
   audio: boolean;
+  /** 生成模式：默认首帧生视频 */
+  mode?: VideoMode;
 }
 
 export interface GeneratedFile {

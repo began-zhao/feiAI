@@ -3,6 +3,10 @@ import { EXPORT_PRESET_IDS } from "./shared";
 import { LAYOUT_FONTS, MAX_LAYERS, MAX_SIDE, MIN_SIDE } from "./layout/doc";
 import { PROTOCOL_IDS } from "./providers/types";
 
+export const VIDEO_MODES = ["first_frame", "first_last", "text_to_video", "omni_ref"] as const;
+
+const mediaRefSchema = z.object({ kind: z.enum(["result", "upload", "product"]), id: z.uuid("id 无效") });
+
 export const createTaskSchema = z.object({
   tool: z.enum(["scene", "white_bg", "free", "video"]),
   providerId: z.string().min(1),
@@ -12,11 +16,16 @@ export const createTaskSchema = z.object({
   userPrompt: z.string().max(1000).optional(),
   aspectRatio: z.enum(["1:1", "3:4", "9:16", "16:9"]),
   count: z.number().int().min(1).max(4),
-  /** 图生视频 */
+  /** 视频生成参数 */
   duration: z.number().int().min(1).max(30).optional(),
   audio: z.boolean().optional(),
-  /** 图生视频的首帧：作品库里的图或自己上传的图；不填时用商品原图 */
-  firstFrame: z.object({ kind: z.enum(["result", "upload"]), id: z.uuid("id 无效") }).optional(),
+  videoMode: z.enum(VIDEO_MODES).optional(),
+  /** 视频首帧：作品库结果、上传图或商品图；不填时用 productId 商品原图 */
+  firstFrame: mediaRefSchema.optional(),
+  /** 首尾帧模式的尾帧（可选） */
+  lastFrame: mediaRefSchema.optional(),
+  /** 全能参考模式的多图参考素材（最多 4 张） */
+  references: z.array(mediaRefSchema).max(4).optional(),
 });
 
 const ratio = z.number().min(0).max(1);

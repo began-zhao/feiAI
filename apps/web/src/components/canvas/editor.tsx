@@ -2,10 +2,10 @@
 
 import "@xyflow/react/dist/style.css";
 import "./canvas.css";
+import * as Popover from "@radix-ui/react-popover";
 import {
   Background,
   BackgroundVariant,
-  Controls,
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
@@ -13,19 +13,52 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useViewport,
   type Connection,
   type Edge,
   type FinalConnectionState,
   type IsValidConnection,
   type Viewport,
 } from "@xyflow/react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  Film,
+  FolderOpen,
+  GitBranch,
+  Hand,
+  Image as ImageIcon,
+  Keyboard,
+  Layers,
+  LayoutGrid,
+  MousePointer2,
+  Package,
+  Play,
+  Redo2,
+  Sparkles,
+  Star,
+  Target,
+  Trash2,
+  Type,
+  Undo2,
+  Wand2,
+  Workflow,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client";
 import type { AssetView, ExportPresetView, ModelView, ProductView, TaskView, TemplateView } from "@/lib/types";
 import { ExportDialog } from "../export-dialog";
-import { Icon, type IconName } from "../icon";
+import { ThemeToggle } from "../theme-toggle";
+import { toast } from "../toast";
+import { CanvasContextDock } from "./context-dock";
 import { CanvasContext, type CanvasContextValue, type RunInfo } from "./context";
 import {
   MAX_HISTORY,
@@ -43,6 +76,7 @@ import {
   portOf,
   resolveInputs,
   wouldCycle,
+  type CanvasEditOp,
   type FlowNode,
   type GenerateNodeData,
   type Lookups,
@@ -65,16 +99,54 @@ export interface CanvasEditorProps {
   workflow: { id: string; name: string; description: string; version: number; form: WorkflowForm; graph: { nodes: unknown[]; edges: unknown[] } } | null;
 }
 
-const ICONS: Record<NodeKind, IconName> = {
-  product: "package",
-  template: "layers",
-  prompt: "type",
-  image: "image",
-  generate: "sparkle",
-  edit: "wand",
-  video: "video",
-  export: "download",
+const ICONS: Record<NodeKind, LucideIcon> = {
+  product: Package,
+  template: Layers,
+  prompt: Type,
+  image: ImageIcon,
+  generate: Sparkles,
+  edit: Wand2,
+  video: Film,
+  export: Download,
 };
+
+const PRIMARY_RAIL_KINDS: NodeKind[] = ["product", "generate", "edit", "video", "export"];
+const AUX_RAIL_KINDS: NodeKind[] = ["template", "prompt", "image"];
+
+const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
+  {
+    title: "节点",
+    items: [
+      ["双击", "添加节点"],
+      ["⌘C", "复制节点"],
+      ["⌘V", "粘贴节点"],
+      ["⌘D", "快速克隆"],
+    ],
+  },
+  {
+    title: "编辑",
+    items: [
+      ["⌘Z", "撤销"],
+      ["⇧⌘Z", "重做"],
+      ["Del", "删除选中"],
+      ["Esc", "取消 / 关闭"],
+    ],
+  },
+  {
+    title: "运行",
+    items: [
+      ["⌘↵", "运行节点"],
+      ["拖线", "接续节点"],
+    ],
+  },
+  {
+    title: "视图",
+    items: [
+      ["滚轮", "缩放画布"],
+      ["拖拽", "平移画布"],
+    ],
+  },
+];
 
 const newId = (kind: string) => `${kind}-${crypto.randomUUID().slice(0, 8)}`;
 const edgeClass = (handle: string | null | undefined) => `feiai-edge-${portOf(handle) ?? "image"}`;
@@ -634,6 +706,79 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
     return () => window.removeEventListener("keydown", onKey);
   }, [undo, redo, copy, paste, submit]);
 
+  // ---------- 一键自动整理（按 DAG 拓扑分层，可一键撤销） ----------
+  const [arrangeBanner, setArrangeBanner] = useState(false);
+  const arrangeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const arrangeNodes = useCallback(() => {
+    const curNodes = nodesRef.current;
+    const curEdges = edgesRef.current;
+    if (curNodes.length === 0) return;
+    record();
+
+    const inDeg = new Map<string, number>();
+    const outMap = new Map<string, string[]>();
+    for (const n of curNodes) {
+      inDeg.set(n.id, 0);
+      outMap.set(n.id, []);
+    }
+    for (const e of curEdges) {
+      if (!inDeg.has(e.source) || !inDeg.has(e.target)) continue;
+      inDeg.set(e.target, (inDeg.get(e.target) ?? 0) + 1);
+      outMap.get(e.source)!.push(e.target);
+    }
+
+    const col = new Map<string, number>();
+    const q: string[] = [];
+    for (const n of curNodes) {
+      if ((inDeg.get(n.id) ?? 0) === 0) {
+        col.set(n.id, 0);
+        q.push(n.id);
+      }
+    }
+    while (q.length > 0) {
+      const u = q.shift()!;
+      const c = col.get(u) ?? 0;
+      for (const v of outMap.get(u) ?? []) {
+        col.set(v, Math.max(col.get(v) ?? 0, c + 1));
+        const nextDeg = (inDeg.get(v) ?? 1) - 1;
+        inDeg.set(v, nextDeg);
+        if (nextDeg === 0) q.push(v);
+      }
+    }
+    for (const n of curNodes) {
+      if (!col.has(n.id)) col.set(n.id, 0);
+    }
+
+    const byCol = new Map<number, FlowNode[]>();
+    for (const n of curNodes) {
+      const c = col.get(n.id) ?? 0;
+      const list = byCol.get(c) ?? [];
+      list.push(n);
+      byCol.set(c, list);
+    }
+
+    const posMap = new Map<string, { x: number; y: number }>();
+    const COL_GAP = 300;
+    const ROW_GAP = 28;
+    for (const [c, list] of [...byCol.entries()].sort((a, b) => a[0] - b[0])) {
+      list.sort((a, b) => a.position.y - b.position.y);
+      let y = 0;
+      for (const n of list) {
+        posMap.set(n.id, { x: c * COL_GAP, y });
+        const measuredH = rf.getNode(n.id)?.measured?.height ?? (isGen(n) ? 260 : 140);
+        y += Math.max(120, measuredH) + ROW_GAP;
+      }
+    }
+
+    setNodes((ns) => ns.map((n) => ({ ...n, position: posMap.get(n.id) ?? n.position })));
+    setTimeout(() => rf.fitView({ padding: 0.18, duration: 280 }), 40);
+
+    setArrangeBanner(true);
+    if (arrangeTimer.current) clearTimeout(arrangeTimer.current);
+    arrangeTimer.current = setTimeout(() => setArrangeBanner(false), 6000);
+  }, [record, rf, setNodes]);
+
   // ---------- 示例 ----------
   function loadStarter() {
     const p = products.find((x) => x.imageUrl) ?? products[0];
@@ -708,6 +853,139 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
     [roleForm, nodes],
   );
 
+  // ---------- 原型交互态：画布参考状态锁 / 右侧画布产物抽屉 / 抓手模式 / 隐藏连线 ----------
+  const [selectLockNode, setSelectLockNode] = useState<string | null>(null);
+  const [assetDrawerOpen, setAssetDrawerOpen] = useState(false);
+  const [panMode, setPanMode] = useState(false);
+  const [hideEdges, setHideEdges] = useState(false);
+
+  // Escape 同时退出皇家蓝「画布参考」状态锁
+  useEffect(() => {
+    if (!selectLockNode) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectLockNode(null);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [selectLockNode]);
+
+  const openNodeMenu = useCallback((nodeId: string, clientX: number, clientY: number) => {
+    const r = wrapper.current?.getBoundingClientRect();
+    if (!r) return;
+    setMenu({
+      kind: "node",
+      x: Math.max(12, Math.min(clientX - r.left, r.width - 200)),
+      y: Math.max(12, Math.min(clientY - r.top, r.height - 200)),
+      nodeId,
+    });
+  }, []);
+
+  const starResult = useCallback(async (resultId: string) => {
+    const res = await api(`/api/results/${resultId}`, { method: "PATCH", body: { picked: true } });
+    if (!res.ok) {
+      toast.error(res.error);
+      return;
+    }
+    toast.success("★ 已标星沉淀到资产中心");
+  }, []);
+
+  /** 从底部上下文工作台一键为生成/视频节点切换、挂载或清除风格模板节点 */
+  const pickTemplateForGen = useCallback(
+    (genNodeId: string, templateId: string | undefined) => {
+      const existingEdge = edgesRef.current.find((e) => e.target === genNodeId && e.targetHandle === "template");
+      if (!templateId) {
+        if (existingEdge) {
+          setEdges((es) => es.filter((e) => e.id !== existingEdge.id));
+          toast("已清除风格模板，切换为自由生成");
+        }
+        return;
+      }
+      if (existingEdge) {
+        update(existingEdge.source, { templateId });
+        toast.success("已切换当前生成节点的风格模板");
+        return;
+      }
+      const genNode = nodesRef.current.find((n) => n.id === genNodeId);
+      const tplId = newId("template");
+      const pos = genNode ? { x: genNode.position.x - 270, y: genNode.position.y + 80 } : { x: 40, y: 240 };
+      const newTplNode: FlowNode = { id: tplId, type: "template", position: pos, data: { templateId } };
+      const newEdge: Edge = withClass({
+        id: `e-${tplId}-${genNodeId}-template`,
+        source: tplId,
+        target: genNodeId,
+        sourceHandle: "template",
+        targetHandle: "template",
+      });
+      setNodes((ns) => [...ns, newTplNode]);
+      setEdges((es) => [...es, newEdge]);
+      toast.success("已自动挂载并连入风格模板节点");
+    },
+    [setEdges, setNodes, update],
+  );
+
+  /** 画布原地派生下游精修节点（超清 / 扩图 / 抠图零跳转，保持用户注意力留在画布内） */
+  const spawnEditNode = useCallback(
+    (sourceNodeId: string, op: CanvasEditOp) => {
+      const src = nodesRef.current.find((n) => n.id === sourceNodeId);
+      const id = newId("edit");
+      const pos = src ? { x: src.position.x + 300, y: src.position.y + 20 } : { x: 420, y: 120 };
+      const newEditNode: FlowNode = {
+        id,
+        type: "edit",
+        position: pos,
+        selected: true,
+        data: { ...defaultData("edit"), op, ...(op === "upscale" ? { scale: 2 } : {}) },
+      };
+      const newEdge: Edge = withClass({
+        id: `e-${sourceNodeId}-${id}-image`,
+        source: sourceNodeId,
+        target: id,
+        sourceHandle: "image",
+        targetHandle: "image",
+      });
+      setNodes((ns) => [...ns.map((n) => (n.selected ? { ...n, selected: false } : n)), newEditNode]);
+      setEdges((es) => [...es, newEdge]);
+      toast.success(`已在画布派生下游「${op === "upscale" ? "超清 2×" : op === "outpaint" ? "智能扩图" : "精修"}」节点`);
+    },
+    [setEdges, setNodes],
+  );
+
+  /** 接收来自图片精修台「完成并带回画布」的精修成图，自动落点为新图片节点 */
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("feiai_edit_return");
+      if (!raw) return;
+      const payload = JSON.parse(raw) as { canvasId?: string; id?: string; url?: string };
+      if (payload.canvasId !== canvas.id || !payload.id || !payload.url) return;
+      sessionStorage.removeItem("feiai_edit_return");
+      const rightMost = nodesRef.current.reduce((max, n) => Math.max(max, n.position.x), 80);
+      addNode("image", { x: rightMost + 280, y: 120 }, { ref: { kind: "result", id: payload.id, url: payload.url } });
+      toast.success("✨ 已将精修成图作为新节点带回画布");
+    } catch {
+      // ignore storage errors
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canvas.id]);
+
+  // 当前画布所有节点已产出的全部成片（供右侧「资产管理」抽屉一键查看与打包导出）
+  const canvasOutputs = useMemo(() => {
+    const items: { id: string; url: string; posterUrl: string | null; type: "image" | "video"; label: string }[] = [];
+    const seen = new Set<string>();
+    for (const n of nodes) {
+      if (!isGen(n)) continue;
+      for (const tid of n.data.taskIds) {
+        const t = tasks.get(tid);
+        if (!t || t.status !== "succeeded") continue;
+        for (const r of t.results) {
+          if (seen.has(r.id)) continue;
+          seen.add(r.id);
+          items.push({ id: r.id, url: r.url, posterUrl: r.posterUrl, type: r.type, label: NODE_META[n.type].label });
+        }
+      }
+    }
+    return items;
+  }, [nodes, tasks]);
+
   const ctx: CanvasContextValue = {
     products,
     productById,
@@ -728,7 +1006,49 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
     preview: (url, title) => setPreviewing({ url, title }),
     detachResult,
     roleOf,
+    openNodeMenu,
+    enterSelectMode: (nodeId) => setSelectLockNode((cur) => (cur === nodeId ? null : nodeId)),
+    starResult,
+    quickExport: (resultIds) => setExporting(resultIds),
+    canvasId: canvas.id,
+    canvasName: name,
+    spawnEditNode,
   };
+
+  const selectedNode = useMemo(() => nodes.find((n) => n.selected) ?? null, [nodes]);
+  const liveVp = useViewport();
+  const zoomPct = Math.round(liveVp.zoom * 100);
+
+  // 实时跟踪画布舞台宽高，用于让上下文操作台紧贴选中节点下方并智能避让四周安全区
+  const [stageSize, setStageSize] = useState({ w: 1200, h: 800 });
+  useEffect(() => {
+    const el = wrapper.current;
+    if (!el) return;
+    const sync = () => setStageSize({ w: el.clientWidth || 1200, h: el.clientHeight || 800 });
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const dockPos = useMemo(() => {
+    if (!selectedNode) return null;
+    const isWide = selectedNode.type === "generate" || selectedNode.type === "video" || selectedNode.type === "edit";
+    const nw = selectedNode.measured?.width ?? (selectedNode.type === "export" ? 176 : isGen(selectedNode) ? 236 : 220);
+    const nh = selectedNode.measured?.height ?? (selectedNode.type === "generate" ? 290 : isGen(selectedNode) ? 220 : 124);
+    const nodeCenterX = (selectedNode.position.x + nw / 2) * liveVp.zoom + liveVp.x;
+    const nodeBottomY = (selectedNode.position.y + nh) * liveVp.zoom + liveVp.y;
+    const dw = Math.max(280, Math.min(isWide ? 660 : 480, stageSize.w - 88));
+    const dh = selectedNode.type === "generate" || selectedNode.type === "video" ? 156 : selectedNode.type === "edit" ? 118 : 104;
+    const minLeft = stageSize.w < 640 ? 12 : 72;
+    const maxLeft = Math.max(minLeft, stageSize.w - dw - 16);
+    const maxTop = Math.max(68, stageSize.h - dh - 58);
+    return {
+      width: dw,
+      left: Math.round(Math.min(Math.max(nodeCenterX - dw / 2, minLeft), maxLeft)),
+      top: Math.round(Math.min(Math.max(nodeBottomY + 14, 68), maxTop)),
+    };
+  }, [selectedNode, liveVp.x, liveVp.y, liveVp.zoom, stageSize.w, stageSize.h]);
 
   const saveLabel = { saved: "已保存", dirty: "有修改", saving: "保存中…", error: "保存失败" }[saveState];
   const hasGenerate = all.run.length + all.skipped.length > 0;
@@ -745,9 +1065,10 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
 
   return (
     <CanvasContext.Provider value={ctx}>
+      <div className="flex h-full min-w-0 flex-1 overflow-hidden">
       <div
         ref={wrapper}
-        className="feiai-flow relative h-[calc(100dvh-53px)] min-w-0 flex-1 max-md:h-[calc(100dvh-110px)]"
+        className={`feiai-flow relative h-full min-w-0 flex-1 ${selectLockNode ? "canvas-select-mode" : ""}`}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes("application/feiai-node")) {
             e.preventDefault();
@@ -767,23 +1088,26 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
       >
         <ReactFlow<FlowNode, Edge>
           nodes={nodes}
-          edges={edges}
+          edges={hideEdges ? [] : edges}
           nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={connect}
           onConnectEnd={onConnectEnd}
           isValidConnection={isValidConnection}
-          onPaneClick={() => setMenu(null)}
+          panOnDrag={panMode ? true : [1, 2]}
+          selectionOnDrag={!panMode}
+          onPaneClick={() => {
+            setMenu(null);
+            setForceOpen(false);
+          }}
           onPaneContextMenu={(e) => {
             e.preventDefault();
             openAddMenu(e.clientX, e.clientY, NODE_KINDS);
           }}
           onNodeContextMenu={(e, node) => {
             e.preventDefault();
-            const r = wrapper.current?.getBoundingClientRect();
-            if (!r) return;
-            setMenu({ kind: "node", x: Math.min(e.clientX - r.left, r.width - 180), y: Math.min(e.clientY - r.top, r.height - 140), nodeId: node.id });
+            openNodeMenu(node.id, e.clientX, e.clientY);
           }}
           onMoveStart={() => setMenu(null)}
           defaultViewport={canvas.graph.viewport}
@@ -798,16 +1122,17 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
           defaultEdgeOptions={{ type: "default" }}
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
-          <Controls showInteractive={false} position="bottom-left" />
-          <MiniMap pannable zoomable position="bottom-right" className="max-md:!hidden" />
+          {!panel && !assetDrawerOpen && <MiniMap pannable zoomable position="bottom-right" className="max-xl:!hidden" />}
         </ReactFlow>
 
-        {/* 顶部工具栏 */}
-        <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start gap-2">
-          <div className="pointer-events-auto flex h-10 items-center gap-1 rounded-xl border border-border bg-panel/95 pr-3 pl-1 shadow-float backdrop-blur">
-            <Link href="/canvas" aria-label="返回画布列表" className="grid size-8 place-items-center rounded-lg text-fg-2 hover:bg-hover hover:text-fg">
-              <Icon name="chevronLeft" />
+        {/* 顶部悬浮极简双簇工具栏（原型同款 .glass-sm 黑曜通透玻璃） */}
+        <div className="pointer-events-none absolute inset-x-4 top-3.5 z-20 flex flex-wrap items-center justify-between gap-2">
+          <div className="glass-sm pointer-events-auto flex h-10 items-center gap-1 rounded-2xl pr-2.5 pl-1.5">
+            <Link href="/assets?tab=canvases" className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg">
+              <ArrowLeft className="size-3.5" strokeWidth={1.75} />
+              <span>返回</span>
             </Link>
+            <span className="h-4 w-px bg-line" />
             <input
               aria-label="画布名称"
               value={name}
@@ -815,137 +1140,379 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
               onChange={(e) => setName(e.target.value)}
               onBlur={saveName}
               onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-              className="h-8 w-44 rounded-md bg-transparent px-2 text-[13px] font-medium outline-none hover:bg-hover focus:bg-hover max-sm:w-28"
+              className="h-7 w-28 rounded-lg bg-transparent px-2 text-xs font-semibold text-fg outline-none hover:bg-hover focus:bg-hover xl:w-44"
             />
-            <span className={`text-[11px] whitespace-nowrap ${saveState === "error" ? "text-danger" : "text-fg-3"}`}>{saveLabel}</span>
-          </div>
-          <div className="pointer-events-auto flex h-10 items-center gap-0.5 rounded-xl border border-border bg-panel/95 px-1 shadow-float backdrop-blur">
-            <button type="button" onClick={undo} disabled={!canUndo} title="撤销（Ctrl / ⌘ + Z）" aria-label="撤销" className="grid size-8 place-items-center rounded-lg text-fg-2 hover:bg-hover hover:text-fg disabled:opacity-35">
-              <Icon name="undo" />
-            </button>
-            <button type="button" onClick={redo} disabled={!canRedo} title="重做（Ctrl / ⌘ + Shift + Z）" aria-label="重做" className="grid size-8 place-items-center rounded-lg text-fg-2 hover:bg-hover hover:text-fg disabled:opacity-35">
-              <Icon name="redo" />
-            </button>
-          </div>
-          <div className="flex-1" />
-          <button
-            type="button"
-            onClick={() => (panel ? setPanel(null) : openPanel())}
-            aria-expanded={!!panel}
-            aria-label={published ? `工作流 v${published.version}${dirty ? "（有未发布的修改）" : ""}` : "发布为工作流"}
-            title={published ? "更新工作流，或查看它的输出和可调参数" : "把这个画布发布成工作流，交给批量生产"}
-            className={`pointer-events-auto relative inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-[13px] shadow-float backdrop-blur transition-colors ${
-              panel ? "border-accent bg-accent-soft text-fg" : "border-border bg-panel/95 text-fg-btn hover:bg-hover"
-            }`}
-          >
-            <Icon name="columns" size={15} />
-            <span className="max-sm:hidden">{published ? `工作流 v${published.version}` : "发布为工作流"}</span>
-            {dirty && <span aria-hidden className="absolute top-1.5 right-1.5 size-2 rounded-full bg-accent" />}
-          </button>
-          <div className="pointer-events-auto relative flex h-10 items-stretch overflow-visible rounded-xl bg-accent text-accent-fg shadow-float">
+            <span className={`inline-flex items-center gap-1 text-[11px] whitespace-nowrap ${saveState === "error" ? "text-danger" : "text-fg-3"}`}>
+              <span className={`size-1.5 rounded-full ${saveState === "saved" ? "bg-success" : saveState === "error" ? "bg-danger" : "bg-accent"}`} />
+              <span className="max-md:hidden">{saveLabel}</span>
+            </span>
+            <span className="mx-1 h-4 w-px bg-line max-sm:hidden" />
             <button
               type="button"
-              onClick={() => void submit("changed")}
-              disabled={busy || (changedPlan.length === 0 && changed.skipped.length === 0)}
-              title={
-                changed.skipped.length
-                  ? `只运行输入改动过、或者还没出过图的节点；${changed.skipped.length} 个缺少输入的节点会跳过`
-                  : "只运行输入改动过、或者还没出过图的节点，以及它们的下游"
-              }
-              className="inline-flex items-center gap-2 rounded-l-xl px-4 text-[13px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
+              onClick={undo}
+              disabled={!canUndo}
+              title="撤销（Ctrl / ⌘ + Z）"
+              aria-label="撤销"
+              className="grid size-7 place-items-center rounded-lg text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-35 max-sm:hidden"
             >
-              <Icon name="play" size={14} />
-              {runLabel}
+              <Undo2 className="size-3.5" strokeWidth={1.75} />
             </button>
             <button
               type="button"
-              aria-label="更多运行选项"
-              aria-expanded={forceOpen}
-              disabled={busy || allPlan.length === 0}
-              onClick={() => setForceOpen((v) => !v)}
-              className="grid w-8 place-items-center rounded-r-xl border-l border-black/15 hover:opacity-90 disabled:opacity-60"
+              onClick={redo}
+              disabled={!canRedo}
+              title="重做（Ctrl / ⌘ + Shift + Z）"
+              aria-label="重做"
+              className="grid size-7 place-items-center rounded-lg text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-35 max-sm:hidden"
             >
-              <Icon name="chevronDown" size={14} />
+              <Redo2 className="size-3.5" strokeWidth={1.75} />
             </button>
-            {forceOpen && (
-              <div className="absolute top-12 right-0 z-30 w-56 rounded-xl border border-border bg-panel p-1 text-fg shadow-float">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setForceOpen(false);
-                    void submit("all");
-                  }}
-                  className="flex w-full flex-col items-start rounded-lg px-3 py-2 text-left hover:bg-hover"
-                >
-                  <span className="text-[13px]">全部重新生成 · {costOf(allPlan)} 点</span>
-                  <span className="text-[11px] text-fg-3">不管有没有改动，{allPlan.length} 个生成节点都重跑</span>
-                </button>
-              </div>
-            )}
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setPanel(null);
+                setAssetDrawerOpen((v) => !v);
+              }}
+              className={`glass-sm inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors ${
+                assetDrawerOpen ? "!border-cta-bg/40 !bg-pill-active text-fg" : "text-fg-2 hover:bg-hover hover:text-fg"
+              }`}
+            >
+              <FolderOpen className="size-3.5" strokeWidth={1.75} />
+              <span className="max-sm:hidden">资产管理</span>
+              {canvasOutputs.length > 0 && <span className="rounded-full bg-pill px-1.5 text-[10.5px] tabular-nums">{canvasOutputs.length}</span>}
+            </button>
+
+            <div className="glass-sm relative flex h-9 items-stretch rounded-xl text-fg">
+              <button
+                type="button"
+                onClick={() => void submit("changed")}
+                disabled={!!selectLockNode || busy || (changedPlan.length === 0 && changed.skipped.length === 0)}
+                title={selectLockNode ? "画布参考状态锁开启中，按 ESC 返回后再运行" : "增量运行改动过或未出图的节点"}
+                className="inline-flex items-center gap-1.5 rounded-l-xl px-3 text-xs font-medium text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-40"
+              >
+                <Play className="size-3 fill-current" strokeWidth={2} />
+                <span className="max-md:hidden">{runLabel}</span>
+                <span className="md:hidden">运行</span>
+              </button>
+              <button
+                type="button"
+                aria-label="更多运行选项"
+                aria-expanded={forceOpen}
+                disabled={!!selectLockNode || busy || allPlan.length === 0}
+                onClick={() => setForceOpen((v) => !v)}
+                className="grid w-7 place-items-center rounded-r-xl border-l border-line text-fg-3 hover:bg-hover hover:text-fg disabled:opacity-40"
+              >
+                <ChevronDown className="size-3.5" strokeWidth={2} />
+              </button>
+              {forceOpen && (
+                <div className="glass fade-in absolute top-11 right-0 z-30 w-60 rounded-2xl p-1.5 text-fg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForceOpen(false);
+                      void submit("all");
+                    }}
+                    className="flex w-full flex-col items-start rounded-xl px-3 py-2 text-left transition-colors hover:bg-hover"
+                  >
+                    <span className="text-xs font-semibold text-fg">全部重新生成 · {costOf(allPlan)} 点</span>
+                    <span className="mt-0.5 text-[11px] text-fg-3">无论是否改动，重跑全部 {allPlan.length} 个生成节点</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setAssetDrawerOpen(false);
+                if (panel) setPanel(null);
+                else openPanel();
+              }}
+              aria-expanded={!!panel}
+              aria-label={published ? `工作流 v${published.version}${dirty ? "（有未发布的修改）" : ""}` : "发布工作流"}
+              className="relative inline-flex h-9 items-center gap-1.5 rounded-xl bg-cta-bg px-3.5 text-xs font-semibold text-cta-fg shadow-float transition-opacity hover:opacity-90"
+            >
+              <GitBranch className="size-3.5" strokeWidth={2} />
+              <span>{published ? `工作流 v${published.version}` : "发布工作流"}</span>
+              {dirty && <span aria-hidden className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-accent ring-2 ring-bg" />}
+            </button>
+
+            <div className="glass-sm hidden rounded-xl p-0.5 sm:block">
+              <ThemeToggle />
+            </div>
           </div>
         </div>
 
-        {/* 左侧节点面板：点击添加，或拖到画布上 */}
+        {/* 皇家蓝状态锁 Banner（LibTV 画布参考/标记模式 — 防误扣费） */}
+        {selectLockNode && (
+          <div
+            role="status"
+            className="fade-in absolute top-16 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full px-4 py-2 text-xs font-medium text-white"
+            style={{ background: "#2563eb", boxShadow: "0 12px 32px rgba(37,99,235,0.45)" }}
+          >
+            <Target className="size-3.5 shrink-0" />
+            <span>从画布或资产选择局部参考（运行按钮已锁定防误扣费）</span>
+            <button
+              type="button"
+              onClick={() => setSelectLockNode(null)}
+              className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] transition-colors hover:bg-white/30"
+            >
+              返回节点 (ESC)
+            </button>
+          </div>
+        )}
+
+        {/* 可逆自动整理确认条（原型 1:1：还原 / 保留） */}
+        {arrangeBanner && !selectLockNode && (
+          <div
+            role="status"
+            className="glass fade-in absolute top-16 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full py-1.5 pr-2 pl-4 text-xs text-fg"
+          >
+            <span>已自动对齐画布节点，是否保留此次整理结果？</span>
+            <button
+              type="button"
+              onClick={() => {
+                setArrangeBanner(false);
+                undo();
+                toast("已还原节点布局");
+              }}
+              className="h-7 rounded-full border border-border-strong px-3 text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+            >
+              还原
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setArrangeBanner(false);
+                toast.success("已保留整理结果");
+              }}
+              className="h-7 rounded-full bg-cta-bg px-3 font-semibold text-cta-fg transition-opacity hover:opacity-90"
+            >
+              保留
+            </button>
+          </div>
+        )}
+
+        {/* 左侧悬浮细胶囊工具轨（原型 .glass-sm + 即梦式悬停统一展开文字标签） */}
         <div
           role="toolbar"
           aria-label="添加节点"
-          className="absolute top-1/2 left-3 flex -translate-y-1/2 flex-col gap-1 rounded-xl border border-border bg-panel/95 p-1.5 shadow-float backdrop-blur"
+          className="glass-sm canvas-rail-wrap absolute top-1/2 left-4 z-30 flex -translate-y-1/2 flex-col gap-0.5 rounded-2xl p-1.5"
         >
-          {NODE_KINDS.map((kind) => (
-            <button
-              key={kind}
-              type="button"
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer.setData("application/feiai-node", kind);
-                e.dataTransfer.effectAllowed = "copy";
-              }}
-              onClick={() => addNode(kind)}
-              title={`${NODE_META[kind].label}：${NODE_META[kind].hint}`}
-              aria-label={`添加${NODE_META[kind].label}节点`}
-              className="group flex w-14 flex-col items-center gap-0.5 rounded-lg py-1.5 text-fg-2 hover:bg-hover hover:text-fg"
-            >
-              <Icon name={ICONS[kind]} size={16} />
-              <span className="text-[10.5px]">{NODE_META[kind].label}</span>
-            </button>
-          ))}
+          {PRIMARY_RAIL_KINDS.map((kind) => {
+            const NodeIcon = ICONS[kind];
+            return (
+              <button
+                key={kind}
+                type="button"
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData("application/feiai-node", kind);
+                  e.dataTransfer.effectAllowed = "copy";
+                }}
+                onClick={() => addNode(kind)}
+                title={`${NODE_META[kind].label}：${NODE_META[kind].hint}`}
+                aria-label={`添加${NODE_META[kind].label}节点`}
+                className="group flex h-9 items-center rounded-xl text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+              >
+                <span className="grid size-9 shrink-0 place-items-center">
+                  <NodeIcon className="size-[17px]" strokeWidth={1.75} />
+                </span>
+                <span className="canvas-rail-label text-xs font-medium group-hover:font-semibold group-hover:text-fg">
+                  {NODE_META[kind].label}
+                </span>
+              </button>
+            );
+          })}
+          <div className="mx-1.5 my-1 h-px bg-line" />
+          {AUX_RAIL_KINDS.map((kind) => {
+            const NodeIcon = ICONS[kind];
+            return (
+              <button
+                key={kind}
+                type="button"
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData("application/feiai-node", kind);
+                  e.dataTransfer.effectAllowed = "copy";
+                }}
+                onClick={() => addNode(kind)}
+                title={`${NODE_META[kind].label}：${NODE_META[kind].hint}`}
+                aria-label={`添加${NODE_META[kind].label}节点`}
+                className="group flex h-9 items-center rounded-xl text-fg-3 transition-colors hover:bg-hover hover:text-fg"
+              >
+                <span className="grid size-9 shrink-0 place-items-center">
+                  <NodeIcon className="size-4" strokeWidth={1.75} />
+                </span>
+                <span className="canvas-rail-label text-xs font-medium group-hover:font-semibold group-hover:text-fg">
+                  {NODE_META[kind].label}
+                </span>
+              </button>
+            );
+          })}
+          <div className="mx-1.5 my-1 h-px bg-line" />
+          <button
+            type="button"
+            onClick={() => {
+              const id = addNode("image");
+              setPicking(id);
+            }}
+            title="从资产中心导入图片节点"
+            aria-label="从资产中心导入图片"
+            className="group flex h-9 items-center rounded-xl text-accent transition-colors hover:bg-hover"
+          >
+            <span className="grid size-9 shrink-0 place-items-center">
+              <FolderOpen className="size-[17px]" strokeWidth={1.75} />
+            </span>
+            <span className="canvas-rail-label text-xs font-semibold text-accent">资产导入</span>
+          </button>
         </div>
 
-        {/* 右键 / 双击 / 拖线到空白处的菜单 */}
+        {/* 左下角悬浮画布控制条 + 4 列键帽快捷键 Popover（原型同款 .glass-sm） */}
+        <div className="glass-sm absolute bottom-3.5 left-4 z-30 flex items-center gap-0.5 rounded-xl p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setPanMode((v) => !v)}
+            title={panMode ? "切换回框选/选择模式" : "切换为抓手拖动画布"}
+            className="inline-flex h-7 items-center gap-1 rounded-lg bg-pill-active px-2.5 font-medium text-fg transition-colors"
+          >
+            {panMode ? <Hand className="size-3.5" /> : <MousePointer2 className="size-3.5" />}
+            <span>{panMode ? "抓手" : "选择"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={arrangeNodes}
+            disabled={nodes.length === 0}
+            className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-35"
+          >
+            <LayoutGrid className="size-3.5" />
+            <span className="max-sm:hidden">整理画布</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setHideEdges((v) => !v)}
+            className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+          >
+            {hideEdges ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+            <span className="max-md:hidden">{hideEdges ? "显示连线" : "隐藏连线"}</span>
+          </button>
+          <span className="mx-0.5 h-4 w-px bg-line" />
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                aria-label="快捷键一览"
+                className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+              >
+                <Keyboard className="size-3.5" />
+                <span className="max-sm:hidden">快捷键</span>
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                align="start"
+                side="top"
+                sideOffset={12}
+                className="glass fade-in z-50 w-[min(540px,92vw)] rounded-2xl p-4 text-fg"
+              >
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                  {SHORTCUT_GROUPS.map((group) => (
+                    <div key={group.title} className="space-y-2">
+                      <div className="text-[11px] font-semibold text-fg-3">{group.title}</div>
+                      <ul className="space-y-1.5">
+                        {group.items.map(([k, desc]) => (
+                          <li key={k} className="flex items-center justify-between gap-2 text-[11px] whitespace-nowrap">
+                            <span className="text-fg-2">{desc}</span>
+                            <kbd className="shrink-0 rounded-md border border-border-strong bg-pill px-1.5 py-0.5 font-mono text-[10px] text-fg">{k}</kbd>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+          <button
+            type="button"
+            onClick={() => rf.fitView({ padding: 0.24, duration: 260 })}
+            title="适应屏幕显示全部节点"
+            className="h-7 rounded-lg px-2 text-fg-2 tabular-nums transition-colors hover:bg-hover hover:text-fg"
+          >
+            {zoomPct}%
+          </button>
+        </div>
+
+        {/* 节点就近悬浮上下文操作台（紧贴所点节点下方，自动夹紧于安全区不越界、不遮挡左工具轨与底控制条） */}
+        {selectedNode && dockPos && (
+          <div
+            style={{ left: dockPos.left, top: dockPos.top, width: dockPos.width }}
+            className="pointer-events-none absolute z-20"
+          >
+            <CanvasContextDock
+              node={selectedNode}
+              products={products}
+              productById={productById}
+              templates={templates}
+              templateById={templateById}
+              models={models}
+              inputsOf={inputsOf}
+              update={update}
+              onPickTemplateForGen={pickTemplateForGen}
+              run={(id) => void submit("nodes", [id])}
+              submitting={submitting}
+              exportCount={exportCount}
+              openExport={openExport}
+              pickImage={setPicking}
+              uploadImage={uploadImage}
+              locked={selectLockNode !== null}
+              onToggleSelectMode={(id) => setSelectLockNode((cur) => (cur === id ? null : id))}
+              onClose={() => setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)))}
+            />
+          </div>
+        )}
+
+        {/* 右键 / 双击 / 拖线到空白处的上下文菜单 */}
         {menu && (
           <div
             role="menu"
             aria-label={menu.kind === "add" ? "添加节点" : "节点操作"}
             style={{ left: menu.x, top: menu.y }}
-            className="fade-in absolute z-30 w-44 rounded-xl border border-border bg-panel p-1 shadow-float"
+            className="glass fade-in absolute z-30 w-44 rounded-2xl p-1.5"
           >
             {menu.kind === "add" ? (
               <>
-                <div className="px-2.5 pt-1.5 pb-1 text-[11px] text-fg-3">{menu.from ? "接上一个节点" : "添加节点"}</div>
-                {menu.kinds.map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    role="menuitem"
-                    autoFocus={kind === menu.kinds[0]}
-                    onClick={() => addFromMenu(menu, kind)}
-                    className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] hover:bg-hover focus-visible:bg-hover focus-visible:outline-none"
-                  >
-                    <Icon name={ICONS[kind]} size={14} className="text-fg-2" />
-                    {NODE_META[kind].label}
-                  </button>
-                ))}
+                <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-fg-3">{menu.from ? "接续节点" : "添加节点"}</div>
+                {menu.kinds.map((kind) => {
+                  const NodeIcon = ICONS[kind];
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      role="menuitem"
+                      autoFocus={kind === menu.kinds[0]}
+                      onClick={() => addFromMenu(menu, kind)}
+                      className="flex h-8 w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-medium text-fg transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none"
+                    >
+                      <NodeIcon className="size-3.5 text-fg-2" strokeWidth={1.75} />
+                      {NODE_META[kind].label}
+                    </button>
+                  );
+                })}
               </>
             ) : (
               menuNode && (
                 <>
                   {isGen(menuNode) && (
-                    <MenuItem icon="sparkle" onClick={() => (setMenu(null), void submit("nodes", [menuNode.id]))}>
-                      运行这个节点
+                    <MenuItem icon={Sparkles} onClick={() => (setMenu(null), void submit("nodes", [menuNode.id]))}>
+                      运行此节点
                     </MenuItem>
                   )}
                   <MenuItem
-                    icon="copy"
+                    icon={Copy}
                     onClick={() => {
                       setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === menuNode.id })));
                       nodesRef.current = nodesRef.current.map((n) => ({ ...n, selected: n.id === menuNode.id }));
@@ -955,8 +1522,8 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
                   >
                     创建副本
                   </MenuItem>
-                  <MenuItem icon="trash" danger onClick={() => (setMenu(null), deleteNodes([menuNode.id]))}>
-                    删除
+                  <MenuItem icon={Trash2} danger onClick={() => (setMenu(null), deleteNodes([menuNode.id]))}>
+                    删除节点
                   </MenuItem>
                 </>
               )
@@ -967,44 +1534,118 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
         {/* 空画布引导 */}
         {nodes.length === 0 && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center">
-            <div className="pointer-events-auto max-w-sm rounded-2xl border border-border bg-panel/95 p-6 text-center shadow-float backdrop-blur">
-              <div className="mx-auto mb-3 grid size-10 place-items-center rounded-xl bg-accent-soft text-accent-text">
-                <Icon name="nodes" size={18} />
+            <div className="pointer-events-auto max-w-sm rounded-2xl border border-border bg-elevated/95 p-6 text-center shadow-float backdrop-blur-md">
+              <div className="mx-auto mb-3 grid size-11 place-items-center rounded-2xl bg-pill text-fg">
+                <Workflow className="size-5 text-accent" strokeWidth={1.75} />
               </div>
-              <h2 className="text-sm font-semibold">从左侧拖入节点开始</h2>
+              <h2 className="text-sm font-semibold text-fg">从左侧拖入节点开始编排</h2>
               <p className="mt-1.5 text-xs leading-relaxed text-fg-2">
-                把商品、模板连到「生成」节点出图；生成节点的输出可以再连到下一个生成节点继续改，最后连到「导出」。双击空白处或从端口拖出连线，也能直接添加节点。
+                将商品与风格模板连到「生成」节点出图，串联精修与视频节点，最后连到「导出」。双击画布空白处或从端口拖线亦可快捷添加。
               </p>
-              <button type="button" onClick={loadStarter} className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-fg hover:opacity-90">
-                从示例开始
+              <button
+                type="button"
+                onClick={loadStarter}
+                className="mt-4 inline-flex h-8.5 items-center gap-1.5 rounded-full bg-cta-bg px-4 text-xs font-semibold text-cta-fg transition-opacity hover:opacity-90"
+              >
+                <Sparkles className="size-3.5" strokeWidth={2} />
+                加载标准电商示例
               </button>
             </div>
           </div>
         )}
 
         {notice && (
-          <div role="status" className="fade-in absolute top-16 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-border bg-panel px-3.5 py-2 text-xs shadow-float">
+          <div role="status" className="fade-in absolute top-16 left-1/2 z-20 -translate-x-1/2 rounded-full border border-border bg-elevated px-4 py-2 text-xs text-fg shadow-float">
             {notice}
           </div>
         )}
 
-        {panel && (
-          <WorkflowPanel
-            graph={graphNow}
-            lookups={lookups}
-            templateById={templateById}
-            draft={panel.draft}
-            onChange={(draft) => setPanel((p) => p && { ...p, draft, done: false, error: null })}
-            published={published}
-            dirty={dirty}
-            busy={panel.busy}
-            error={panel.error}
-            done={panel.done}
-            onPublish={() => void publish()}
-            onClose={() => setPanel(null)}
-            onLocate={focusNode}
-          />
-        )}
+        {/* 移动端小屏轻量提示 */}
+        <div className="pointer-events-none absolute right-3 bottom-3 z-10 hidden max-md:block">
+          <span className="rounded-full border border-border bg-elevated/90 px-3 py-1 text-[11px] text-fg-2 shadow-float backdrop-blur">
+            复杂连线建议在桌面宽屏操作
+          </span>
+        </div>
+      </div>
+
+      {/* 右侧停靠栏：当前画布产物抽屉（Flex 独立分栏，零压盖画布与底部操作台） */}
+      {assetDrawerOpen && (
+        <aside className="fade-in z-20 flex h-full w-[292px] shrink-0 flex-col border-l border-line bg-panel p-3.5 max-md:fixed max-md:inset-y-0 max-md:right-0 max-md:z-40 max-md:shadow-float">
+          <div className="flex items-center justify-between border-b border-line pb-2.5">
+            <div>
+              <div className="text-xs font-semibold text-fg">当前画布产物 ({canvasOutputs.length})</div>
+              <div className="text-[11px] text-fg-3">一键打包导出或标星沉淀</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAssetDrawerOpen(false)}
+              aria-label="关闭资产抽屉"
+              className="grid size-7 place-items-center rounded-lg text-fg-2 hover:bg-hover hover:text-fg"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+          <div className="thin-scroll flex-1 overflow-y-auto py-3">
+            {canvasOutputs.length === 0 ? (
+              <div className="py-12 text-center text-xs text-fg-3">运行画布节点后，成片将自动汇聚于此</div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {canvasOutputs.map((item) => (
+                  <div
+                    key={item.id}
+                    onClick={() => setPreviewing({ url: item.url, title: item.label })}
+                    className="group relative cursor-pointer overflow-hidden rounded-xl border border-border bg-card"
+                  >
+                    <div className="aspect-square overflow-hidden bg-surface">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={item.type === "video" ? item.posterUrl ?? item.url : item.url} alt="" className="size-full object-cover" />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void starResult(item.id);
+                      }}
+                      title="标星沉淀至资产中心"
+                      className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:text-accent"
+                    >
+                      <Star className="size-3" />
+                    </button>
+                    <div className="truncate px-2 py-1 text-[11px] text-fg-2">{item.label}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={canvasOutputs.length === 0}
+            onClick={() => setExporting(canvasOutputs.map((x) => x.id))}
+            className="h-8.5 w-full shrink-0 rounded-xl bg-cta-bg text-xs font-semibold text-cta-fg transition-opacity hover:opacity-90 disabled:opacity-35"
+          >
+            打包导出全部成片
+          </button>
+        </aside>
+      )}
+
+      {/* 右侧停靠栏：工作流发布面板（Flex 独立分栏，零压盖画布与底部操作台） */}
+      {panel && (
+        <WorkflowPanel
+          graph={graphNow}
+          lookups={lookups}
+          templateById={templateById}
+          draft={panel.draft}
+          onChange={(draft) => setPanel((p) => p && { ...p, draft, done: false, error: null })}
+          published={published}
+          dirty={dirty}
+          busy={panel.busy}
+          error={panel.error}
+          done={panel.done}
+          onPublish={() => void publish()}
+          onClose={() => setPanel(null)}
+          onLocate={focusNode}
+        />
+      )}
       </div>
 
       {picking && (
@@ -1047,15 +1688,15 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
   );
 }
 
-function MenuItem({ icon, danger, onClick, children }: { icon: IconName; danger?: boolean; onClick: () => void; children: React.ReactNode }) {
+function MenuItem({ icon: ItemIcon, danger, onClick, children }: { icon: LucideIcon; danger?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       type="button"
       role="menuitem"
       onClick={onClick}
-      className={`flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] hover:bg-hover ${danger ? "text-danger" : ""}`}
+      className={`flex h-8 w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-medium transition-colors hover:bg-hover ${danger ? "text-danger" : "text-fg"}`}
     >
-      <Icon name={icon} size={14} className={danger ? "" : "text-fg-2"} />
+      <ItemIcon className={`size-3.5 ${danger ? "" : "text-fg-2"}`} strokeWidth={1.75} />
       {children}
     </button>
   );
@@ -1087,11 +1728,17 @@ function AssetPicker({ onClose, onPick }: { onClose: () => void; onPick: (a: Ass
   }, [onClose]);
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="从作品库选图" className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="flex max-h-[80dvh] w-[min(760px,100%)] flex-col rounded-2xl border border-border bg-panel shadow-float">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="从资产中心选图"
+      className="fixed inset-0 z-50 grid place-items-center bg-backdrop p-4 backdrop-blur-xs"
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className="flex max-h-[82dvh] w-[min(780px,100%)] flex-col rounded-2xl border border-border bg-elevated shadow-float">
         <div className="flex items-center gap-3 border-b border-line px-5 py-3.5">
-          <h2 className="text-[15px] font-semibold">从作品库选图</h2>
-          <div role="radiogroup" className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-card p-0.5">
+          <h2 className="text-[15px] font-semibold text-fg">从资产中心选图</h2>
+          <div role="radiogroup" className="grid grid-cols-2 gap-0.5 rounded-full bg-pill p-0.5">
             {(["mine", "team"] as const).map((s) => (
               <button
                 key={s}
@@ -1099,15 +1746,15 @@ function AssetPicker({ onClose, onPick }: { onClose: () => void; onPick: (a: Ass
                 role="radio"
                 aria-checked={scope === s}
                 onClick={() => setScope(s)}
-                className={`h-6 rounded-md px-2.5 text-xs ${scope === s ? "bg-selected text-fg" : "text-fg-2"}`}
+                className={`h-6.5 rounded-full px-3 text-xs font-medium transition-colors ${scope === s ? "bg-pill-active text-fg shadow-xs" : "text-fg-2 hover:text-fg"}`}
               >
                 {s === "mine" ? "我的" : "团队"}
               </button>
             ))}
           </div>
           <span className="flex-1" />
-          <button type="button" onClick={onClose} aria-label="关闭" className="grid size-8 place-items-center rounded-lg text-fg-2 hover:bg-hover">
-            <Icon name="close" />
+          <button type="button" onClick={onClose} aria-label="关闭" className="grid size-8 place-items-center rounded-lg text-fg-2 hover:bg-hover hover:text-fg">
+            <X className="size-4" strokeWidth={1.75} />
           </button>
         </div>
         <div className="overflow-y-auto p-4">

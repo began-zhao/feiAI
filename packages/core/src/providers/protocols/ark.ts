@@ -42,18 +42,34 @@ interface ArkVideoTask {
 const SEP = ",";
 
 async function submitVideo(cfg: ChannelConfig, req: GenerateImageRequest): Promise<SubmitOutcome> {
-  const frame = req.references[0];
-  if (!frame) throw new ProviderError("invalid_request", "图生视频需要首帧图片");
+  const mode = req.video?.mode ?? "first_frame";
+  const content: Record<string, unknown>[] = [{ type: "text", text: req.prompt }];
+  let ratio: string = req.aspectRatio;
+
+  if (mode === "text_to_video") {
+    ratio = req.aspectRatio;
+  } else if (mode === "omni_ref") {
+    for (const ref of req.references.slice(0, 4)) {
+      content.push({ type: "image_url", image_url: { url: toDataUrl(ref) }, role: "reference_image" });
+    }
+    ratio = req.aspectRatio;
+  } else {
+    const first = req.references[0];
+    if (!first) throw new ProviderError("invalid_request", "图生视频需要首帧图片");
+    content.push({ type: "image_url", image_url: { url: toDataUrl(first) }, role: "first_frame" });
+    if (mode === "first_last" && req.references[1]) {
+      content.push({ type: "image_url", image_url: { url: toDataUrl(req.references[1]) }, role: "last_frame" });
+    }
+    ratio = "adaptive";
+  }
+
   const one = async () => {
     const body = await requestJson<ArkVideoTask>(apiUrl(cfg.baseUrl, "/contents/generations/tasks"), {
       apiKey: cfg.apiKey,
       json: {
         model: req.model,
-        content: [
-          { type: "text", text: req.prompt },
-          { type: "image_url", image_url: { url: toDataUrl(frame) }, role: "first_frame" },
-        ],
-        ratio: "adaptive",
+        content,
+        ratio,
         duration: req.video!.duration,
         generate_audio: req.video!.audio,
         watermark: cfg.watermark ?? false,

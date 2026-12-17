@@ -14,7 +14,6 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   const [page, stats] = await Promise.all([listProducts(p), productStats()]);
   return (
     <ProductsScreen
-      key={JSON.stringify(query)}
       query={query}
       initialItems={page.items.map(toProductView)}
       initialNext={page.next}

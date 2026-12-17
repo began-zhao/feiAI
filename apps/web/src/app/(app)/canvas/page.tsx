@@ -1,18 +1,7 @@
-import { listCanvases, listWorkflows } from "@feiai/core";
-import { CanvasList } from "@/components/canvas/canvas-list";
-import { requireUser } from "@/lib/session";
-import { toWorkflowView } from "@/lib/views";
+import { redirect } from "next/navigation";
 
+/** 画布与团队工作流已统一收口至「资产中心 → 画布项目」，保留 /canvas 路由重定向兼容旧书签。 */
 export default async function CanvasListPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  const user = await requireUser();
   const tab = (await searchParams).tab === "workflows" ? "workflows" : "mine";
-  const [list, workflows] = await Promise.all([listCanvases(user.id), listWorkflows(user.id)]);
-  return (
-    <CanvasList
-      canvases={list.map((c) => ({ ...c, updatedAt: c.updatedAt.toISOString() }))}
-      workflows={workflows.map(toWorkflowView)}
-      tab={tab}
-      isAdmin={user.role === "admin"}
-    />
-  );
+  redirect(tab === "workflows" ? "/assets?tab=canvases&sub=workflows" : "/assets?tab=canvases");
 }

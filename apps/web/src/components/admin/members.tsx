@@ -1,10 +1,12 @@
 "use client";
 
+import * as Popover from "@radix-ui/react-popover";
+import { Check, ChevronDown, Coins, KeyRound, Plus, Search, Shield, UserCheck, UserX } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/client";
-import { Icon } from "../icon";
-import { Dialog, ErrorNote, Field, btnPrimary, btnSecondary, btnSmall, inputCls } from "../ui";
+import { toast } from "../toast";
+import { ConfirmDialog, Dialog, ErrorNote, Field, SlideDrawer, btnPrimary, btnSecondary, btnSmall, inputCls } from "../ui";
 
 export interface MemberView {
   id: string;
@@ -27,94 +29,184 @@ type Modal =
 
 const fmt = (n: number) => n.toLocaleString("zh-CN");
 
-export function Members({ members, selfId }: { members: MemberView[]; selfId: string }) {
+export function Members({
+  members,
+  selfId,
+  createSignal,
+  hideAddButton,
+}: {
+  members: MemberView[];
+  selfId: string;
+  createSignal?: number;
+  hideAddButton?: boolean;
+}) {
   const router = useRouter();
   const [modal, setModal] = useState<Modal>(null);
+  const [confirmDisable, setConfirmDisable] = useState<MemberView | null>(null);
+  const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<"all" | "admin" | "disabled">("all");
   const [rowError, setRowError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  async function patch(m: MemberView, body: { role?: MemberView["role"]; disabled?: boolean }) {
-    if (body.disabled && !confirm(`停用 ${m.name}？对方会立即退出登录，历史作品保留。`)) return;
+  useEffect(() => {
+    if (createSignal && createSignal > 0) {
+      setModal({ kind: "add" });
+    }
+  }, [createSignal]);
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return members.filter((m) => {
+      if (roleFilter === "admin" && m.role !== "admin") return false;
+      if (roleFilter === "disabled" && !m.disabled) return false;
+      if (q && !`${m.name} ${m.email} ${m.department ?? ""}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [members, query, roleFilter]);
+
+  async function patch(m: MemberView, body: { role?: MemberView["role"]; disabled?: boolean }, msg?: string) {
     setBusyId(m.id);
     setRowError(null);
     const res = await api(`/api/admin/users/${m.id}`, { method: "PATCH", body });
     setBusyId(null);
     if (!res.ok) return setRowError(res.error);
+    if (msg) toast.success(msg);
     router.refresh();
   }
 
   return (
-    <>
-      <div className="mb-3 flex items-center gap-3">
-        <p className="flex-1 text-[12.5px] text-fg-3">成员用邮箱登录。新建或重置密码后，初始密码只显示一次。</p>
-        <button type="button" onClick={() => setModal({ kind: "add" })} className={`${btnPrimary} h-8 px-3 text-[12.5px]`}>
-          <Icon name="plus" size={14} strokeWidth={2.2} />
-          添加成员
-        </button>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {(
+            [
+              { id: "all" as const, label: "全部成员", count: members.length, always: true },
+              { id: "admin" as const, label: "管理员", count: members.filter((m) => m.role === "admin").length, always: true },
+              { id: "disabled" as const, label: "已停用", count: members.filter((m) => m.disabled).length, always: false },
+            ]
+          )
+            .filter((item) => item.always || item.count > 0 || roleFilter === item.id)
+            .map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setRoleFilter(item.id)}
+                className={`inline-flex h-7.5 items-center gap-1.5 rounded-full px-3 font-medium transition-colors ${
+                  roleFilter === item.id ? "bg-pill-active text-fg" : "text-fg-2 hover:bg-hover hover:text-fg"
+                }`}
+              >
+                <span>{item.label}</span>
+                <span className="text-[11px] tabular-nums text-fg-3">{item.count}</span>
+              </button>
+            ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-3 size-3.5 text-fg-3" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜姓名或邮箱…"
+              className="h-8 w-44 rounded-full border border-border-strong bg-pill pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3 focus:border-fg sm:w-52"
+            />
+          </label>
+          {!hideAddButton && (
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "add" })}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-cta-bg px-3.5 text-xs font-semibold text-cta-fg transition-opacity hover:opacity-90"
+            >
+              <Plus className="size-3.5" strokeWidth={2.2} />
+              添加成员
+            </button>
+          )}
+        </div>
       </div>
+
       <ErrorNote>{rowError}</ErrorNote>
 
-      <div className="mt-3 overflow-x-auto rounded-2xl border border-line">
-        <table className="w-full min-w-[860px] text-left text-[12.5px]">
-          <thead className="bg-panel text-xs text-fg-2">
-            <tr>
-              <th className="px-4 py-2.5 font-medium">成员</th>
-              <th className="px-4 py-2.5 font-medium">角色</th>
-              <th className="px-4 py-2.5 text-right font-medium">剩余额度</th>
-              <th className="px-4 py-2.5 text-right font-medium">本月消耗</th>
-              <th className="px-4 py-2.5 font-medium">最近登录</th>
-              <th className="px-4 py-2.5 text-right font-medium">操作</th>
+      <div className="overflow-x-auto rounded-2xl border border-border bg-panel">
+        <table className="w-full min-w-[820px] text-left text-xs">
+          <thead>
+            <tr className="border-b border-line text-[11px] font-medium text-fg-3">
+              <th className="px-5 py-3">成员</th>
+              <th className="px-3 py-3">角色权限</th>
+              <th className="px-3 py-3 text-right">剩余额度</th>
+              <th className="px-3 py-3 text-right">本月消耗</th>
+              <th className="px-3 py-3">最近登录</th>
+              <th className="px-5 py-3 text-right">操作</th>
             </tr>
           </thead>
-          <tbody>
-            {members.map((m) => {
+          <tbody className="divide-y divide-line">
+            {visible.map((m) => {
               const self = m.id === selfId;
               const busy = busyId === m.id;
               return (
-                <tr key={m.id} className={`border-t border-line ${m.disabled ? "text-fg-3" : ""}`}>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="grid size-7 shrink-0 place-items-center rounded-full bg-selected text-[11px] text-fg">{m.name.slice(0, 1)}</span>
+                <tr key={m.id} className={`transition-colors hover:bg-hover ${m.disabled ? "opacity-55" : ""}`}>
+                  <td className="px-5 py-3">
+                    <div className="flex items-center gap-3">
+                      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-pill-active text-xs font-semibold text-fg">
+                        {m.name.slice(0, 1)}
+                      </span>
                       <div className="min-w-0">
-                        <div className="truncate">
-                          {m.name}
-                          {self && <span className="text-fg-3">（你）</span>}
+                        <div className="flex items-center gap-1.5 font-medium text-fg">
+                          <span className="truncate">{m.name}</span>
+                          {self && <span className="rounded-full bg-pill px-1.5 py-0.5 text-[10px] text-fg-3">当前账号</span>}
                           {m.disabled && (
-                            <span className="ml-1.5 inline-flex h-[18px] items-center rounded bg-danger-soft px-1.5 text-[11px] text-danger">已停用</span>
+                            <span className="rounded-full bg-danger-soft px-1.5 py-0.5 text-[10px] text-danger">已停用</span>
                           )}
                         </div>
-                        <div className="truncate text-xs text-fg-3">{m.email}</div>
+                        <div className="truncate text-[11.5px] text-fg-3">{m.email}</div>
                       </div>
                     </div>
                   </td>
-                  <td className="px-4 py-3">
-                    <select
-                      aria-label={`${m.name} 的角色`}
-                      value={m.role}
-                      disabled={self || busy}
-                      onChange={(e) => patch(m, { role: e.target.value as MemberView["role"] })}
-                      className="h-7 rounded-md border border-border bg-card px-1.5 text-xs disabled:opacity-60"
-                    >
-                      <option value="member">成员</option>
-                      <option value="admin">管理员</option>
-                    </select>
+
+                  <td className="px-3 py-3">
+                    {self ? (
+                      <span className="inline-flex h-7 items-center gap-1 rounded-full bg-pill px-2.5 text-fg-2">
+                        <Shield className="size-3 text-fg-2" />
+                        管理员
+                      </span>
+                    ) : (
+                      <RolePopover
+                        role={m.role}
+                        disabled={busy}
+                        onChange={(role) =>
+                          void patch(m, { role }, `已将 ${m.name} 设为${role === "admin" ? "管理员" : "普通成员"}`)
+                        }
+                      />
+                    )}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums">{fmt(m.creditBalance)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums text-fg-2">{fmt(m.monthCredits)}</td>
-                  <td className="px-4 py-3 whitespace-nowrap text-fg-2">
+
+                  <td className="px-3 py-3 text-right font-semibold text-fg tabular-nums">{fmt(m.creditBalance)} 点</td>
+                  <td className="px-3 py-3 text-right text-fg-2 tabular-nums">{fmt(m.monthCredits)} 点</td>
+                  <td className="px-3 py-3 whitespace-nowrap text-fg-3">
                     {m.lastLoginAt ? new Date(m.lastLoginAt).toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" }) : "从未登录"}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-5 py-3">
                     <div className="flex justify-end gap-1.5">
                       <button type="button" className={btnSmall} onClick={() => setModal({ kind: "credits", member: m })}>
-                        调整额度
+                        <Coins className="size-3" />
+                        调额
                       </button>
                       {!self && (
                         <>
                           <button type="button" className={btnSmall} onClick={() => setModal({ kind: "reset", member: m })}>
+                            <KeyRound className="size-3" />
                             重置密码
                           </button>
-                          <button type="button" className={btnSmall} disabled={busy} onClick={() => patch(m, { disabled: !m.disabled })}>
+                          <button
+                            type="button"
+                            className={`${btnSmall} ${m.disabled ? "" : "text-danger hover:bg-danger-soft"}`}
+                            disabled={busy}
+                            onClick={() =>
+                              m.disabled
+                                ? void patch(m, { disabled: false }, `已重新启用 ${m.name}`)
+                                : setConfirmDisable(m)
+                            }
+                          >
+                            {m.disabled ? <UserCheck className="size-3" /> : <UserX className="size-3" />}
                             {m.disabled ? "启用" : "停用"}
                           </button>
                         </>
@@ -124,24 +216,32 @@ export function Members({ members, selfId }: { members: MemberView[]; selfId: st
                 </tr>
               );
             })}
+            {visible.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-5 py-12 text-center text-fg-3">
+                  没有匹配的成员
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
 
-      <AddMemberDialog
+      <AddMemberDrawer
         open={modal?.kind === "add"}
         onClose={() => setModal(null)}
         onCreated={(email, password) => {
-          setModal({ kind: "secret", title: "成员已添加", email, password });
+          setModal({ kind: "secret", title: "成员账号已创建", email, password });
           router.refresh();
         }}
       />
       {modal?.kind === "credits" && (
-        <CreditsDialog
+        <CreditsDrawer
           member={modal.member}
           onClose={() => setModal(null)}
           onDone={() => {
             setModal(null);
+            toast.success(`已调整 ${modal.member.name} 的积分额度`);
             router.refresh();
           }}
         />
@@ -154,11 +254,79 @@ export function Members({ members, selfId }: { members: MemberView[]; selfId: st
         />
       )}
       {modal?.kind === "secret" && <SecretDialog {...modal} onClose={() => setModal(null)} />}
-    </>
+
+      <ConfirmDialog
+        open={!!confirmDisable}
+        onClose={() => setConfirmDisable(null)}
+        onConfirm={async () => {
+          if (!confirmDisable) return;
+          const target = confirmDisable;
+          setConfirmDisable(null);
+          await patch(target, { disabled: true }, `已停用成员 ${target.name}`);
+        }}
+        title={`停用成员「${confirmDisable?.name ?? ""}」？`}
+        description="停用后对方将立即退出登录且名下全部 API Token 失效，历史生成的作品保留。"
+        confirmLabel="确认停用"
+      />
+    </div>
   );
 }
 
-function AddMemberDialog({
+function RolePopover({
+  role,
+  disabled,
+  onChange,
+}: {
+  role: MemberView["role"];
+  disabled: boolean;
+  onChange: (r: MemberView["role"]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          disabled={disabled}
+          className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-pill px-2.5 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
+        >
+          <span>{role === "admin" ? "管理员" : "成员"}</span>
+          <ChevronDown className="size-3 opacity-60" />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="bottom" align="start" sideOffset={6} className="glass fade-in z-50 w-44 rounded-2xl p-1.5 text-xs text-fg">
+          {(
+            [
+              ["member", "普通成员", "创作与管理自己的资产"],
+              ["admin", "管理员", "可配置渠道、成员与额度"],
+            ] as const
+          ).map(([id, label, desc]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                if (id !== role) onChange(id);
+              }}
+              className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-hover ${
+                role === id ? "bg-pill-active" : ""
+              }`}
+            >
+              <div>
+                <div className="font-medium text-fg">{label}</div>
+                <div className="mt-0.5 text-[10.5px] text-fg-3">{desc}</div>
+              </div>
+              {role === id && <Check className="mt-0.5 size-3.5 shrink-0 text-fg" />}
+            </button>
+          ))}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+function AddMemberDrawer({
   open,
   onClose,
   onCreated,
@@ -167,6 +335,7 @@ function AddMemberDialog({
   onClose: () => void;
   onCreated: (email: string, password: string) => void;
 }) {
+  const [role, setRole] = useState<MemberView["role"]>("member");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -179,7 +348,7 @@ function AddMemberDialog({
       body: {
         email: f.get("email"),
         name: f.get("name"),
-        role: f.get("role"),
+        role,
         initialCredits: Number(f.get("initialCredits") || 0),
       },
     });
@@ -189,40 +358,53 @@ function AddMemberDialog({
   }
 
   return (
-    <Dialog open={open} onClose={onClose} title="添加成员" width={440}>
+    <SlideDrawer open={open} onClose={onClose} title="添加团队成员" subtitle="创建后将生成一次性初始密码" width={420}>
       <form onSubmit={submit} className="flex flex-col gap-4">
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="姓名">
-            <input name="name" required maxLength={40} className={inputCls} />
-          </Field>
-          <Field label="角色">
-            <select name="role" defaultValue="member" className={inputCls}>
-              <option value="member">成员</option>
-              <option value="admin">管理员</option>
-            </select>
-          </Field>
-        </div>
-        <Field label="邮箱" hint="用于登录">
+        <Field label="姓名">
+          <input name="name" required maxLength={40} className={inputCls} autoFocus />
+        </Field>
+        <Field label="角色权限">
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-pill p-1 text-xs">
+            {(
+              [
+                ["member", "普通成员"],
+                ["admin", "管理员"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setRole(id)}
+                className={`h-8 rounded-lg font-medium transition-colors ${
+                  role === id ? "bg-cta-bg text-cta-fg" : "text-fg-2 hover:text-fg"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <Field label="登录邮箱">
           <input name="email" type="email" required maxLength={200} className={inputCls} />
         </Field>
-        <Field label="初始额度" hint="点，可以之后再调">
+        <Field label="初始额度（点）" hint="后续可随时调整">
           <input name="initialCredits" type="number" min={0} max={1000000} step={1} defaultValue={500} className={inputCls} />
         </Field>
         <ErrorNote>{error}</ErrorNote>
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
           <button type="button" onClick={onClose} className={btnSecondary}>
             取消
           </button>
           <button type="submit" disabled={busy} className={btnPrimary}>
-            {busy ? "添加中…" : "添加"}
+            {busy ? "创建中…" : "创建成员"}
           </button>
         </div>
       </form>
-    </Dialog>
+    </SlideDrawer>
   );
 }
 
-function CreditsDialog({ member, onClose, onDone }: { member: MemberView; onClose: () => void; onDone: () => void }) {
+function CreditsDrawer({ member, onClose, onDone }: { member: MemberView; onClose: () => void; onDone: () => void }) {
   const [mode, setMode] = useState<"grant" | "deduct">("grant");
   const [amount, setAmount] = useState(500);
   const [error, setError] = useState<string | null>(null);
@@ -242,21 +424,32 @@ function CreditsDialog({ member, onClose, onDone }: { member: MemberView; onClos
     onDone();
   }
 
-  const seg = (active: boolean) =>
-    `h-8 flex-1 rounded-md text-[13px] transition-colors ${active ? "bg-selected text-fg" : "text-fg-2 hover:text-fg"}`;
-
   return (
-    <Dialog open onClose={onClose} title={`调整额度 · ${member.name}`} width={400}>
+    <SlideDrawer open onClose={onClose} title={`调整额度 · ${member.name}`} subtitle={member.email} width={400}>
       <form onSubmit={submit} className="flex flex-col gap-4">
-        <div className="flex gap-1 rounded-lg bg-control p-1" role="radiogroup" aria-label="调整方式">
-          <button type="button" role="radio" aria-checked={mode === "grant"} className={seg(mode === "grant")} onClick={() => setMode("grant")}>
-            发放
-          </button>
-          <button type="button" role="radio" aria-checked={mode === "deduct"} className={seg(mode === "deduct")} onClick={() => setMode("deduct")}>
-            扣减
-          </button>
+        <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1" role="radiogroup" aria-label="调整方式">
+          {(
+            [
+              ["grant", "发放额度"],
+              ["deduct", "扣减额度"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={mode === id}
+              onClick={() => setMode(id)}
+              className={`h-8 rounded-lg text-xs font-medium transition-colors ${
+                mode === id ? "bg-pill-active text-fg" : "text-fg-2 hover:text-fg"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-        <Field label="数量（点）">
+
+        <Field label="调整数量（点）">
           <input
             type="number"
             required
@@ -267,25 +460,45 @@ function CreditsDialog({ member, onClose, onDone }: { member: MemberView; onClos
             onChange={(e) => setAmount(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
             className={inputCls}
           />
+          <div className="mt-2 flex gap-1.5">
+            {[200, 500, 1000, 5000].map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setAmount(v)}
+                className="h-6 rounded-full bg-pill px-2.5 text-[11px] text-fg-2 tabular-nums hover:bg-hover hover:text-fg"
+              >
+                +{v}
+              </button>
+            ))}
+          </div>
         </Field>
-        <Field label="备注" hint="选填，会写进额度流水">
-          <input name="note" maxLength={100} placeholder="例如：双 11 大促追加" className={inputCls} />
+
+        <Field label="备注" hint="选填，记录至额度流水">
+          <input name="note" maxLength={100} placeholder="例如：大促活动追加" className={inputCls} />
         </Field>
-        <p className="text-xs text-fg-3">
-          当前 {fmt(member.creditBalance)} → 调整后{" "}
-          <span className={after < 0 ? "text-danger" : "text-fg"}>{fmt(after)}</span> 点
-        </p>
+
+        <div className="flex items-center justify-between rounded-xl border border-line bg-sidebar px-3.5 py-2.5 text-xs">
+          <span className="text-fg-3">变更预览</span>
+          <span className="tabular-nums">
+            <span className="text-fg-2">{fmt(member.creditBalance)}</span>
+            <span className="mx-1.5 text-fg-3">→</span>
+            <span className={`font-semibold ${after < 0 ? "text-danger" : "text-fg"}`}>{fmt(after)} 点</span>
+          </span>
+        </div>
+
         <ErrorNote>{error}</ErrorNote>
-        <div className="flex justify-end gap-2 pt-1">
+
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
           <button type="button" onClick={onClose} className={btnSecondary}>
             取消
           </button>
           <button type="submit" disabled={busy || amount <= 0 || after < 0} className={btnPrimary}>
-            {busy ? "保存中…" : "确认"}
+            {busy ? "保存中…" : "确认调整"}
           </button>
         </div>
       </form>
-    </Dialog>
+    </SlideDrawer>
   );
 }
 
@@ -303,18 +516,20 @@ function ResetDialog({ member, onClose, onDone }: { member: MemberView; onClose:
   }
 
   return (
-    <Dialog open onClose={onClose} title="重置密码" width={400}>
-      <p className="text-[13px] leading-relaxed text-fg-2">
-        为 <span className="text-fg">{member.name}</span> 生成一个新密码。对方所有设备上的登录会立即失效。
-      </p>
-      <ErrorNote>{error}</ErrorNote>
-      <div className="flex justify-end gap-2">
-        <button type="button" onClick={onClose} className={btnSecondary}>
-          取消
-        </button>
-        <button type="button" onClick={reset} disabled={busy} className={btnPrimary}>
-          {busy ? "重置中…" : "重置"}
-        </button>
+    <Dialog open onClose={onClose} title="重置成员密码" width={400}>
+      <div className="space-y-4">
+        <p className="text-[13px] leading-relaxed text-fg-2">
+          为 <span className="font-medium text-fg">{member.name}</span> 生成新密码。对方在所有设备上的登录会话将立即失效。
+        </p>
+        <ErrorNote>{error}</ErrorNote>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className={btnSecondary}>
+            取消
+          </button>
+          <button type="button" onClick={reset} disabled={busy} className={btnPrimary}>
+            {busy ? "重置中…" : "确认重置"}
+          </button>
+        </div>
       </div>
     </Dialog>
   );
@@ -328,6 +543,7 @@ function SecretDialog({ title, email, password, onClose }: { title: string; emai
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
+      toast.success("已复制登录信息");
     } catch {
       setCopied(false);
     }
@@ -335,25 +551,26 @@ function SecretDialog({ title, email, password, onClose }: { title: string; emai
 
   return (
     <Dialog open onClose={onClose} title={title} width={420}>
-      <p className="text-[13px] text-fg-2">请把登录信息转交给成员。关闭后无法再次查看密码，忘记了只能重置。</p>
-      <div className="rounded-xl border border-border bg-card p-4 text-[13px]">
-        <div className="flex gap-3">
-          <span className="w-10 text-fg-3">邮箱</span>
-          <span className="min-w-0 break-all">{email}</span>
+      <div className="space-y-4">
+        <p className="text-xs leading-relaxed text-fg-2">请立即将登录信息转交给成员。关闭弹窗后无法再次查看明文密码。</p>
+        <div className="space-y-2 rounded-2xl border border-border bg-card p-4 text-xs">
+          <div className="flex gap-3">
+            <span className="w-10 text-fg-3">邮箱</span>
+            <span className="min-w-0 break-all font-medium text-fg">{email}</span>
+          </div>
+          <div className="flex gap-3">
+            <span className="w-10 text-fg-3">密码</span>
+            <code className="font-mono text-sm font-semibold tracking-wider text-fg select-all">{password}</code>
+          </div>
         </div>
-        <div className="mt-2 flex gap-3">
-          <span className="w-10 text-fg-3">密码</span>
-          <code className="font-mono text-[14px] tracking-wider text-accent-text select-all">{password}</code>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={copy} className={btnSecondary}>
+            {copied ? "已复制" : "复制账号密码"}
+          </button>
+          <button type="button" onClick={onClose} className={btnPrimary}>
+            完成
+          </button>
         </div>
-      </div>
-      <div className="flex justify-end gap-2">
-        <button type="button" onClick={copy} className={btnSecondary}>
-          <Icon name={copied ? "check" : "copy"} size={14} />
-          {copied ? "已复制" : "复制登录信息"}
-        </button>
-        <button type="button" onClick={onClose} className={btnPrimary}>
-          完成
-        </button>
       </div>
     </Dialog>
   );

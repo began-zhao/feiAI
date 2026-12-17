@@ -258,20 +258,54 @@ async function submit(cfg: ChannelConfig, req: GenerateImageRequest): Promise<Su
     if (!isImageModel(req.model)) throw new ProviderError("invalid_request", `${req.model} 不是百炼的出图模型（支持 qwen-image、wan2.6-image、wan2.7-image）`);
     return submitImage(cfg, req);
   }
-  const frame = req.references[0];
-  if (!frame) throw new ProviderError("invalid_request", "图生视频需要首帧图片");
-  const url = toDataUrl(frame);
+  const mode = req.video.mode ?? "first_frame";
   const legacy = isLegacy(req.model);
+  const VIDEO_T2V_SIZES: Record<AspectRatio, string> = {
+    "1:1": "720*720",
+    "3:4": "624*832",
+    "9:16": "720*1280",
+    "16:9": "1280*720",
+  };
+  let input: Record<string, unknown>;
+  const extraParams: Record<string, unknown> = {};
+
+  if (mode === "text_to_video") {
+    input = { prompt: req.prompt };
+    extraParams.size = VIDEO_T2V_SIZES[req.aspectRatio];
+  } else if (mode === "omni_ref") {
+    if (legacy) throw new ProviderError("invalid_request", `${req.model} 不支持全能参考模式，请改用 wan2.7 系列或方舟 Seedance`);
+    input = {
+      prompt: req.prompt,
+      ...(req.references.length ? { media: req.references.slice(0, 4).map((r) => ({ type: "reference_image", url: toDataUrl(r) })) } : {}),
+    };
+    extraParams.size = VIDEO_T2V_SIZES[req.aspectRatio];
+  } else {
+    const first = req.references[0];
+    if (!first) throw new ProviderError("invalid_request", "图生视频需要首帧图片");
+    const firstUrl = toDataUrl(first);
+    const last = mode === "first_last" ? req.references[1] : undefined;
+    if (last && legacy) {
+      throw new ProviderError("invalid_request", `${req.model} 不支持首尾帧模式，请改用 wan2.7 系列或方舟 Seedance`);
+    }
+    input = legacy
+      ? { prompt: req.prompt, img_url: firstUrl }
+      : {
+          prompt: req.prompt,
+          media: [{ type: "first_frame", url: firstUrl }, ...(last ? [{ type: "last_frame", url: toDataUrl(last) }] : [])],
+        };
+  }
+
   const one = async (i: number) => {
     const body = await requestJson<DashTask>(`${base(cfg)}/services/aigc/video-generation/video-synthesis`, {
       apiKey: cfg.apiKey,
       headers: { "X-DashScope-Async": "enable" },
       json: {
         model: req.model,
-        input: legacy ? { prompt: req.prompt, img_url: url } : { prompt: req.prompt, media: [{ type: "first_frame", url }] },
+        input,
         parameters: {
           duration: req.video!.duration,
           watermark: cfg.watermark ?? false,
+          ...extraParams,
           ...(req.seed !== undefined ? { seed: (req.seed + i) % 2147483647 } : {}),
           // 目前只有 wan2.6-i2v-flash 可以关掉声音，其余模型按自己的默认行为
           ...(/^wan2\.6-i2v-flash/i.test(req.model) ? { audio: req.video!.audio } : {}),

@@ -2,7 +2,7 @@
  * 任务参数校验和提示词拼装（纯函数，不访问数据库）。
  * 服务端提交任务时用它，演示站的模拟服务端也用它，保证校验、提示词和额度一致。
  */
-import type { EditOp, Product, TaskEdit, TaskInput, TaskStatus, Template, ToolKind } from "@feiai/db";
+import type { EditOp, Product, TaskEdit, TaskInput, TaskStatus, Template, ToolKind, VideoMode } from "@feiai/db";
 import { EDIT_META, MAX_EXPAND, UPSCALE_FACTORS, editOutputSize, editPrompt, expandIsEmpty, nearestRatio, type Expand } from "./edit/ops";
 import { buildPrompt } from "./prompt";
 import type { ModelOption } from "./providers/registry";
@@ -30,9 +30,11 @@ export interface TaskSpecArgs {
   seed?: number;
   /** 额外的参考图存储 key（已校验过权限），排在商品图后面。 */
   referenceKeys?: string[];
-  /** 图生视频：时长（秒）、是否配音。首帧是 referenceKeys 的第一张，没有时用商品原图 */
+  /** 视频：时长（秒）、是否配音、生成模式（首帧 / 首尾帧 / 文生视频 / 全能参考）、尾帧 key */
   duration?: number;
   audio?: boolean;
+  videoMode?: VideoMode;
+  lastFrameKey?: string;
   /** 画布：首帧由连进来的节点提供（可能还没出图），这里不要求有首帧 */
   linkedFrame?: boolean;
 }
@@ -46,6 +48,9 @@ export interface ReferenceRef {
   kind: "result" | "upload";
   id: string;
 }
+
+/** 视频槽位引用：近期出图（result）、本地上传（upload）或商品库图（product）。 */
+export type VideoFrameRef = ReferenceRef | { kind: "product"; id: string };
 
 /** 商品图 + 最多 4 张连进来的参考图。 */
 export const MAX_REFERENCES = 5;
@@ -149,7 +154,7 @@ export function buildSpec(args: TaskSpecArgs, lookup: Lookup): TaskSpec {
   if (args.templateId && !template) throw new AppError("not_found", "模板不存在");
   if (template && template.tool !== args.tool) throw new AppError("invalid", "模板和工具不匹配");
 
-  const prompt = buildPrompt({ tool: args.tool, template, product, userPrompt: args.userPrompt });
+  const prompt = buildPrompt({ tool: args.tool, template, product, userPrompt: args.userPrompt, videoMode: args.videoMode });
   if (!prompt) throw new AppError("invalid", "请填写描述，或选择商品和模板");
 
   if (args.tool === "video") return buildVideoSpec(args, model, product, template, prompt);
@@ -180,9 +185,29 @@ function buildVideoSpec(args: TaskSpecArgs, model: ModelOption, product: Product
   const duration = args.duration ?? 5;
   if (!(VIDEO_DURATIONS as readonly number[]).includes(duration)) throw new AppError("invalid", "视频时长只能是 5 秒或 10 秒");
   if (args.count > MAX_VIDEO_COUNT) throw new AppError("invalid", `一次最多生成 ${MAX_VIDEO_COUNT} 条视频`);
-  // 首帧：指定的图（作品库里的场景图、上传的图），否则用商品原图（没有原图时用抠图，铺白底）
-  const frame = args.referenceKeys?.[0] ?? product?.originalImageKey ?? product?.cutoutImageKey;
-  if (!frame && !args.linkedFrame) throw new AppError("invalid", "请选择首帧图片");
+  const videoMode: VideoMode = args.videoMode ?? "first_frame";
+  const productFrame = product?.originalImageKey ?? product?.cutoutImageKey;
+
+  let referenceImageKeys: string[] = [];
+  if (videoMode === "text_to_video") {
+    referenceImageKeys = [];
+  } else if (videoMode === "omni_ref") {
+    referenceImageKeys = (args.referenceKeys?.length ? args.referenceKeys : productFrame ? [productFrame] : []).slice(0, 4);
+    if (referenceImageKeys.length === 0 && !args.userPrompt?.trim() && !template && !args.linkedFrame) {
+      throw new AppError("invalid", "请添加参考素材或填写画面描述");
+    }
+  } else if (videoMode === "first_last") {
+    const first = args.referenceKeys?.[0] ?? productFrame;
+    const last = args.lastFrameKey ?? args.referenceKeys?.[1];
+    if (!first && !args.linkedFrame) throw new AppError("invalid", "请选择首帧图片");
+    referenceImageKeys = [first, last].filter((k): k is string => Boolean(k));
+  } else {
+    // 默认首帧生视频：指定的图（作品库里的场景图、上传的图、商品图），否则用商品原图
+    const frame = args.referenceKeys?.[0] ?? productFrame;
+    if (!frame && !args.linkedFrame) throw new AppError("invalid", "请选择首帧图片");
+    referenceImageKeys = frame ? [frame] : [];
+  }
+
   return {
     tool: "video",
     provider: args.providerId,
@@ -191,14 +216,15 @@ function buildVideoSpec(args: TaskSpecArgs, model: ModelOption, product: Product
     input: {
       prompt,
       userPrompt: args.userPrompt?.trim() || undefined,
-      productId: product?.id,
+      productId: videoMode === "text_to_video" ? undefined : product?.id,
       templateId: template?.id,
       aspectRatio: args.aspectRatio,
       count: args.count,
       seed: args.seed,
       duration,
       audio: args.audio ?? false,
-      referenceImageKeys: frame ? [frame] : [],
+      ...(args.videoMode ? { videoMode } : {}),
+      referenceImageKeys,
     },
   };
 }

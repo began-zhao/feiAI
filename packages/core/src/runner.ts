@@ -26,10 +26,15 @@ async function loadReferences(task: Task): Promise<ReferenceImage[]> {
     const file = await storage.get(key);
     if (file) refs.push(file);
   }
-  // 图生视频：首帧按所选比例裁好、铺白底，各家模型出来的比例一致，封面也用它
+  // 视频生成：按模式准备首帧 / 尾帧 / 全能参考（文生视频无需参考图）
   if (task.tool === "video") {
+    const mode = task.input.videoMode ?? "first_frame";
+    if (mode === "text_to_video") return [];
+    if (mode === "omni_ref") {
+      return Promise.all(refs.slice(0, 4).map((r) => prepareFirstFrame(r, task.input.aspectRatio)));
+    }
     if (!refs[0]) throw new ProviderError("invalid_request", "首帧图片已被删除");
-    return [await prepareFirstFrame(refs[0], task.input.aspectRatio)];
+    return Promise.all(refs.slice(0, mode === "first_last" ? 2 : 1).map((r) => prepareFirstFrame(r, task.input.aspectRatio)));
   }
   return refs;
 }
@@ -68,7 +73,9 @@ export async function processTask(task: Task, log: TaskLog = () => {}): Promise<
       count: task.input.count,
       seed: task.input.seed,
       references: edit ? [edit.edit.image] : await loadReferences(task),
-      ...(task.tool === "video" ? { video: { duration: task.input.duration ?? 5, audio: task.input.audio ?? false } } : {}),
+      ...(task.tool === "video"
+        ? { video: { duration: task.input.duration ?? 5, audio: task.input.audio ?? false, mode: task.input.videoMode ?? "first_frame" } }
+        : {}),
       ...(edit ? { edit: edit.edit } : {}),
     };
     let outcome: SubmitOutcome;

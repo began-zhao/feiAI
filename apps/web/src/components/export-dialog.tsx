@@ -94,14 +94,20 @@ export function ExportDialog({
         type="button"
         aria-pressed={on}
         onClick={() => toggle(id)}
-        className={`flex h-9 min-w-0 items-center gap-2 rounded-lg border px-2.5 text-left text-xs transition-colors max-sm:gap-1.5 max-sm:px-2 ${
-          on ? "border-accent bg-accent-soft text-fg" : "border-border text-fg-2 hover:text-fg"
+        className={`flex h-9 min-w-0 items-center gap-2 rounded-xl border px-2.5 text-left text-xs transition-colors max-sm:gap-1.5 max-sm:px-2 ${
+          on
+            ? "border-cta-bg bg-pill-active text-fg"
+            : "border-border bg-card text-fg-2 hover:border-border-strong hover:text-fg"
         }`}
       >
-        <span className={`grid size-4 shrink-0 place-items-center rounded ${on ? "bg-accent text-accent-fg" : "border border-border"}`}>
+        <span
+          className={`grid size-4 shrink-0 place-items-center rounded-md transition-colors ${
+            on ? "bg-cta-bg text-cta-fg" : "border border-border-strong bg-transparent"
+          }`}
+        >
           {on && <Icon name="check" size={11} strokeWidth={3} />}
         </span>
-        <span className="truncate">{label}</span>
+        <span className="truncate font-medium">{label}</span>
         {sub && <span className="ml-auto shrink-0 text-[11px] text-fg-3 tabular-nums max-sm:text-[10px]">{sub}</span>}
       </button>
     );
@@ -129,11 +135,13 @@ export function ExportDialog({
                   role="radio"
                   aria-checked={on}
                   onClick={() => setChoice((c) => ({ ...c, layoutId: l?.id }))}
-                  className={`flex w-[92px] shrink-0 flex-col items-center gap-1.5 rounded-lg border p-1.5 text-[11.5px] transition-colors ${
-                    on ? "border-accent bg-accent-soft text-fg" : "border-border text-fg-2 hover:text-fg"
+                  className={`flex w-[94px] shrink-0 flex-col items-center gap-1.5 rounded-xl border p-1.5 text-[11.5px] transition-colors ${
+                    on
+                      ? "border-cta-bg bg-pill-active font-medium text-fg"
+                      : "border-border bg-card text-fg-2 hover:border-border-strong hover:text-fg"
                   }`}
                 >
-                  <span className="checker grid size-[64px] place-items-center overflow-hidden rounded-md">
+                  <span className="checker grid size-[64px] place-items-center overflow-hidden rounded-lg">
                     {l ? (
                       // eslint-disable-next-line @next/next/no-img-element -- 缩略图走 /api/layouts
                       <img src={l.thumbUrl.replace("size=480", "size=160")} alt="" className="max-h-full max-w-full object-contain" />
@@ -175,7 +183,7 @@ export function ExportDialog({
         {resizing && (
           <section>
             <div className="mb-2 text-xs font-medium text-fg-2">比例不一致时</div>
-            <div role="radiogroup" className="grid grid-cols-2 gap-1 rounded-[10px] border border-border bg-card p-[3px]">
+            <div role="radiogroup" className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-pill p-0.5">
               {(
                 [
                   ["contain", "完整保留，补白边"],
@@ -188,8 +196,8 @@ export function ExportDialog({
                   role="radio"
                   aria-checked={choice.fit === v}
                   onClick={() => setChoice((c) => ({ ...c, fit: v }))}
-                  className={`h-[30px] rounded-[7px] text-xs transition-colors ${
-                    choice.fit === v ? "bg-selected text-fg" : "text-fg-2 hover:text-fg"
+                  className={`h-[30px] rounded-lg text-xs font-medium transition-colors ${
+                    choice.fit === v ? "bg-pill-active text-fg shadow-xs" : "text-fg-3 hover:text-fg"
                   }`}
                 >
                   {label}

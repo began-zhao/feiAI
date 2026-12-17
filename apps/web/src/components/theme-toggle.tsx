@@ -1,7 +1,7 @@
 "use client";
 
+import { Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Icon } from "./icon";
 
 export function ThemeToggle() {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -22,10 +22,10 @@ export function ThemeToggle() {
       type="button"
       onClick={toggle}
       aria-label={theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}
-      title={theme === "dark" ? "浅色主题" : "深色主题"}
-      className="grid size-8 place-items-center rounded-lg text-fg-2 transition-colors duration-150 hover:bg-hover hover:text-fg"
+      title={theme === "dark" ? "切换浅色主题" : "切换深色主题"}
+      className="grid size-8 place-items-center rounded-full text-fg-2 transition-colors duration-150 hover:bg-hover hover:text-fg"
     >
-      <Icon name={theme === "dark" ? "sun" : "moon"} />
+      {theme === "dark" ? <Sun className="size-4" strokeWidth={1.75} /> : <Moon className="size-4" strokeWidth={1.75} />}
     </button>
   );
 }

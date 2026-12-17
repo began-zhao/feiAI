@@ -234,7 +234,9 @@ const loaders: { [N in PageName]: Loader<N> } = {
     const usage = usageOverview(s);
     return {
       tab: t === "members" || t === "models" || t === "tokens" ? t : "overview",
+      initialChannelId: q.get("channel") ?? undefined,
       selfId: user.id,
+      origin: self.location.origin,
       usage: { ...usage, since: usage.since.toISOString() },
       members: listMembers(s).map((m) => ({ ...m, lastLoginAt: m.lastLoginAt?.toISOString() ?? null })),
       providerName: s.data.admin.providerName,
@@ -246,14 +248,26 @@ const loaders: { [N in PageName]: Loader<N> } = {
       envChannel: s.data.admin.envChannel,
       mockVisible: s.data.admin.mockVisible,
       tokens: t === "tokens" ? adminTokens(s) : [],
+      myTokens: t === "tokens" ? myTokens(s) : [],
+      demo: true,
     };
   },
 
   developer: (s, q) => {
+    const user = me(s);
+    const isAdmin = user.role === "admin";
     const t = q.get("tab");
     const tab = t === "docs" || t === "mcp" ? t : "tokens";
     const origin = self.location.origin;
-    return { tab, origin, tokens: tab === "tokens" ? myTokens(s) : [], spec: tab === "docs" ? buildOpenApi(origin) : null, demo: true };
+    return {
+      tab,
+      isAdmin,
+      counts: isAdmin ? { channels: s.data.admin.channels.length, members: s.data.users.length } : undefined,
+      origin,
+      tokens: tab === "tokens" ? myTokens(s) : [],
+      spec: tab === "docs" ? buildOpenApi(origin) : null,
+      demo: true,
+    };
   },
 };
 

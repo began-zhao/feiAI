@@ -123,13 +123,15 @@ function pickResults(s: DemoState, t: Task): PoolItem[] {
         ["tpr", (p) => same(p) && p.tool === t.tool && p.templateId === templateId && p.ratio === aspectRatio],
         ["tp", (p) => same(p) && p.tool === t.tool && p.templateId === templateId],
         ["t", (p) => same(p) && p.tool === t.tool],
-        // 自由生成带商品：这个商品的任意图片
+        // 自由生成带商品：这个商品的任意图片；视频演示兜底：池中任意视频素材
         ...(t.tool === "free" ? ([["any", same]] as [string, (p: PoolItem) => boolean][]) : []),
+        ...(t.tool === "video" ? ([["any-video", (p: PoolItem) => p.type === "video"]] as [string, (p: PoolItem) => boolean][]) : []),
       ]
     : [
         ["tr", (p) => p.type === media && !p.productId && p.tool === t.tool && p.templateId === templateId && p.ratio === aspectRatio],
         ["t", (p) => p.type === media && !p.productId && p.tool === t.tool && p.templateId === templateId],
         ["any", (p) => p.type === media && !p.productId && p.tool === t.tool],
+        ...(t.tool === "video" ? ([["any-video", (p: PoolItem) => p.type === "video"]] as [string, (p: PoolItem) => boolean][]) : []),
       ];
 
   const out: PoolItem[] = [];
