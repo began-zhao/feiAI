@@ -16,7 +16,7 @@ test("商品库：搜索筛选、编辑、归档后从选择器里消失、恢�
   await expect(page).toHaveURL(/q=/);
   await expect(card(page, "DEMO-3001")).toBeVisible();
   await expect(page.locator("main ul > li")).toHaveCount(1);
-  await page.getByRole("button", { name: "重置" }).click();
+  await page.getByRole("button", { name: "重置", exact: true }).click();
   await expect(page.locator("main ul > li")).toHaveCount(6);
 
   // 编辑名称和卖点
@@ -32,7 +32,7 @@ test("商品库：搜索筛选、编辑、归档后从选择器里消失、恢�
 
   // 归档：列表和工作台的商品选择里都没有了
   await card(page, "DEMO-3001").click();
-  await dialog.getByRole("button", { name: "归档" }).click();
+  await dialog.getByRole("button", { name: "归档", exact: true }).click();
   await page.getByRole("dialog", { name: /归档「/ }).getByRole("button", { name: "确认归档" }).click();
   await expect(dialog).toBeHidden();
   await expect(card(page, "DEMO-3001")).toHaveCount(0);
