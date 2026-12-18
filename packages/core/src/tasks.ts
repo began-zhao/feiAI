@@ -38,8 +38,7 @@ import {
 import { randomUUID } from "node:crypto";
 import type { SQL } from "drizzle-orm";
 import { ensureAigcLabel } from "./aigc";
-import { taskSignature, videoSigExtra } from "./canvas/graph";
-import { editSigExtra } from "./edit/ops";
+import { savedTaskSignature } from "./canvas/graph";
 import { LOCAL_PROVIDER_ID, hasLocalProvider, listModels, type ModelOption } from "./providers/registry";
 import type { GeneratedFile } from "./providers/types";
 import { extForMime, getStorage } from "./storage";
@@ -203,12 +202,11 @@ export async function createTask(
 export async function claimTask(): Promise<Task | null> {
   const db = getDb();
   const skipLocal = hasLocalProvider() ? sql`` : sql`AND provider <> ${LOCAL_PROVIDER_ID}`;
-  const rows = await db.execute<{ id: string }>(sql`
-    UPDATE tasks SET
-      status = 'running',
-      locked_at = now(),
-      started_at = coalesce(started_at, now())
-    WHERE id = (
+  const [task] = await db.update(tasks).set({
+    status: "running",
+    lockedAt: sql`date_trunc('milliseconds', clock_timestamp())`,
+    startedAt: sql`coalesce(started_at, now())`,
+  }).where(sql`id = (
       SELECT id FROM tasks
       WHERE status IN ('queued', 'running')
         AND run_after <= now()
@@ -217,24 +215,33 @@ export async function claimTask(): Promise<Task | null> {
       ORDER BY priority, run_after
       LIMIT 1
       FOR UPDATE SKIP LOCKED
-    )
-    RETURNING id
-  `);
-  const id = rows[0]?.id;
-  if (!id) return null;
-  const [task] = await db.select().from(tasks).where(eq(tasks.id, id));
+    )`).returning();
   return task ?? null;
 }
 
-/** 记录一次向供应商提交的尝试（轮询不算）。 */
-export async function recordAttempt(taskId: string): Promise<void> {
-  await getDb()
-    .update(tasks)
-    .set({ attempts: sql`${tasks.attempts} + 1` })
-    .where(eq(tasks.id, taskId));
+// lockedAt 在同一次领取期间不变，续期只延后 runAfter，旧 worker 无法覆盖新领取者的结果。
+function ownsTask(task: Task) {
+  if (!task.lockedAt) throw new Error("任务尚未领取");
+  return and(eq(tasks.id, task.id), eq(tasks.status, "running"), eq(tasks.lockedAt, task.lockedAt));
 }
 
-export async function markPending(taskId: string, providerTaskId: string, pollAfterMs: number): Promise<void> {
+export async function renewTask(task: Task): Promise<boolean> {
+  const rows = await getDb().update(tasks)
+    .set({ runAfter: sql`now() + ${sql.raw(`interval '${LOCK_TIMEOUT}'`)}` })
+    .where(ownsTask(task)).returning({ id: tasks.id });
+  return rows.length > 0;
+}
+
+/** 记录一次向供应商提交的尝试（轮询不算）。 */
+export async function recordAttempt(task: Task): Promise<boolean> {
+  const rows = await getDb()
+    .update(tasks)
+    .set({ attempts: sql`${tasks.attempts} + 1` })
+    .where(ownsTask(task)).returning({ id: tasks.id });
+  return rows.length > 0;
+}
+
+export async function markPending(task: Task, providerTaskId: string, pollAfterMs: number): Promise<void> {
   await getDb()
     .update(tasks)
     .set({
@@ -242,10 +249,10 @@ export async function markPending(taskId: string, providerTaskId: string, pollAf
       lockedAt: null,
       runAfter: sql`now() + ${sql.raw(`interval '${Math.max(200, Math.round(pollAfterMs))} milliseconds'`)}`,
     })
-    .where(eq(tasks.id, taskId));
+    .where(ownsTask(task));
 }
 
-export async function retryLater(taskId: string, error: string, code: string, delayMs: number): Promise<void> {
+export async function retryLater(task: Task, error: string, code: string, delayMs: number): Promise<void> {
   await getDb()
     .update(tasks)
     .set({
@@ -255,23 +262,25 @@ export async function retryLater(taskId: string, error: string, code: string, de
       lockedAt: null,
       runAfter: sql`now() + ${sql.raw(`interval '${Math.round(delayMs)} milliseconds'`)}`,
     })
-    .where(eq(tasks.id, taskId));
+    .where(ownsTask(task));
 }
 
 export async function completeTask(task: Task, files: GeneratedFile[]): Promise<void> {
+  if (!files.length) throw new Error("供应商没有返回结果");
+  if (!(await renewTask(task))) return;
   const storage = getStorage();
   const day = new Date().toISOString().slice(0, 10).replace(/-/g, "/");
   const rows: (typeof results.$inferInsert)[] = [];
   for (const [i, f] of files.entries()) {
     const id = randomUUID();
-    const key = `results/${day}/${task.id}/${i}.${extForMime(f.mime)}`;
+    const key = `results/${day}/${task.id}/${i}-${id}.${extForMime(f.mime)}`;
     // 写入 AI 生成内容隐式标识；供应商已经写过的保留原样。本机抠图不是生成式模型的产物，不写
     const { data } = f.aigc === false ? { data: f.data } : await ensureAigcLabel(f, id);
     await storage.put(key, data, f.mime);
     const video = f.mime.startsWith("video/");
     let posterKey: string | undefined;
     if (video && f.poster) {
-      posterKey = `results/${day}/${task.id}/${i}.poster.jpg`;
+      posterKey = `results/${day}/${task.id}/${i}-${id}.poster.jpg`;
       await storage.put(posterKey, f.poster, "image/jpeg");
     }
     rows.push({
@@ -287,33 +296,40 @@ export async function completeTask(task: Task, files: GeneratedFile[]): Promise<
       durationMs: video ? f.durationMs : undefined,
     });
   }
-  await getDb().transaction(async (tx) => {
-    if (rows.length) await tx.insert(results).values(rows);
-    await tx
+  const cost = (task.cost / task.input.count) * Math.min(files.length, task.input.count);
+  const completed = await getDb().transaction(async (tx) => {
+    const [updated] = await tx
       .update(tasks)
-      .set({ status: "succeeded", lockedAt: null, finishedAt: new Date(), error: null, errorCode: null })
-      .where(eq(tasks.id, task.id));
+      .set({ status: "succeeded", cost, lockedAt: null, finishedAt: new Date(), error: null, errorCode: null })
+      .where(ownsTask(task)).returning({ id: tasks.id });
+    if (!updated) return false;
+    await tx.insert(results).values(rows);
+    if (cost < task.cost) await refund(tx, task, task.cost - cost);
+    return true;
   });
-  await releaseBlocked({ dependsOn: task.id });
+  if (completed) await releaseBlocked({ dependsOn: task.id });
+}
+
+async function refund(tx: DbTx, task: Task, delta: number) {
+  await tx.update(users).set({ creditBalance: sql`${users.creditBalance} + ${delta}` }).where(eq(users.id, task.userId));
+  await tx.insert(creditLedger).values({ userId: task.userId, delta, reason: "refund", taskId: task.id });
 }
 
 /** 标记失败并退回额度。可以重复调用，只会退一次。等着它出图的下游任务会跟着失败。 */
-export async function failTask(taskId: string, error: string, code: string): Promise<void> {
+export async function failTask(target: string | Task, error: string, code: string): Promise<void> {
   const failed = await getDb().transaction(async (tx) => {
     const [task] = await tx
       .update(tasks)
       .set({ status: "failed", lockedAt: null, finishedAt: new Date(), error, errorCode: code })
-      .where(and(eq(tasks.id, taskId), inArray(tasks.status, ["blocked", "queued", "running"])))
+      .where(typeof target === "string"
+        ? and(eq(tasks.id, target), inArray(tasks.status, ["blocked", "queued"]))
+        : ownsTask(target))
       .returning();
     if (!task) return false;
-    await tx
-      .update(users)
-      .set({ creditBalance: sql`${users.creditBalance} + ${task.cost}` })
-      .where(eq(users.id, task.userId));
-    await tx.insert(creditLedger).values({ userId: task.userId, delta: task.cost, reason: "refund", taskId: task.id });
+    await refund(tx, task, task.cost);
     return true;
   });
-  if (failed) await releaseBlocked({ dependsOn: taskId });
+  if (failed) await releaseBlocked({ dependsOn: typeof target === "string" ? target : target.id });
 }
 
 /**
@@ -323,10 +339,10 @@ export async function failTask(taskId: string, error: string, code: string): Pro
  * 调用时机：上游任务成功或失败之后（按 dependsOn 找下游），以及画布提交之后（按 ids，
  * 防止上游恰好在提交过程中完成而错过通知）。
  */
-export async function releaseBlocked(filter: { dependsOn: string } | { ids: string[] }): Promise<void> {
+export async function releaseBlocked(filter?: { dependsOn: string } | { ids: string[] }): Promise<void> {
   const db = getDb();
   const where =
-    "ids" in filter
+    !filter ? eq(tasks.status, "blocked") : "ids" in filter
       ? filter.ids.length
         ? and(eq(tasks.status, "blocked"), inArray(tasks.id, filter.ids))
         : undefined
@@ -368,19 +384,7 @@ export async function releaseBlocked(filter: { dependsOn: string } | { ids: stri
       ...t.input,
       refPlan: resolved,
       referenceImageKeys: resolved.map((s) => ("key" in s ? s.key : "")),
-      sig: taskSignature({
-        tool: t.tool,
-        providerId: t.provider,
-        modelId: t.model,
-        // 编辑的输出尺寸跟着原图走，签名里不带比例（和画布的 resolveInputs 一致）
-        ratio: t.tool === "edit" ? "" : t.input.aspectRatio,
-        count: t.input.count,
-        productId: t.input.productId,
-        templateId: t.input.templateId,
-        text: t.input.userPrompt ?? "",
-        refIds: resolved.flatMap((s) => ("key" in s && !s.product ? [s.resultId ?? s.uploadId ?? ""] : [])),
-        extra: t.tool === "video" ? videoSigExtra(t.input.duration, t.input.audio) : t.input.edit ? editSigExtra(t.input.edit) : undefined,
-      }),
+      sig: savedTaskSignature(t, resolved),
     };
     await db
       .update(tasks)

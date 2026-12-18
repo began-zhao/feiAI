@@ -3,7 +3,7 @@
  * 同时负责商品自动抠图（本地模型，CUTOUT_MODEL=off 关闭）。
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import { claimCutout, claimTask, cutoutEnabled, processTask, registerLocalProvider } from "@feiai/core";
+import { claimCutout, claimTask, cutoutEnabled, processTask, registerLocalProvider, releaseBlocked } from "@feiai/core";
 import { closeDb, loadRootEnv, type Task } from "@feiai/db";
 
 loadRootEnv();
@@ -16,10 +16,17 @@ function log(task: Task, msg: string) {
   console.log(`[${new Date().toISOString()}] ${task.id.slice(0, 8)} ${task.provider}/${task.model} ${msg}`);
 }
 
+let nextRecovery = 0;
+
 async function loop(n: number): Promise<void> {
   while (!stopping) {
     let task: Task | null = null;
     try {
+      if (n === 0 && Date.now() >= nextRecovery) {
+        nextRecovery = Date.now() + 60_000;
+        // 上游已落库、下游尚未唤醒时进程可能退出。
+        await releaseBlocked();
+      }
       task = await claimTask();
     } catch (err) {
       console.error(`[loop ${n}] 领取任务失败`, err);

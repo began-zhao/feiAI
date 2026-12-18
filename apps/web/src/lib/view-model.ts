@@ -2,7 +2,7 @@
  * 数据库行 → 前端视图的纯映射。服务端页面和演示站的模拟服务端共用，不访问数据库。
  */
 import type { AdminApiTokenRow, ApiTokenRow, AssetRow, BatchSummary, LayoutSummary, ModelOption, TaskWithResults, WorkflowSummary } from "@feiai/core";
-import { isGen, nodeRatio, type GraphEdge, type GraphNode } from "@feiai/core/canvas-graph";
+import { isGen, nodeRatio, savedTaskSignature, type GraphEdge, type GraphNode } from "@feiai/core/canvas-graph";
 import { EDIT_META } from "@feiai/core/edit-ops";
 import { SAMPLE_PRODUCT, fieldDefault, fieldId, instantiate, type WorkflowForm } from "@feiai/core/canvas-workflow";
 import { cellKeyOf, describeErrorCode, fileUrl, latestPerCell } from "@feiai/core/shared";
@@ -44,7 +44,7 @@ export function toTaskView(t: TaskWithResults): TaskView {
     errorLabel: t.status === "failed" ? describeErrorCode(t.errorCode) : null,
     batchId: t.batchId,
     canvasId: t.canvasId,
-    sig: t.input.sig ?? null,
+    sig: savedTaskSignature(t) ?? null,
     edit: t.input.edit
       ? { op: t.input.edit.op, sourceResultId: t.sourceResultId, scale: t.input.edit.scale ?? null, expand: t.input.edit.expand ?? null }
       : null,

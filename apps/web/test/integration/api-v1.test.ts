@@ -3,7 +3,7 @@
  */
 import { createApiToken, revokeApiToken } from "@feiai/core";
 import { MCP_TOOLS } from "@feiai/mcp/catalog";
-import { apiTokens, eq, getDb, tasks, users } from "@feiai/db";
+import { apiTokens, eq, getDb, tasks, uploads, users } from "@feiai/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { drain, productImage, seed, type Seed } from "../../../../packages/core/test/integration/helpers";
 import * as batchRoute from "@/app/api/v1/batches/[id]/route";
@@ -158,6 +158,30 @@ describe("生成与任务", () => {
     expect(res.status).toBe(402);
     expect((await body(res)).error.code).toBe("insufficient_credits");
     expect(await getDb().select().from(tasks)).toHaveLength(0);
+  });
+
+  it("个人素材只允许持有上传记录的用户读取，复制工作流后可复用同一文件", async () => {
+    const form = new FormData();
+    const bytes = await productImage("#336699", false);
+    form.set("file", new Blob([new Uint8Array(bytes)]), "photo");
+    const { upload } = await body(await uploadsRoute.POST(req("/api/v1/uploads", { form })));
+    const path = new URL(upload.url).pathname;
+    const key = path.slice("/api/v1/files/".length).split("/");
+    const other = await createApiToken(s.admin.id, { name: "其他用户", expiresInDays: null });
+    const read = (range?: string, as = token) =>
+      filesRoute.GET(req(path, { token: as, headers: range ? { range } : {} }), ctx({ key }));
+    expect((await read(undefined, other.token)).status).toBe(404);
+    const part = await read("bytes=2-10");
+    expect(part.status).toBe(206);
+    expect(part.headers.get("cache-control")).toContain("no-store");
+    expect(part.headers.get("content-range")).toBe(`bytes 2-10/${bytes.length}`);
+    expect(Buffer.from(await part.arrayBuffer())).toEqual(bytes.subarray(2, 11));
+    expect(Buffer.from(await (await read("bytes=-8")).arrayBuffer())).toEqual(bytes.subarray(-8));
+    expect(Buffer.from(await (await read(`bytes=${bytes.length - 5}-`)).arrayBuffer())).toEqual(bytes.subarray(-5));
+    expect((await read("bytes=7-5")).status).toBe(416);
+    expect((await read(`bytes=${bytes.length}-`)).status).toBe(416);
+    await getDb().insert(uploads).values({ userId: s.admin.id, storageKey: key.join("/"), mime: upload.mime, width: 256, height: 256 });
+    expect((await read(undefined, other.token)).status).toBe(200);
   });
 
   it("上传图片后编辑（JSON）；消除没有蒙版时报错", async () => {

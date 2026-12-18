@@ -72,6 +72,15 @@ export async function requestJson<T>(
   return body as T;
 }
 
+/** 各请求独立计费。保留成功的结果，缺少的份额在结算时退回。 */
+export async function collectOutputs<T>(requests: Promise<T>[]): Promise<T[]> {
+  const settled = await Promise.allSettled(requests);
+  const values = settled.flatMap((r) => r.status === "fulfilled" ? [r.value] : []);
+  if (values.length) return values;
+  const failures = settled.flatMap((r) => r.status === "rejected" ? [r.reason] : []);
+  throw failures.find((err) => err instanceof ProviderError && !err.retryable) ?? failures[0];
+}
+
 /** 根据文件头判断图片格式；不是常见位图格式时返回 null。 */
 export function sniffImage(data: Buffer): string | null {
   if (data.length > 8 && data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47) return "image/png";

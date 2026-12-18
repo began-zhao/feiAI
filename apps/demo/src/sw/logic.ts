@@ -6,6 +6,8 @@ import {
   DEFAULT_EXPAND,
   MAX_HISTORY,
   NODE_META,
+  canvasProduct,
+  savedTaskSignature,
   isGen,
   planRun,
   resolveInputs,
@@ -109,12 +111,13 @@ const toTaskLike = (t: TaskWithResults): TaskLike => ({
   id: t.id,
   status: t.status,
   results: t.results.map((r) => ({ id: r.id })),
-  sig: t.input.sig ?? null,
+  sig: savedTaskSignature(t) ?? null,
 });
 
 export function graphLookups(s: DemoState, known: TaskWithResults[] = []): Lookups {
   return {
-    templates: new Map(s.data.templates.map((t) => [t.id, { tool: t.tool }])),
+    products: new Map(s.data.products.map((p) => [p.id, canvasProduct(p)])),
+    templates: new Map(s.data.templates.map((t) => [t.id, t])),
     models: s.data.models,
     tasks: new Map(known.map((t) => [t.id, toTaskLike(t)])),
   };

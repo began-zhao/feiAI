@@ -44,7 +44,7 @@ export default async function CanvasPage({ params }: { params: Promise<{ id: str
     <CanvasEditor
       canvas={{ id: canvas.id, name: canvas.name, graph: { ...canvas.graph, nodes } }}
       products={productRows.map(toProductView)}
-      templates={templateRows.map(toTemplateView)}
+      templates={templateRows.map((t) => ({ ...toTemplateView(t), prompt: t.prompt }))}
       models={await modelViews(["scene", "white_bg", "free", "edit", "video"])}
       presets={EXPORT_PRESETS}
       workflow={

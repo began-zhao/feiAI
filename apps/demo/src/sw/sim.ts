@@ -6,8 +6,8 @@
  * 用离散事件推进：每次请求时把模拟时钟推进到当前时间，按完成时间依次处理。
  * 所以关掉页面再回来，进度和真的在后台跑一样。
  */
-import { taskSignature, videoSigExtra } from "@feiai/core/canvas-graph";
-import { editOutputSize, editSigExtra } from "@feiai/core/edit-ops";
+import { savedTaskSignature } from "@feiai/core/canvas-graph";
+import { editOutputSize } from "@feiai/core/edit-ops";
 import { AppError, type TaskSpec } from "@feiai/core/task-spec";
 import type { Result, Task, TaskInput, TaskRefSlot } from "@feiai/db";
 import type { DemoState, PoolItem } from "./store";
@@ -273,18 +273,7 @@ export function releaseBlocked(s: DemoState, filter: { dependsOn: string } | { i
       ...t.input,
       refPlan: resolved,
       referenceImageKeys: resolved.map((x) => ("key" in x ? x.key : "")),
-      sig: taskSignature({
-        tool: t.tool,
-        providerId: t.provider,
-        modelId: t.model,
-        ratio: t.tool === "edit" ? "" : t.input.aspectRatio,
-        count: t.input.count,
-        productId: t.input.productId,
-        templateId: t.input.templateId,
-        text: t.input.userPrompt ?? "",
-        refIds: resolved.flatMap((x) => ("key" in x && !x.product ? [x.resultId ?? x.uploadId ?? ""] : [])),
-        extra: t.tool === "video" ? videoSigExtra(t.input.duration, t.input.audio) : t.input.edit ? editSigExtra(t.input.edit) : undefined,
-      }),
+      sig: savedTaskSignature(t, resolved),
     };
     t.input = input;
     // 编辑任务的原图来自上游节点：补上来源，编辑记录才能串起来

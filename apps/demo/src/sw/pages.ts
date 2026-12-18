@@ -174,7 +174,7 @@ const loaders: { [N in PageName]: Loader<N> } = {
     return {
       canvas: { id: canvas.id, name: canvas.name, graph: { ...canvas.graph, nodes } },
       products: products(s),
-      templates: templates(s),
+      templates: C.allTemplates(s).map((t) => ({ ...toTemplateView(t), prompt: t.prompt })),
       models: modelViews(s, ALL_TOOLS),
       presets: EXPORT_PRESETS,
       workflow: wf

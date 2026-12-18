@@ -1,6 +1,6 @@
 import { creditLedger, eq, getDb, results, sql, tasks, users } from "@feiai/db";
 import { beforeEach, describe, expect, it } from "vitest";
-import { AppError, claimTask, createTask, failTask, findAigcLabel, getStorage, listTasks, retryLater } from "../../src";
+import { AppError, claimTask, completeTask, createTask, failTask, markPending, processTask, recordAttempt, renewTask, findAigcLabel, getStorage, listTasks, retryLater } from "../../src";
 import { balance, drain, ledgerSum, seed, taskRow, type Seed } from "./helpers";
 
 let s: Seed;
@@ -74,6 +74,40 @@ describe("生成任务", () => {
 });
 
 describe("队列", () => {
+  it("续期后不可重领，超时重领后旧 worker 不能再提交、结算或改状态", async () => {
+    const t = await createTask({ userId: s.admin.id, tool: "free", ...s.image, userPrompt: "x", aspectRatio: "1:1", count: 2 });
+    await claimTask();
+    const [old] = await getDb().update(tasks).set({ lockedAt: sql`date_trunc('milliseconds', now() - interval '6 minutes')` })
+      .where(eq(tasks.id, t.id)).returning();
+    expect(await renewTask(old!)).toBe(true);
+    expect(await claimTask()).toBeNull();
+    await getDb().update(tasks).set({ runAfter: sql`now()` }).where(eq(tasks.id, t.id));
+    const current = await claimTask();
+    expect(current!.lockedAt).not.toEqual(old!.lockedAt);
+    expect(await recordAttempt(old!)).toBe(false);
+    await markPending(old!, "obsolete", 1000);
+    await retryLater(old!, "旧任务", "upstream", 500);
+    await failTask(old!, "旧任务", "upstream");
+    const file = { data: Buffer.from("test"), mime: "image/png", aigc: false as const };
+    await completeTask(old!, [file]);
+    expect(await taskRow(t.id)).toMatchObject({ status: "running", providerTaskId: null, attempts: 0, lockedAt: current!.lockedAt });
+    expect(await balance(s.admin.id)).toBe(984);
+
+    await Promise.all([completeTask(current!, [file]), completeTask(current!, [file])]);
+    expect(await taskRow(t.id)).toMatchObject({ status: "succeeded", cost: 8 });
+    expect(await balance(s.admin.id)).toBe(992);
+    expect(await ledgerSum(s.admin.id)).toBe(992);
+    expect(await getDb().select().from(results)).toHaveLength(1);
+  });
+
+  it("异步任务轮询超时后退回额度，不重新提交", async () => {
+    const t = await createTask({ userId: s.admin.id, tool: "free", ...s.image, userPrompt: "x", aspectRatio: "1:1", count: 1 });
+    await getDb().update(tasks).set({ startedAt: sql`now() - interval '7 hours'`, providerTaskId: "pending", attempts: 1 }).where(eq(tasks.id, t.id));
+    await processTask((await claimTask())!);
+    expect(await taskRow(t.id)).toMatchObject({ status: "failed", attempts: 1 });
+    expect(await balance(s.admin.id)).toBe(1000);
+  });
+
   it("多个 worker 同时领取，每个任务只被领一次（SKIP LOCKED）", async () => {
     for (let i = 0; i < 6; i++) await createTask({ userId: s.admin.id, tool: "free", ...s.image, userPrompt: `x${i}`, aspectRatio: "1:1", count: 1 });
     const claimed = await Promise.all(Array.from({ length: 12 }, () => claimTask()));
@@ -92,8 +126,8 @@ describe("队列", () => {
 
   it("重试要等到退避时间之后；worker 崩溃留下的锁超时后可以重新领取", async () => {
     const t = await createTask({ userId: s.admin.id, tool: "free", ...s.image, userPrompt: "x", aspectRatio: "1:1", count: 1 });
-    await claimTask();
-    await retryLater(t.id, "限流", "rate_limited", 60_000);
+    const claim = await claimTask();
+    await retryLater(claim!, "限流", "rate_limited", 60_000);
     expect(await claimTask()).toBeNull();
 
     await getDb().update(tasks).set({ runAfter: sql`now()`, status: "running", lockedAt: sql`now() - interval '6 minutes'` }).where(eq(tasks.id, t.id));

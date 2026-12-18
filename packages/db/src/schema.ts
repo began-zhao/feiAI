@@ -386,7 +386,7 @@ export const tasks = pgTable(
     /** 越小越先执行。工作台单次生成为 0，批量为 10，避免批量任务堵住交互。 */
     priority: integer("priority").notNull().default(0),
     input: jsonb("input").$type<TaskInput>().notNull(),
-    /** 提交时预扣的额度。失败会全额退回。 */
+    /** 提交时预扣的额度。成功后按实际交付结算，失败全额退回。 */
     cost: integer("cost").notNull(),
     /** 供应商侧的异步任务 id，用于轮询。 */
     providerTaskId: text("provider_task_id"),

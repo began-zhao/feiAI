@@ -154,6 +154,7 @@ describe("方舟", () => {
       [/tasks$/, () => json({ id: `cgt-${++n}` })],
       [/tasks\/cgt-1$/, () => json({ id: "cgt-1", status: "succeeded", content: { video_url: "https://cdn/a.mp4" } })],
       [/tasks\/cgt-2$/, () => json({ id: "cgt-2", status: "running" })],
+      [/tasks\/cgt-3$/, () => json({ id: "cgt-3", status: "failed" })],
       [/\.mp4$/, () => new Response(new Uint8Array(MP4))],
     );
     const video = { duration: 10, audio: true };
@@ -164,7 +165,7 @@ describe("方舟", () => {
 
     const pending = await arkProtocol.poll!(ark, "cgt-1,cgt-2", req({ video }));
     expect(pending.kind).toBe("pending");
-    const done = await arkProtocol.poll!(ark, "cgt-1", req({ video }));
+    const done = await arkProtocol.poll!(ark, "cgt-1,cgt-3", req({ video }));
     expect(done.kind === "done" && done.files[0]!.mime).toBe("video/mp4");
   });
 
@@ -264,7 +265,8 @@ describe("百炼万相视频", () => {
       [/v\.mp4$/, () => new Response(new Uint8Array(MP4))],
     );
     expect((await dashscopeProtocol.poll!(dash, "ok,run", req({ video }))).kind).toBe("pending");
-    const done = await dashscopeProtocol.poll!(dash, "ok", req({ video }));
+    expect((await dashscopeProtocol.poll!(dash, "bad,run", req({ video }))).kind).toBe("pending");
+    const done = await dashscopeProtocol.poll!(dash, "bad,ok", req({ video }));
     expect(done.kind === "done" && done.files).toHaveLength(1);
     const e = await caught(dashscopeProtocol.poll!(dash, "bad", req({ video })));
     expect([e.code, e.message]).toEqual(["invalid_request", "图片尺寸不符合要求"]);
@@ -343,15 +345,25 @@ describe("百炼千问 / 万相出图", () => {
     expect(e.message).toBe("wan2.7-image-pro 一次最多生成 4 张");
   });
 
-  it("指令编辑：传原图和指令，输出按原图比例，只出 1 张；不支持涂抹类编辑", async () => {
+  it("多张独立请求部分失败时保留成功的结果，不整组重提", async () => {
+    serve([/images\/generations$/, () => calls.length === 1
+      ? json({ data: [{ b64_json: PNG.toString("base64") }] })
+      : json({ error: "限流" }, 429)]);
+    const out = await openaiImagesProtocol.submit(cfg, req({ count: 2 }));
+    expect(out).toMatchObject({ kind: "done", files: [{ mime: "image/png" }] });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("指令编辑：传原图和指令，输出按原图比例和所选张数；不支持涂抹类编辑", async () => {
     serve([/image-generation\/generation$/, () => json({ output: { task_id: "e" } })]);
     await dashscopeProtocol.submit(dash, editReq({ op: "instruct", width: 2000, height: 1000 }, { model: "qwen-image-3.0", prompt: "把背景换成海边", count: 2 }));
     const body = calls[0]!.json;
     expect(body.input.messages[0].content).toEqual([{ image: expect.stringMatching(/^data:image\/png;base64,/) }, { text: "把背景换成海边" }]);
-    expect(body.parameters).toMatchObject({ n: 1, size: "2080*1040" });
+    expect(body.parameters).toMatchObject({ n: 2, size: "2080*1040" });
 
     serve([/image-generation\/generation$/, () => json({ output: { task_id: "e" } })]);
-    await dashscopeProtocol.submit(dash, editReq({ op: "remove_text" }, { model: "wan2.7-image", prompt: "" }));
+    await dashscopeProtocol.submit(dash, editReq({ op: "remove_text" }, { model: "wan2.7-image", prompt: "", count: 3 }));
+    expect(calls[0]!.json.parameters.n).toBe(3);
     expect(calls[0]!.json.input.messages[0].content[1].text).toContain("文字");
 
     expect((await caught(dashscopeProtocol.submit(dash, editReq({ op: "erase", mask: PNG }, { model: "wan2.7-image" })))).code).toBe("invalid_request");

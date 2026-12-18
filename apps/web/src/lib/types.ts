@@ -87,6 +87,7 @@ export interface ProductView {
 
 export interface TemplateView {
   id: string;
+  prompt?: string;
   tool: string;
   name: string;
   swatch: [string, string];

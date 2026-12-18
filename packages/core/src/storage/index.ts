@@ -1,15 +1,26 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
+import { buffer } from "node:stream/consumers";
 import { fromRoot, loadRootEnv } from "@feiai/db";
 
 export interface StoredFile {
   data: Buffer;
   mime: string;
+  range?: { start: number; end: number; size: number };
+}
+
+type ByteRange = { start?: number; end?: number };
+
+function resolveRange(range: ByteRange, size: number) {
+  const start = range.start ?? Math.max(0, size - range.end!);
+  const end = range.start === undefined ? size - 1 : Math.min(range.end ?? size - 1, size - 1);
+  return { start, end, size };
 }
 
 export interface Storage {
   put(key: string, data: Buffer, mime: string): Promise<void>;
-  get(key: string): Promise<StoredFile | null>;
+  get(key: string, range?: ByteRange): Promise<StoredFile | null>;
 }
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -61,10 +72,17 @@ class LocalStorage implements Storage {
     await writeFile(file, data);
   }
 
-  async get(key: string): Promise<StoredFile | null> {
+  async get(key: string, requested?: ByteRange): Promise<StoredFile | null> {
     assertSafeKey(key);
     try {
-      const data = await readFile(join(this.baseDir, key));
+      const path = join(this.baseDir, key);
+      if (requested) {
+        const range = resolveRange(requested, (await stat(path)).size);
+        const { start, end } = range;
+        const data = start > end ? Buffer.alloc(0) : await buffer(createReadStream(path, { start, end }));
+        return { data, mime: mimeForKey(key), range };
+      }
+      const data = await readFile(path);
       return { data, mime: mimeForKey(key) };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
@@ -109,13 +127,21 @@ class S3Storage implements Storage {
     );
   }
 
-  async get(key: string): Promise<StoredFile | null> {
+  async get(key: string, requested?: ByteRange): Promise<StoredFile | null> {
     assertSafeKey(key);
-    const { GetObjectCommand } = await import("@aws-sdk/client-s3");
+    const { GetObjectCommand, HeadObjectCommand } = await import("@aws-sdk/client-s3");
+    const client = await this.client;
+    const object = { Bucket: this.bucket, Key: this.prefix + key };
     try {
-      const res = await (await this.client).send(new GetObjectCommand({ Bucket: this.bucket, Key: this.prefix + key }));
+      let range;
+      if (requested) {
+        const head = await client.send(new HeadObjectCommand(object));
+        range = resolveRange(requested, head.ContentLength!);
+        if (range.start > range.end) return { data: Buffer.alloc(0), mime: head.ContentType || mimeForKey(key), range };
+      }
+      const res = await client.send(new GetObjectCommand({ ...object, Range: range && `bytes=${range.start}-${range.end}` }));
       const data = Buffer.from(await res.Body!.transformToByteArray());
-      return { data, mime: res.ContentType || mimeForKey(key) };
+      return { data, mime: res.ContentType || mimeForKey(key), range };
     } catch (err) {
       const e = err as { name?: string; $metadata?: { httpStatusCode?: number } };
       if (e.name === "NoSuchKey" || e.$metadata?.httpStatusCode === 404) return null;

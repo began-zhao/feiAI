@@ -12,6 +12,7 @@ import {
   listBatches,
   pickedFiles,
   publishWorkflow,
+  releaseBlocked,
   rerunCell,
   runCanvas,
   setPicked,
@@ -37,6 +38,17 @@ function chain(productId: string, templateId: string, g1Prompt = "") {
 }
 
 describe("画布", () => {
+  it("上游失败后漏掉通知，重复检查也只给下游退一次额度", async () => {
+    const canvas = await createCanvas(s.admin.id, "测试");
+    const run = await runCanvas(s.admin.id, canvas.id, chain(s.p1.id, s.scene.id), "all");
+    const [up, down] = run.runs;
+    await getDb().update(tasks).set({ status: "failed" }).where(eq(tasks.id, up!.taskId));
+    await Promise.all([releaseBlocked(), releaseBlocked()]);
+    expect(await taskRow(down!.taskId)).toMatchObject({ status: "failed", errorCode: "upstream_failed" });
+    expect(await balance(s.admin.id)).toBe(984);
+    expect(await ledgerSum(s.admin.id)).toBe(984);
+  });
+
   it("下游先等上游：上游出图后自动开始，参考图是上游选中的那张", async () => {
     const canvas = await createCanvas(s.admin.id, "测试");
     const g = chain(s.p1.id, s.scene.id);
@@ -78,6 +90,8 @@ describe("画布", () => {
     await drain();
     for (const r of first.runs) (g.nodes.find((n) => n.id === r.nodeId)!.data as { taskIds: string[] }).taskIds.push(r.taskId);
 
+    await getDb().update(tasks).set({ input: { ...(await taskRow(first.runs[0]!.taskId)).input, sig: "legacy" } })
+      .where(eq(tasks.id, first.runs[0]!.taskId));
     await expect(runCanvas(s.admin.id, canvas.id, g, "changed")).rejects.toThrow("所有生成节点都是最新的");
     (g.nodes.find((n) => n.id === "g2")!.data as { prompt: string }).prompt = "换成雪景";
     const second = await runCanvas(s.admin.id, canvas.id, g, "changed");

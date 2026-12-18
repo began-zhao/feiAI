@@ -269,7 +269,7 @@ function Editor({ canvas, products, templates, models, presets, workflow }: Canv
 
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const templateById = useMemo(() => new Map(templates.map((t) => [t.id, t])), [templates]);
-  const lookups: Lookups = useMemo(() => ({ templates: templateById, models, tasks }), [templateById, models, tasks]);
+  const lookups: Lookups = useMemo(() => ({ products: productById, templates: templateById, models, tasks }), [productById, templateById, models, tasks]);
   const lookupsRef = useRef(lookups);
   lookupsRef.current = lookups;
 

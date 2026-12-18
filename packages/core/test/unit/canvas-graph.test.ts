@@ -285,6 +285,25 @@ describe("编辑节点", () => {
 });
 
 describe("taskSignature", () => {
+  it("同一商品换图、改卖点或同一模板改提示词后，原结果过期", () => {
+    const { nodes, edges } = chain();
+    const lookup = lk();
+    const product = { name: "杯子", sellingPoints: ["保温"], imageUrl: "a.png", originalUrl: "a.png" };
+    lookup.products = new Map([["P1", product]]);
+    lookup.templates.set("scene", { tool: "scene", prompt: "海边" });
+    lookup.tasks.set("T1", done("T1", resolveInputs("g1", nodes, edges, lookup).sig));
+    (nodes.find((n) => n.id === "g1")!.data as NodeDataMap["generate"]).taskIds = ["T1"];
+    expect(nodeState("g1", nodes, edges, lookup)).toBe("fresh");
+    product.imageUrl = "b.png";
+    expect(nodeState("g1", nodes, edges, lookup)).toBe("stale");
+    product.imageUrl = "a.png";
+    product.sellingPoints = ["轻巧"];
+    expect(nodeState("g1", nodes, edges, lookup)).toBe("stale");
+    product.sellingPoints = ["保温"];
+    lookup.templates.set("scene", { tool: "scene", prompt: "雪山" });
+    expect(planRun(nodes, edges, lookup, "changed").run).toEqual(["g1", "g2", "v1"]);
+  });
+
   const base = { tool: "scene", providerId: "mock", modelId: "img", ratio: "1:1", count: 2, productId: "P", templateId: "T", text: "", refIds: ["a"] };
 
   it("相同输入相同签名，任何字段变化签名都变", () => {

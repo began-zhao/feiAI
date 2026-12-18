@@ -11,6 +11,9 @@
  *
  * 借鉴 ComfyUI 的执行缓存：每次运行记录一个输入签名，「运行全部」只重跑签名变了的节点和它们的下游。
  */
+import type { Task } from "@feiai/db";
+import { buildPrompt } from "../prompt";
+import { fileUrl } from "../shared";
 import { EDIT_META, editSigExtra, expandIsEmpty, expandedSize, nearestRatio, type Expand } from "../edit/ops";
 
 export type Ratio = "1:1" | "3:4" | "9:16" | "16:9";
@@ -112,8 +115,18 @@ export interface ModelLike {
   /** 勾了「图片编辑」的模型能做的操作 */
   editOps?: string[];
 }
+export function canvasProduct(p: { name: string; sellingPoints: string[]; cutoutImageKey: string | null; originalImageKey: string | null }) {
+  return {
+    name: p.name,
+    sellingPoints: p.sellingPoints,
+    imageUrl: fileUrl(p.cutoutImageKey ?? p.originalImageKey),
+    originalUrl: fileUrl(p.originalImageKey),
+  };
+}
+
 export interface Lookups {
-  templates: Map<string, { tool: string }>;
+  products?: Map<string, ReturnType<typeof canvasProduct>>;
+  templates: Map<string, { tool: string; prompt?: string }>;
   models: ModelLike[];
   tasks: Map<string, TaskLike>;
 }
@@ -299,6 +312,7 @@ export function resolveInputs(
 
   if (edit) return resolveEdit(edit, texts, linkedTexts, refs, unresolved, problems, lk);
 
+  const product = productId ? lk.products?.get(productId) : undefined;
   const template = templateId ? lk.templates.get(templateId) : undefined;
   const tool: Tool = video ? "video" : template?.tool === "scene" || template?.tool === "white_bg" ? template.tool : "free";
   const text = texts.join("，");
@@ -332,6 +346,8 @@ export function resolveInputs(
           count: data.count,
           productId,
           templateId,
+          prompt: buildPrompt({ tool, product, template: template?.prompt ? { prompt: template.prompt } : undefined, userPrompt: text }),
+          productImage: video ? (refs.length ? null : product?.originalUrl ?? product?.imageUrl) : model.supportsReference ? product?.imageUrl : null,
           text,
           refIds: refs.map((r) => ("id" in r ? r.id : "")),
           extra: vd ? videoSigExtra(vd.duration, vd.audio) : undefined,
@@ -413,6 +429,27 @@ export function videoSigExtra(duration: number | undefined, audio: boolean | und
   return `${duration ?? 5}s${audio ? "+a" : ""}`;
 }
 
+/** 按提交时的快照重建签名，旧画布也能识别商品图和模板变化。 */
+export function savedTaskSignature(t: Pick<Task, "input" | "tool" | "provider" | "model">, plan = t.input.refPlan) {
+  const { input, tool } = t;
+  if (!plan || plan.some((slot) => "task" in slot)) return input.sig;
+  const product = plan.find((slot) => "key" in slot && slot.product);
+  return taskSignature({
+    tool,
+    providerId: t.provider,
+    modelId: t.model,
+    ratio: tool === "edit" ? "" : input.aspectRatio,
+    count: input.count,
+    productId: input.productId,
+    templateId: input.templateId,
+    prompt: input.prompt,
+    productImage: product && "key" in product ? fileUrl(product.key) : null,
+    text: input.userPrompt ?? "",
+    refIds: plan.flatMap((slot) => ("key" in slot && !slot.product ? [slot.resultId ?? slot.uploadId ?? ""] : [])),
+    extra: tool === "video" ? videoSigExtra(input.duration, input.audio) : input.edit ? editSigExtra(input.edit) : undefined,
+  });
+}
+
 /**
  * 一次生成的输入签名。服务端在任务的参考图全部确定后写入，浏览器用同一个函数算当前输入，
  * 两者相同就说明这个节点的结果是最新的。
@@ -425,12 +462,15 @@ export function taskSignature(p: {
   count: number;
   productId?: string | null;
   templateId?: string | null;
+  prompt?: string;
+  productImage?: string | null;
   text: string;
   refIds: string[];
-  /** 工具特有的参数（视频的时长、声音）；图片任务没有，保持旧签名不变 */
+  /** 工具特有的参数（视频的时长、声音等） */
   extra?: string;
 }): string {
   const base = [p.tool, p.providerId, p.modelId, p.ratio, p.count, p.productId ?? "", p.templateId ?? "", p.text, p.refIds];
+  if (p.productId || p.templateId) base.push(p.prompt ?? "", p.productImage ?? "");
   const s = JSON.stringify(p.extra ? [...base, p.extra] : base);
   // cyrb53：足够区分输入变化，不需要加密强度
   let h1 = 0xdeadbeef;

@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
-const dir = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+const dir = (p: string) => fileURLToPath(new URL(p, import.meta.url)).replaceAll("\\", "/");
 
 /**
  * 单元测试：纯函数，不需要数据库和网络，`pnpm test` 运行。
@@ -18,7 +18,7 @@ export default defineConfig({
         },
       },
       {
-        resolve: { alias: { "@/": dir("./apps/web/src/") } },
+        resolve: { alias: { "@": dir("./apps/web/src") } },
         test: {
           name: "web",
           include: ["apps/web/test/**/*.test.ts"],
@@ -28,7 +28,7 @@ export default defineConfig({
         },
       },
       {
-        resolve: { alias: { "@/": dir("./apps/web/src/") } },
+        resolve: { alias: { "@": dir("./apps/web/src") } },
         test: {
           name: "demo",
           include: ["apps/demo/test/**/*.test.ts"],
@@ -37,7 +37,7 @@ export default defineConfig({
       },
       {
         // apps/web 的集成测试直接调用路由 handler（开放接口、MCP），需要 @/ 别名和 server-only 替身
-        resolve: { alias: { "@/": dir("./apps/web/src/"), "server-only": dir("./apps/web/test/stubs/server-only.ts") } },
+        resolve: { alias: { "@": dir("./apps/web/src"), "server-only": dir("./apps/web/test/stubs/server-only.ts") } },
         test: {
           name: "integration",
           include: ["packages/*/test/integration/**/*.test.ts", "apps/web/test/integration/**/*.test.ts"],

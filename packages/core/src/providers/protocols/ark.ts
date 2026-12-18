@@ -1,5 +1,5 @@
 import { ProviderError } from "../errors";
-import { apiUrl, classify, loadImage, loadVideo, requestJson, toDataUrl } from "../http";
+import { apiUrl, classify, collectOutputs, loadImage, loadVideo, requestJson, toDataUrl } from "../http";
 import type { AspectRatio, ChannelConfig, GeneratedFile, GenerateImageRequest, Protocol, SubmitOutcome } from "../types";
 
 /**
@@ -79,7 +79,7 @@ async function submitVideo(cfg: ChannelConfig, req: GenerateImageRequest): Promi
     if (!body.id) throw new ProviderError("upstream", "方舟没有返回任务 id");
     return body.id;
   };
-  const ids = await Promise.all(Array.from({ length: req.count }, () => one()));
+  const ids = await collectOutputs(Array.from({ length: req.count }, () => one()));
   return { kind: "pending", providerTaskId: ids.join(SEP), pollAfterMs: 8000 };
 }
 
@@ -88,16 +88,15 @@ async function pollVideo(cfg: ChannelConfig, providerTaskId: string): Promise<Su
   const tasks = await Promise.all(
     ids.map((id) => requestJson<ArkVideoTask>(apiUrl(cfg.baseUrl, `/contents/generations/tasks/${encodeURIComponent(id)}`), { apiKey: cfg.apiKey, timeoutMs: 30_000 })),
   );
-  for (const t of tasks) {
-    if (t.status === "failed" || t.status === "cancelled" || t.status === "expired") {
-      const message = t.error?.message || (t.status === "expired" ? "方舟任务超时未完成" : "方舟任务失败");
-      // 任务已经在方舟那边失败了，重试也是重新提交，按参数错误处理（审核类错误由 classify 识别）
-      throw classify(400, message, t.error?.code ?? "");
-    }
+  const active = tasks.filter((t) => t.status !== "failed" && t.status !== "cancelled" && t.status !== "expired");
+  if (!active.length) {
+    const t = tasks[0]!;
+    const message = t.error?.message || (t.status === "expired" ? "方舟任务超时未完成" : "方舟任务失败");
+    throw classify(400, message, t.error?.code ?? "");
   }
-  if (!tasks.every((t) => t.status === "succeeded")) return { kind: "pending", providerTaskId, pollAfterMs: 5000 };
+  if (!active.every((t) => t.status === "succeeded")) return { kind: "pending", providerTaskId, pollAfterMs: 5000 };
   const files: GeneratedFile[] = [];
-  for (const t of tasks) files.push(await loadVideo(t.content?.video_url));
+  for (const t of active) files.push(await loadVideo(t.content?.video_url));
   return { kind: "done", files };
 }
 
@@ -135,7 +134,7 @@ export const arkProtocol: Protocol = {
       const [w, h] = (item?.size ?? size).split("x").map(Number);
       return { ...file, width: w, height: h };
     };
-    const files = await Promise.all(Array.from({ length: req.count }, (_, i) => one(i)));
+    const files = await collectOutputs(Array.from({ length: req.count }, (_, i) => one(i)));
     return { kind: "done", files };
   },
 

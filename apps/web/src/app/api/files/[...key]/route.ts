@@ -5,12 +5,13 @@ import { getSessionUser } from "@/lib/session";
 
 /** 读取存储里的文件（网页用，需要登录）。开放接口用 /api/v1/files。 */
 export async function GET(req: Request, { params }: { params: Promise<{ key: string[] }> }) {
-  if (!(await getSessionUser())) return jsonError("请先登录", 401);
+  const user = await getSessionUser();
+  if (!user) return jsonError("请先登录", 401);
   const key = (await params).key.join("/");
   try {
     assertSafeKey(key);
   } catch {
     return jsonError("非法路径", 400);
   }
-  return serveFile(req, key, () => jsonError("文件不存在", 404));
+  return serveFile(req, key, user.id, () => jsonError("文件不存在", 404));
 }

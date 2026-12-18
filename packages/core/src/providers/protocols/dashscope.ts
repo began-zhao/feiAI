@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { ProviderError } from "../errors";
 import { editPrompt } from "../../edit/ops";
-import { classify, loadImage, loadVideo, requestJson, toDataUrl } from "../http";
+import { classify, collectOutputs, loadImage, loadVideo, requestJson, toDataUrl } from "../http";
 import type { AspectRatio, ChannelConfig, EditRequest, GenerateImageRequest, GeneratedFile, Protocol, ReferenceImage, SubmitOutcome } from "../types";
 
 /**
@@ -104,7 +104,7 @@ async function imageFiles(out: ImageResult["output"], size: string): Promise<Gen
 }
 
 async function submitImage(cfg: ChannelConfig, req: GenerateImageRequest): Promise<SubmitOutcome> {
-  const n = req.edit ? 1 : req.count;
+  const n = req.count;
   if (n > maxN(req.model)) throw new ProviderError("invalid_request", `${req.model} 一次最多生成 ${maxN(req.model)} 张`);
   const size = req.edit ? imageSize(req.edit.width, req.edit.height) : SIZES[req.aspectRatio];
   const images = req.edit ? [toDataUrl(req.edit.image)] : await Promise.all(req.references.map(flatten));
@@ -317,7 +317,7 @@ async function submit(cfg: ChannelConfig, req: GenerateImageRequest): Promise<Su
     if (!id) throw new ProviderError("upstream", "百炼没有返回任务 id");
     return id;
   };
-  const ids = await Promise.all(Array.from({ length: req.count }, (_, i) => one(i)));
+  const ids = await collectOutputs(Array.from({ length: req.count }, (_, i) => one(i)));
   return { kind: "pending", providerTaskId: ids.join(SEP), pollAfterMs: 15_000 };
 }
 
@@ -327,16 +327,15 @@ async function poll(cfg: ChannelConfig, providerTaskId: string): Promise<SubmitO
   const tasks = await Promise.all(
     providerTaskId.split(SEP).map((id) => requestJson<DashTask>(`${base(cfg)}/tasks/${encodeURIComponent(id)}`, { apiKey: cfg.apiKey, timeoutMs: 30_000 })),
   );
-  for (const t of tasks) {
-    const st = t.output?.task_status;
-    if (st === "FAILED" || st === "CANCELED" || st === "UNKNOWN") {
-      const message = t.output?.message || (st === "UNKNOWN" ? "百炼任务已过期或不存在" : "百炼任务失败");
-      throw classify(400, message, t.output?.code ?? "");
-    }
+  const active = tasks.filter((t) => !["FAILED", "CANCELED", "UNKNOWN"].includes(t.output?.task_status ?? ""));
+  if (!active.length) {
+    const out = tasks[0]!.output;
+    const message = out?.message || (out?.task_status === "UNKNOWN" ? "百炼任务已过期或不存在" : "百炼任务失败");
+    throw classify(400, message, out?.code ?? "");
   }
-  if (!tasks.every((t) => t.output?.task_status === "SUCCEEDED")) return { kind: "pending", providerTaskId, pollAfterMs: 10_000 };
+  if (!active.every((t) => t.output?.task_status === "SUCCEEDED")) return { kind: "pending", providerTaskId, pollAfterMs: 10_000 };
   const files = [];
-  for (const t of tasks) files.push(await loadVideo(t.output?.video_url));
+  for (const t of active) files.push(await loadVideo(t.output?.video_url));
   return { kind: "done", files };
 }
 

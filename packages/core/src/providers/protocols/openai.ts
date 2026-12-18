@@ -1,7 +1,7 @@
 import { alphaMask, outpaintCanvas } from "../../edit/image";
 import { nearestRatio } from "../../edit/ops";
 import { ProviderError } from "../errors";
-import { apiUrl, classify, loadImage, requestJson, toDataUrl } from "../http";
+import { apiUrl, classify, collectOutputs, loadImage, requestJson, toDataUrl } from "../http";
 import type { AspectRatio, EditRequest, GeneratedFile, GenerateImageRequest, Protocol } from "../types";
 
 /**
@@ -106,7 +106,7 @@ export const openaiImagesProtocol: Protocol = {
   async submit(cfg, req) {
     // 一张一个请求：不少网关不支持 n > 1
     const one = req.edit ? () => editOnce(cfg, req, req.edit!) : () => imagesOnce(cfg, req);
-    const files = await Promise.all(Array.from({ length: req.count }, one));
+    const files = await collectOutputs(Array.from({ length: req.count }, one));
     return { kind: "done", files };
   },
   discover,
@@ -170,7 +170,7 @@ export const openaiChatImageProtocol: Protocol = {
       const url = imagesInChat(body)[0];
       return loadImage({ url });
     };
-    const files = await Promise.all(Array.from({ length: req.count }, one));
+    const files = await collectOutputs(Array.from({ length: req.count }, one));
     return { kind: "done", files };
   },
   discover,

@@ -5,9 +5,8 @@
  * 上游还没出图的生成节点，下游任务先是 blocked，worker 完成上游后自动接上（见 releaseBlocked），
  * 所以关掉页面也会跑完整条链路。工作流批次（每个商品一张图）也用这里的 compileJobs。
  */
-import { and, canvases, desc, eq, getDb, inArray, templates, tasks, type TaskRefSlot } from "@feiai/db";
+import { and, canvases, desc, eq, getDb, inArray, tasks, type TaskRefSlot } from "@feiai/db";
 import { randomUUID } from "node:crypto";
-import { listModels } from "../providers/registry";
 import { buildEditSpec } from "../task-spec";
 import {
   AppError,
@@ -25,6 +24,8 @@ import {
   DEFAULT_EXPAND,
   MAX_HISTORY,
   NODE_META,
+  canvasProduct,
+  savedTaskSignature,
   isGen,
   planRun,
   resolveInputs,
@@ -49,7 +50,7 @@ export class CanvasRunError extends AppError {
 }
 
 export function toTaskLike(t: TaskWithResults): TaskLike {
-  return { id: t.id, status: t.status, results: t.results.map((r) => ({ id: r.id })), sig: t.input.sig ?? null };
+  return { id: t.id, status: t.status, results: t.results.map((r) => ({ id: r.id })), sig: savedTaskSignature(t) ?? null };
 }
 
 async function assertOwnCanvas(userId: string, canvasId: string) {
@@ -68,23 +69,22 @@ export interface CanvasRun {
   tasks: TaskWithResults[];
 }
 
-/** 画布里用到的模板（只需要工具类型）和模型；已经跑过的任务由调用方提供。 */
+/** 画布里用于计算输入签名的商品、模板和模型；已经跑过的任务由调用方提供。 */
 export async function graphLookups(graphs: { nodes: GraphNode[] }[], known: TaskWithResults[] = []): Promise<Lookups> {
   const all = graphs.flatMap((g) => g.nodes);
   const templateIds = [...new Set(all.flatMap((n) => (n.type === "template" && n.data.templateId ? [n.data.templateId] : [])))];
-  const templateRows = templateIds.length
-    ? await getDb().select({ id: templates.id, tool: templates.tool }).from(templates).where(inArray(templates.id, templateIds))
-    : [];
+  const productIds = [...new Set(all.flatMap((n) => (n.type === "product" && n.data.productId ? [n.data.productId] : [])))];
   const need = new Map<string, { providerId: string; modelId: string }>();
   for (const n of all) {
     if (!isGen(n) || !n.data.modelKey) continue;
     const [providerId, modelId] = n.data.modelKey.split("::");
     if (providerId && modelId) need.set(n.data.modelKey, { providerId, modelId });
   }
+  const { products, templates, models } = await loadLookup(productIds, templateIds, [...need.values()]);
   return {
-    templates: new Map(templateRows.map((t) => [t.id, { tool: t.tool }])),
-    // 节点上选的模型可能刚在后台添加，缓存里没有就重新读一次
-    models: await listModels([...need.values()]),
+    products: new Map([...products].map(([id, p]) => [id, canvasProduct(p)])),
+    templates,
+    models,
     tasks: new Map(known.map((t) => [t.id, toTaskLike(t)])),
   };
 }
