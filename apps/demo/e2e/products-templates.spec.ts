@@ -11,7 +11,7 @@ test("商品库：搜索筛选、编辑、归档后从选择器里消失、恢�
 
   // 搜索
   await page.getByRole("button", { name: "搜索商品" }).click();
-  await page.getByLabel("搜索商品").fill("马克杯");
+  await page.getByRole("textbox", { name: "搜索商品" }).fill("马克杯");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/q=/);
   await expect(card(page, "DEMO-3001")).toBeVisible();
@@ -33,7 +33,7 @@ test("商品库：搜索筛选、编辑、归档后从选择器里消失、恢�
   // 归档：列表和工作台的商品选择里都没有了
   await card(page, "DEMO-3001").click();
   await dialog.getByRole("button", { name: "归档" }).click();
-  await page.getByRole("dialog", { name: /归档商品/ }).getByRole("button", { name: "确认归档" }).click();
+  await page.getByRole("dialog", { name: /归档「/ }).getByRole("button", { name: "确认归档" }).click();
   await expect(dialog).toBeHidden();
   await expect(card(page, "DEMO-3001")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /已归档\s*2/ })).toBeVisible();
@@ -58,7 +58,7 @@ test("商品图：换原图、手动上传透明图（要有透明通道）、�
   await card(page, "DEMO-5001").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("还没有上传商品图")).toBeVisible();
-  await expect(dialog.getByText(/手动上传透明图/)).toBeVisible();
+  await expect(dialog.locator("label", { hasText: "上传透明图" })).toBeVisible();
 
   await dialog.locator("label", { hasText: "上传原图" }).locator("input").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: pngBytes(80, 80) });
   await expect(dialog.getByRole("img", { name: "商品原图" })).toBeVisible();
@@ -69,7 +69,7 @@ test("商品图：换原图、手动上传透明图（要有透明通道）、�
 
   await dialog.locator("label", { hasText: "上传透明图" }).locator("input").setInputFiles({ name: "c.png", mimeType: "image/png", buffer: pngBytes(80, 80, { transparent: true }) });
   await expect(dialog.getByRole("img", { name: "透明底图" })).toBeVisible();
-  await expect(dialog.getByText(/手动上传的透明底图/)).toBeVisible();
+  await expect(dialog.getByText(/透明图为手动上传/)).toBeVisible();
   await dialog.getByRole("button", { name: "关闭", exact: true }).first().click();
 
   await card(page, "DEMO-5001").click();
