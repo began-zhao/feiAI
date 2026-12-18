@@ -7,7 +7,7 @@ test("首页进入演示，所有页面都能打开且没有报错", async ({ de
   await expect(page.locator("h1").first()).toBeVisible();
   await page.getByRole("link", { name: "进入演示" }).first().click();
   await page.waitForURL(/\/studio$/);
-  await expect(page.getByRole("button", { name: /^生成 \d+ 张$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "开始生成" })).toBeVisible();
   await expect(page.getByText("DEMO", { exact: true })).toBeVisible();
 
   for (const path of APP_PAGES) {
@@ -26,7 +26,7 @@ test("强制刷新后重新被 Service Worker 接管", async ({ demo, page }) =>
   await demo.open("/studio");
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Page.reload", { ignoreCache: true });
-  await expect(page.getByRole("button", { name: /^生成 \d+ 张$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "开始生成" })).toBeVisible();
   expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
 });
 

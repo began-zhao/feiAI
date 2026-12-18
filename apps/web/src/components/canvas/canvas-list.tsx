@@ -215,7 +215,7 @@ export function CanvasList({
           {filteredCanvases.map((c) => (
             <li
               key={c.id}
-              className="group relative flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-all duration-150 hover:-translate-y-0.5 hover:border-border-strong"
+              className="surface-card group relative flex flex-col overflow-hidden rounded-2xl border border-border bg-card"
             >
               <Link href={`/canvas/${c.id}`} className="flex flex-1 flex-col p-4">
                 <div className="relative mb-3.5 grid h-28 place-items-center overflow-hidden rounded-xl border border-line bg-canvas [background-image:radial-gradient(var(--border-strong)_1px,transparent_1px)] [background-size:16px_16px]">
@@ -335,7 +335,7 @@ function WorkflowGrid({
         return (
           <li
             key={w.id}
-            className="flex flex-col rounded-2xl border border-border bg-card p-4 transition-all duration-150 hover:-translate-y-0.5 hover:border-border-strong"
+            className="surface-card flex flex-col rounded-2xl border border-border bg-card p-4"
           >
             {/* 流程示意：商品 → N 步 → 输出 */}
             <div className="mb-3.5 flex h-16 items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-3 text-[11px] text-fg-2 [background-image:radial-gradient(var(--border-strong)_1px,transparent_1px)] [background-size:14px_14px]">

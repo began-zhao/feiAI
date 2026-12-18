@@ -2,12 +2,36 @@ import { expect, test } from "./fixtures";
 
 test("工作台生成：先扣额度，出图后显示在最前面", async ({ demo, page }) => {
   await demo.open("/studio");
+  const sd = await demo.pageData("studio");
+  const tasksRes = await demo.api("/api/tasks?limit=20");
+  const sample = (tasksRes.body?.tasks ?? []).find(
+    (t: any) => t.status === "succeeded" && t.tool === "scene" && t.productId && t.templateId,
+  );
+  const product =
+    (sample && sd.products.find((p: any) => p.id === sample.productId)) ??
+    sd.products.find((p: any) => p.sku === "DEMO-1023") ??
+    sd.products[0];
+  const scene =
+    (sample && sd.templates.find((t: any) => t.id === sample.templateId)) ??
+    sd.templates.find((t: any) => t.tool === "scene")!;
   const before = await demo.credits();
-  await page.getByRole("radiogroup", { name: "数量" }).getByRole("radio", { name: "2" }).click();
-  await page.getByRole("button", { name: "生成 2 张" }).click();
+
+  // 关联商品库 SKU + 场景预设 + 设置 2 张，确保命中演示站预置池
+  await page.getByRole("button", { name: /商品\/图/ }).click();
+  await page.getByRole("button", { name: "商品库 SKU" }).click();
+  await page.getByRole("button", { name: new RegExp(product.sku) }).first().click();
+
+  await page.getByRole("button", { name: "风格" }).click();
+  await page.getByRole("button", { name: scene.name }).first().click();
+
+  await page.getByRole("button", { name: /\d+:\d+ · \d+张/ }).click();
+  await page.getByRole("button", { name: "2 张" }).click();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "开始生成" }).click();
   await expect.poll(() => demo.credits()).toBeLessThan(before);
   const charged = await demo.credits();
-  await expect(page.getByText(/排队中|生成中/).first()).toBeVisible();
+  await expect(page.getByText(/排队中|AI 渲染|高清写入/).first()).toBeVisible();
 
   const first = page.locator("main article").first();
   await expect(first.locator("img")).toHaveCount(2, { timeout: 20_000 });

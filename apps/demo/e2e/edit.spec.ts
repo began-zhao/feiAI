@@ -14,19 +14,19 @@ async function loaded(img: import("@playwright/test").Locator) {
 
 test("编辑页：选一张最近的图扩成 16:9，扣额度，出图后自动切到新版本", async ({ demo, page }) => {
   await demo.open("/edit");
-  await expect(page.getByRole("heading", { name: "图片编辑" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "拖入图片，即刻进入精修暗房" })).toBeVisible();
   const src = await recentResult(demo);
-  await page.getByRole("link", { name: "编辑这张图" }).first().click();
-  await expect(page).toHaveURL(new RegExp(`/edit\\?src=result:${src.id}`));
+  await page.getByRole("link", { name: "进入精修" }).first().click();
+  await expect(page).toHaveURL(new RegExp(`/edit\\?src=result(:|%3A)${src.id}`));
 
-  await page.getByRole("radiogroup", { name: "编辑操作" }).getByRole("radio", { name: "扩图" }).click();
+  await page.getByRole("radiogroup", { name: "精修操作" }).getByRole("radio", { name: "扩图" }).click();
   await page.getByRole("radiogroup", { name: "扩图比例" }).getByRole("radio", { name: "16:9" }).click();
   // 扩图默认一次出 2 张
   const before = await demo.credits();
-  await page.getByRole("button", { name: "扩图", exact: true }).click();
+  await page.getByRole("button", { name: "开始扩图", exact: true }).click();
   await expect.poll(() => demo.credits()).toBeLessThan(before);
 
-  const version = page.getByRole("list", { name: "编辑记录" }).getByRole("listitem", { name: /^扩图 1（当前）$/ });
+  const version = page.getByRole("list", { name: "精修版本链" }).getByRole("listitem", { name: /^扩图 1（当前）$/ });
   await expect(version).toBeVisible({ timeout: 20_000 });
   await loaded(version.locator("img"));
 
@@ -44,7 +44,7 @@ test("消除：在图上涂抹后才能提交，结果进编辑记录；任务�
   await demo.open("/edit");
   const src = await recentResult(demo);
   await demo.open(`/edit?src=result:${src.id}`);
-  const submit = page.getByRole("button", { name: "消除", exact: true });
+  const submit = page.getByRole("button", { name: "开始消除", exact: true });
   await expect(submit).toBeDisabled();
 
   const canvas = page.getByLabel("涂抹要修改的区域");
@@ -56,12 +56,12 @@ test("消除：在图上涂抹后才能提交，结果进编辑记录；任务�
   await expect(submit).toBeEnabled();
   await submit.click();
 
-  const version = page.getByRole("list", { name: "编辑记录" }).getByRole("listitem", { name: /^消除/ }).first();
+  const version = page.getByRole("list", { name: "精修版本链" }).getByRole("listitem", { name: /^消除/ }).first();
   await expect(version).toBeVisible({ timeout: 20_000 });
   await loaded(version.locator("img"));
 
   await demo.open("/tasks");
-  await expect(page.getByRole("cell", { name: "图片编辑 · 消除" }).first()).toBeVisible();
+  await expect(page.getByRole("cell", { name: "图片精修 · 消除" }).first()).toBeVisible();
 });
 
 test("接口：参数错误、没涂抹、上传图只能自己用", async ({ demo }) => {

@@ -237,6 +237,7 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
         <div
           role="button"
           tabIndex={0}
+          data-dragging={dragging ? "true" : undefined}
           onClick={() => !busy && fileInputRef.current?.click()}
           onKeyDown={(e) => {
             if ((e.key === "Enter" || e.key === " ") && !busy) {
@@ -244,12 +245,12 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
               fileInputRef.current?.click();
             }
           }}
-          className={`dock-surface glass group mt-7 flex w-full max-w-[540px] cursor-pointer items-center justify-between gap-3.5 rounded-full py-2.5 pr-4 pl-3 text-left transition-all duration-200 hover:scale-[1.008] hover:border-fg/30 ${
+          className={`surface-dropzone pressable group mt-7 flex w-full max-w-[560px] cursor-pointer items-center justify-between gap-3.5 rounded-full border border-dashed border-border-strong py-2.5 pr-4 pl-3 text-left ${
             busy ? "pointer-events-none opacity-65" : ""
           }`}
         >
           <div className="flex min-w-0 items-center gap-3.5">
-            <span className="grid size-10 shrink-0 place-items-center rounded-full bg-cta-bg text-cta-fg shadow-xs transition-transform duration-200 group-hover:scale-105">
+            <span className="grid size-10 shrink-0 place-items-center rounded-full bg-cta-bg text-cta-fg shadow-xs transition-transform duration-200 ease-[var(--ease-out-soft)] group-hover:scale-105">
               {busy ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" strokeWidth={2.1} />}
             </span>
             <div className="min-w-0">
@@ -325,7 +326,7 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
                       onChange={(e) => setQuery(e.target.value)}
                       onBlur={() => !query.trim() && setSearchOpen(false)}
                       placeholder={tab === "products" ? "搜商品或 SKU…" : "搜精选资产…"}
-                      className="h-8 w-44 rounded-full border border-border-strong bg-pill pr-7 pl-3 text-xs text-fg outline-none placeholder:text-fg-3 focus:border-fg"
+                      className="surface-input h-8 w-44 rounded-full border border-border-strong bg-pill pr-7 pl-3 text-xs text-fg outline-none placeholder:text-fg-3"
                     />
                     {query && (
                       <button
@@ -359,33 +360,35 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
           </div>
         </div>
 
-        {/* 内容网格 */}
+        {/* 内容展示：最近生成/精选资产采用自然比例瀑布流，商品库 SKU 保持哑光方台 */}
         {loadingTab === tab ? (
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="skeleton aspect-square rounded-2xl" />
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="skeleton aspect-[4/5] rounded-2xl" />
             ))}
           </div>
         ) : tab === "recent" ? (
           recent.length === 0 ? (
             <EmptyHint icon={ImageIcon} title="暂无最近生成的图片" desc="拖入一张本地图片，或切到「商品库 SKU」挑选商品图开始精修。" />
           ) : (
-            <ul className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            <ul className="columns-2 gap-3.5 sm:columns-3 md:columns-4 lg:columns-5">
               {recent.map((r) => {
                 const src = `result:${r.id}`;
+                const ratio = r.width > 0 && r.height > 0 ? Math.min(1.65, Math.max(0.62, r.width / r.height)) : 1;
                 return (
-                  <li key={r.id}>
+                  <li key={r.id} className="mb-3.5 break-inside-avoid">
                     <Link
                       href={openHref(src)}
                       aria-label="进入精修"
-                      className="group studio-stage relative block aspect-square overflow-hidden rounded-2xl border border-border transition-all duration-200 hover:-translate-y-0.5 hover:border-border-strong"
+                      style={{ aspectRatio: String(ratio) }}
+                      className="surface-media group studio-stage relative block w-full overflow-hidden rounded-2xl"
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={r.url}
                         alt=""
                         loading="lazy"
-                        className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                        className="size-full object-cover transition-transform duration-300 ease-[var(--ease-out-soft)] group-hover:scale-[1.028]"
                       />
                       {renderHoverBar(src)}
                     </Link>
@@ -402,16 +405,17 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
               desc={q ? "换个品名或 SKU 关键词试试。" : "先在商品库上传商品原图后，即可在这里一键挑图精修。"}
             />
           ) : (
-            <ul className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
               {filteredProducts.map((p) => {
                 const src = `product:${p.id}:${p.cutoutUrl ? "cutout" : "original"}`;
                 return (
                   <li key={p.id}>
                     <Link href={openHref(src)} className="group block text-left">
-                      <div className="studio-stage relative aspect-square overflow-hidden rounded-2xl border border-border p-3 transition-all duration-200 group-hover:-translate-y-0.5 group-hover:border-border-strong">
+                      <div className="surface-media studio-stage relative aspect-square overflow-hidden rounded-2xl p-4">
                         <ProductThumb
                           product={p}
-                          className="size-full bg-transparent! transition-transform duration-300 group-hover:scale-[1.04]"
+                          checker={false}
+                          className="size-full transition-transform duration-300 ease-[var(--ease-out-soft)] group-hover:scale-[1.03]"
                         />
                         {renderHoverBar(src)}
                       </div>
@@ -432,25 +436,26 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
             desc={q ? "换个关键词试试。" : "在资产中心或精修台点击 ★ 标星的图片会集中出现在这里，方便快速复用。"}
           />
         ) : (
-          <ul className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          <ul className="columns-2 gap-3.5 sm:columns-3 md:columns-4 lg:columns-5">
             {filteredStarred.map((a) => {
               const src = `result:${a.id}`;
+              const ratio = a.width && a.height ? Math.min(1.65, Math.max(0.62, a.width / a.height)) : 1;
               return (
-                <li key={a.id}>
+                <li key={a.id} className="mb-3.5 break-inside-avoid">
                   <Link
                     href={openHref(src)}
-                    className="group studio-stage relative block aspect-square overflow-hidden rounded-2xl border border-border transition-all duration-200 hover:-translate-y-0.5 hover:border-border-strong"
+                    style={{ aspectRatio: String(ratio) }}
+                    className="surface-media group studio-stage relative block w-full overflow-hidden rounded-2xl"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={a.url}
                       alt=""
                       loading="lazy"
-                      className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      className="size-full object-cover transition-transform duration-300 ease-[var(--ease-out-soft)] group-hover:scale-[1.028]"
                     />
-                    <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-0.5 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-accent backdrop-blur-xs">
-                      <Star className="size-2.5 fill-current" />
-                      精选
+                    <span className="pointer-events-none absolute top-2.5 right-2.5 grid size-6 place-items-center rounded-full bg-black/58 text-[#f4c96b] backdrop-blur-xs">
+                      <Star className="size-3 fill-current" />
                     </span>
                     {renderHoverBar(src)}
                   </Link>

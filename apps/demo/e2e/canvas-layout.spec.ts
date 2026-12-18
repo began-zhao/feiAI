@@ -43,7 +43,7 @@ test("排版：改过之后缩略图改为在浏览器里渲染", async ({ demo,
 
   await demo.open(`/layouts/${layout.id}`);
   await expect(page.getByRole("textbox", { name: "排版名称" })).toHaveValue(layout.name);
-  await expect(page.getByRole("status").filter({ hasText: "已保存" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /已自动保存|已保存/ })).toBeVisible();
 });
 
 test("作品库：团队分页、搜索其他成员的图，套排版导出 SVG，表单提交直接下载", async ({ demo, page }) => {
@@ -69,7 +69,7 @@ test("作品库：团队分页、搜索其他成员的图，套排版导出 SVG�
   expect(names.some((n) => /小红书 笔记 3:4 1080x1440\/.+\.svg$/.test(n))).toBe(true);
   expect(new TextDecoder().decode(files[names.find((n) => n.endsWith(".svg"))!])).toContain("<path");
 
-  await expect(page.locator("main li").first()).toBeVisible();
+  await expect(page.locator("main [role='button']").first()).toBeVisible();
   const download = page.waitForEvent("download");
   await page.evaluate((ids) => {
     const f = document.createElement("form");

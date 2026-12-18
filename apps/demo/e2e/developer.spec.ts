@@ -3,15 +3,17 @@ import { expect, test } from "./fixtures";
 test("API 与 MCP：从账号菜单进入，新建 Token 只显示一次，可以吊销；管理员在后台也能看到", async ({ demo, page }) => {
   await demo.open("/studio");
   await page.getByRole("button", { name: "账号菜单" }).click();
-  await page.getByRole("menuitem", { name: "API 与 MCP" }).click();
-  await expect(page).toHaveURL(/\/developer$/);
-  await expect(page.getByRole("heading", { name: "API 与 MCP" })).toBeVisible();
-  await expect(page.getByText("还没有 Token")).toBeVisible();
+  await page.getByRole("link", { name: "管理与 API" }).click();
+  await expect(page).toHaveURL(/\/admin$/);
+  await page.getByRole("link", { name: "API Token" }).click();
+  await expect(page).toHaveURL(/\/admin\?tab=tokens$/);
+  await expect(page.getByRole("heading", { name: "管理与 API" })).toBeVisible();
+  await expect(page.getByText("还没有个人 Token")).toBeVisible();
 
   await page.getByRole("button", { name: "新建 Token" }).click();
   const dialog = page.getByRole("dialog", { name: "新建 Token" });
   await dialog.getByLabel("名称").fill("Claude Desktop");
-  await dialog.getByLabel("有效期").selectOption("30");
+  await dialog.getByRole("button", { name: "30 天" }).click();
   await dialog.getByRole("button", { name: "创建" }).click();
 
   const secret = page.getByRole("dialog", { name: "Token「Claude Desktop」已创建" });
@@ -27,12 +29,13 @@ test("API 与 MCP：从账号菜单进入，新建 Token 只显示一次，可�
   // 明文不会再出现
   await expect(page.getByText(token)).toHaveCount(0);
 
-  await demo.open("/admin?tab=tokens");
+  // 切换到「全团队」视图，管理员也能看到该 Token
+  await page.getByRole("button", { name: /全团队/ }).click();
   await expect(page.getByRole("row", { name: /Claude Desktop/ })).toContainText("有效");
 
-  await demo.open("/developer");
-  page.once("dialog", (d) => d.accept());
+  // 切回个人或直接吊销（使用 V3 统一确认弹窗）
   await page.getByRole("row", { name: /Claude Desktop/ }).getByRole("button", { name: "吊销" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认吊销" }).click();
   await expect(page.getByRole("row", { name: /Claude Desktop/ })).toContainText("已吊销");
   await expect(page.getByRole("row", { name: /Claude Desktop/ }).getByRole("button", { name: "吊销" })).toHaveCount(0);
 });

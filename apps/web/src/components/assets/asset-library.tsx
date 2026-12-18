@@ -487,14 +487,11 @@ export function AssetLibrary({
             }
           }}
           aria-label={`${a.sku ?? "未关联商品"} ${assetTitle(a)}`}
+          data-selected={on ? "true" : undefined}
           style={isMasonry ? { aspectRatio: cardAspectRatio(a) } : undefined}
-          className={`relative w-full cursor-pointer overflow-hidden rounded-2xl transition-all duration-200 ${
+          className={`surface-media relative w-full cursor-pointer overflow-hidden rounded-2xl ${
             isMasonry ? "" : "aspect-square"
-          } ${isWhiteBg ? "studio-stage" : "bg-surface"} ${
-            on
-              ? "ring-[1.5px] ring-cta-bg"
-              : "ring-1 ring-border/75 hover:ring-border-strong"
-          }`}
+          } ${isWhiteBg ? "studio-stage" : "bg-surface"}`}
         >
           {a.type === "video" ? (
             <VideoTile
@@ -503,7 +500,7 @@ export function AssetLibrary({
               durationMs={a.durationMs}
               label=""
               fit="cover"
-              className={`size-full transition-transform duration-300 ${on ? "scale-[0.95]" : "group-hover:scale-[1.03]"}`}
+              className={`size-full transition-transform duration-300 ease-[var(--ease-out-soft)] ${on ? "scale-[0.95]" : "group-hover:scale-[1.028]"}`}
             />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files
@@ -511,9 +508,9 @@ export function AssetLibrary({
               src={a.url}
               alt=""
               loading="lazy"
-              className={`size-full transition-transform duration-300 ${
+              className={`size-full transition-transform duration-300 ease-[var(--ease-out-soft)] ${
                 isWhiteBg ? "object-contain p-3.5" : "object-cover"
-              } ${on ? "scale-[0.95]" : "group-hover:scale-[1.03]"}`}
+              } ${on ? "scale-[0.95]" : "group-hover:scale-[1.028]"}`}
             />
           )}
 
@@ -650,7 +647,7 @@ export function AssetLibrary({
                     }}
                     placeholder={tab === "canvases" ? "搜索画布名称…" : "搜 SKU 或品名，回车…"}
                     aria-label={tab === "canvases" ? "搜索画布名称" : "搜索 SKU 或商品名"}
-                    className="h-8 w-44 rounded-full border border-border-strong bg-pill pr-7 pl-3 text-xs text-fg outline-none transition-all placeholder:text-fg-3 focus:border-fg sm:w-52"
+                    className="surface-input h-8 w-44 rounded-full border border-border-strong bg-pill pr-7 pl-3 text-xs text-fg outline-none placeholder:text-fg-3 sm:w-52"
                   />
                   {search && (
                     <button
@@ -930,7 +927,7 @@ export function AssetLibrary({
                   return (
                     <div
                       key={w.id}
-                      className="flex flex-col rounded-2xl border border-border bg-card p-4 transition-all duration-150 hover:-translate-y-0.5 hover:border-border-strong"
+                      className="surface-card flex flex-col rounded-2xl border border-border bg-card p-4"
                     >
                       <div className="dot-grid mb-3.5 flex h-16 items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-3 text-[11px] text-fg-2">
                         <span className="inline-flex h-6 items-center gap-1 rounded-lg border border-border bg-elevated px-2">
@@ -1050,7 +1047,7 @@ export function AssetLibrary({
                       router.push(`/canvas/${c.id}`);
                     }
                   }}
-                  className="group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-border bg-card transition-all duration-200 hover:-translate-y-0.5 hover:border-border-strong"
+                  className="surface-card group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-border bg-card"
                 >
                   <div className="dot-grid relative flex aspect-[16/10] items-center justify-center overflow-hidden bg-canvas p-5">
                     <div className="flex items-center gap-2.5 transition-transform duration-300 group-hover:scale-105">

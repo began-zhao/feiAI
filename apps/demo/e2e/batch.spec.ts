@@ -7,14 +7,14 @@ test("批量生产：界面上新建，全部完成后挑图、打包下载、�
   const items = page.locator("main ul li button").filter({ hasText: "DEMO-" }).filter({ hasNotText: "待拍摄" });
   await items.nth(0).click();
   await items.nth(1).click();
-  const submit = page.getByRole("button", { name: /开始生成/ });
+  const submit = page.getByRole("button", { name: /启动批量矩阵|启动工作流批量/ });
   if (!(await submit.isEnabled())) await page.getByText("北欧暖木").first().click();
   await submit.click();
   await page.waitForURL(/\/batch\/[0-9a-f-]{36}$/);
   const batchId = page.url().split("/").pop()!;
 
   await expect(page.getByText(/完成 (\d+)\/\1/)).toBeVisible({ timeout: 45_000 });
-  await page.getByRole("button", { name: "每格自动选第一张" }).click();
+  await page.getByRole("button", { name: /每格自动精选第 1/ }).click();
 
   const zip = await demo.fetchBytes(`/api/batches/${batchId}/download?presets=original,taobao-1x1&fit=contain`);
   expect(zip.status).toBe(200);

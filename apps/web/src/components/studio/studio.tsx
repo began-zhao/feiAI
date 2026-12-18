@@ -920,7 +920,7 @@ export function Studio(props: {
   );
 
   return (
-    <div
+    <main
       className="relative flex min-w-0 flex-1 flex-col overflow-x-clip px-4 pt-3 pb-28 md:px-10"
       onPointerMove={(e) => {
         const amb = ambientRef.current;
@@ -1294,7 +1294,7 @@ export function Studio(props: {
                                 onChange={(e) => setSkuSearch(e.target.value)}
                                 type="search"
                                 placeholder="搜索商品库 SKU 或名称..."
-                                className="h-8 w-full rounded-xl border border-border-strong bg-card px-2.5 text-xs text-fg outline-none placeholder:text-fg-3 focus:border-fg"
+                                className="surface-input h-8 w-full rounded-xl border border-border-strong bg-card px-2.5 text-xs text-fg outline-none placeholder:text-fg-3"
                               />
                               <div className="thin-scroll max-h-48 space-y-0.5 overflow-y-auto">
                                 {filteredProducts.length === 0 ? (
@@ -2035,7 +2035,7 @@ export function Studio(props: {
                                 : "请先选择视频首帧"
                             : "请输入画面描述或选择模板"
                       }
-                      className="inline-flex size-9 items-center justify-center rounded-full bg-cta-bg text-cta-fg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+                      className="pressable inline-flex size-9 items-center justify-center rounded-full bg-cta-bg text-cta-fg hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-35"
                     >
                       {submitting ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" strokeWidth={2.2} />}
                     </button>
@@ -2051,7 +2051,7 @@ export function Studio(props: {
                       key={tpl.id}
                       type="button"
                       onClick={() => applyQuickTemplate(tpl)}
-                      className="h-7 shrink-0 rounded-full border border-border bg-pill px-3 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
+                      className="pressable h-7 shrink-0 rounded-full border border-border bg-pill px-3 text-xs text-fg-2 hover:border-border-strong hover:bg-hover hover:text-fg"
                     >
                       / {tpl.name}
                     </button>
@@ -2072,9 +2072,9 @@ export function Studio(props: {
                     type="button"
                     disabled={launchingCanvas !== null}
                     onClick={() => void launchNewCanvas("blank")}
-                    className="group flex h-36 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-border-strong bg-pill transition-colors hover:bg-hover disabled:opacity-60"
+                    className="surface-dropzone pressable group flex h-36 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border-strong disabled:opacity-60"
                   >
-                    <span className="grid size-9 place-items-center rounded-full bg-cta-bg text-cta-fg transition-transform group-hover:scale-110">
+                    <span className="grid size-9 place-items-center rounded-full bg-cta-bg text-cta-fg transition-transform duration-200 group-hover:scale-105">
                       {launchingCanvas === "blank" ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" strokeWidth={2.2} />}
                     </span>
                     <span className="text-xs font-semibold text-fg">
@@ -2086,7 +2086,7 @@ export function Studio(props: {
                     <Link
                       key={c.id}
                       href={`/canvas/${c.id}`}
-                      className="flex h-36 flex-col justify-between rounded-2xl border border-border bg-card p-3.5 text-left transition-transform hover:-translate-y-0.5 hover:border-border-strong"
+                      className="surface-card pressable flex h-36 flex-col justify-between rounded-2xl border border-border bg-card p-3.5 text-left"
                     >
                       <div className="flex w-full items-center justify-between text-xs">
                         <span className="rounded-md bg-pill-active px-2 py-0.5 font-medium text-fg">已有画布</span>
@@ -2105,7 +2105,7 @@ export function Studio(props: {
                       type="button"
                       disabled={launchingCanvas !== null}
                       onClick={() => void openWorkflowInCanvas(w)}
-                      className="flex h-36 flex-col justify-between rounded-2xl border border-border bg-card p-3.5 text-left transition-transform hover:-translate-y-0.5 hover:border-border-strong disabled:opacity-60"
+                      className="surface-card pressable flex h-36 flex-col justify-between rounded-2xl border border-border bg-card p-3.5 text-left disabled:opacity-60"
                     >
                       <div className="flex w-full items-center justify-between text-xs">
                         <span className="rounded-md bg-pill px-2 py-0.5 font-medium text-fg-2">团队工作流</span>
@@ -2125,7 +2125,7 @@ export function Studio(props: {
                   {hasRoomForAll && (
                     <Link
                       href="/assets?tab=canvases"
-                      className="flex h-36 flex-col justify-between rounded-2xl border border-border bg-card/70 p-3.5 text-left transition-transform hover:-translate-y-0.5 hover:border-border-strong"
+                      className="surface-card pressable flex h-36 flex-col justify-between rounded-2xl border border-border bg-card/70 p-3.5 text-left"
                     >
                       <div className="flex w-full items-center justify-between text-xs">
                         <span className="rounded-md bg-pill px-2 py-0.5 font-medium text-fg-2">画布管理</span>
@@ -2143,85 +2143,62 @@ export function Studio(props: {
           )}
         </section>
 
-        {/* ==================== 全宽常用电商工具栏 ==================== */}
-        <section className="space-y-2.5">
-          <h2 className="text-xs font-semibold text-fg-2">常用工具</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-            <Link
-              href="/batch"
-              className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3.5 transition-transform hover:-translate-y-0.5 hover:bg-hover"
-            >
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-pill text-fg">
-                <Layers className="size-4" strokeWidth={1.75} />
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-fg">SKU 批量矩阵</div>
-                <div className="mt-0.5 truncate text-[11px] text-fg-3">单次规划 400 张</div>
-              </div>
-            </Link>
-            <Link
-              href="/edit"
-              className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3.5 transition-transform hover:-translate-y-0.5 hover:bg-hover"
-            >
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-pill text-fg">
-                <Wand2 className="size-4" strokeWidth={1.75} />
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-fg">智能精修</div>
-                <div className="mt-0.5 truncate text-[11px] text-fg-3">消除 / 重绘 / 4×超清</div>
-              </div>
-            </Link>
-            <button
-              type="button"
-              onClick={() => {
-                setHeroMode("gen");
-                switchMediaMode("video");
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-              className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3.5 text-left transition-transform hover:-translate-y-0.5 hover:bg-hover"
-            >
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-pill text-fg">
-                <Film className="size-4" strokeWidth={1.75} />
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-fg">图生主图视频</div>
-                <div className="mt-0.5 truncate text-[11px] text-fg-3">5s / 10s 首尾帧动效</div>
-              </div>
-            </button>
-            <Link
-              href="/products"
-              className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3.5 transition-transform hover:-translate-y-0.5 hover:bg-hover"
-            >
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-pill text-fg">
-                <Scissors className="size-4" strokeWidth={1.75} />
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-fg">本地自动抠图</div>
-                <div className="mt-0.5 truncate text-[11px] text-success">免消耗点数</div>
-              </div>
-            </Link>
-            <button
-              type="button"
-              onClick={() => {
-                setHeroMode("canvas");
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-              className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3.5 text-left transition-transform hover:-translate-y-0.5 hover:bg-hover"
-            >
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-pill text-fg">
-                <Workflow className="size-4" strokeWidth={1.75} />
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-fg">节点画布编排</div>
-                <div className="mt-0.5 truncate text-[11px] text-fg-3">直达画布与工作流</div>
-              </div>
-            </button>
-          </div>
+        {/* ==================== 轻量单行快捷入口条（替代 5 大框卡，让案例瀑布流进入首屏） ==================== */}
+        <section aria-label="快捷入口" className="no-scrollbar flex items-center justify-center gap-2 overflow-x-auto py-0.5 whitespace-nowrap">
+          <Link
+            href="/batch"
+            className="surface-card pressable inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs text-fg"
+          >
+            <Layers className="size-3.5 text-fg-2" strokeWidth={1.75} />
+            <span className="font-medium">SKU 批量矩阵</span>
+            <span className="text-[11px] text-fg-3">400 张/批</span>
+          </Link>
+          <Link
+            href="/edit"
+            className="surface-card pressable inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs text-fg"
+          >
+            <Wand2 className="size-3.5 text-fg-2" strokeWidth={1.75} />
+            <span className="font-medium">智能精修</span>
+            <span className="text-[11px] text-fg-3">消除 / 4×超清</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              setHeroMode("gen");
+              switchMediaMode("video");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            className="surface-card pressable inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs text-fg"
+          >
+            <Film className="size-3.5 text-fg-2" strokeWidth={1.75} />
+            <span className="font-medium">图生主图视频</span>
+            <span className="text-[11px] text-fg-3">5s / 10s</span>
+          </button>
+          <Link
+            href="/products"
+            className="surface-card pressable inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs text-fg"
+          >
+            <Scissors className="size-3.5 text-fg-2" strokeWidth={1.75} />
+            <span className="font-medium">本地自动抠图</span>
+            <span className="text-[11px] text-success-text">免点数</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              setHeroMode("canvas");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            className="surface-card pressable inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs text-fg"
+          >
+            <Workflow className="size-3.5 text-fg-2" strokeWidth={1.75} />
+            <span className="font-medium">节点画布</span>
+            <span className="text-[11px] text-fg-3">工作流编排</span>
+          </button>
         </section>
 
-        {/* ==================== 全宽团队精选案例瀑布墙（零噪点静止态 + 悬停换商品复刻） ==================== */}
-        <section className="space-y-4 pt-2">
-          <div className="sticky top-12 z-20 -mx-2 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-bg/92 px-2 py-2.5 backdrop-blur-md">
+        {/* ==================== 全宽团队精选案例 · 自然比例全出血瀑布流 ==================== */}
+        <section className="space-y-4">
+          <div className="sticky top-12 z-20 -mx-2 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-bg/88 px-2 py-2.5 backdrop-blur-md">
             <div className="thin-scroll flex items-center gap-2 overflow-x-auto whitespace-nowrap">
               <h2 className="mr-2 text-sm font-semibold text-fg">团队精选案例</h2>
               <div className="flex items-center gap-1">
@@ -2237,7 +2214,7 @@ export function Studio(props: {
                     key={tabId}
                     type="button"
                     onClick={() => setShowcaseTab(tabId)}
-                    className={`h-7 rounded-full px-3 text-xs font-medium transition-colors ${
+                    className={`pressable h-7 rounded-full px-3 text-xs font-medium ${
                       showcaseTab === tabId ? "bg-pill-active text-fg" : "bg-pill text-fg-2 hover:bg-hover hover:text-fg"
                     }`}
                   >
@@ -2254,7 +2231,7 @@ export function Studio(props: {
                 onChange={(e) => setShowcaseSearch(e.target.value)}
                 type="text"
                 placeholder="搜索案例/风格..."
-                className="h-7 w-40 rounded-full border border-border bg-card pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3 focus:border-border-strong sm:w-52"
+                className="surface-input h-7 w-40 rounded-full border border-border bg-card pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3 sm:w-52"
               />
             </label>
           </div>
@@ -2264,48 +2241,73 @@ export function Studio(props: {
               没有匹配的精选案例
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {filteredCases.map((c) => (
-                <article
-                  key={c.id}
-                  onClick={() => openCaseModal(c)}
-                  className="group relative cursor-pointer overflow-hidden rounded-2xl border border-border bg-card transition-all duration-200 hover:-translate-y-0.5 hover:border-border-strong"
-                >
-                  <div className="relative aspect-[4/3] overflow-hidden bg-surface">
-                    {c.imageUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={c.imageUrl} alt={c.title} loading="lazy" className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
-                    ) : c.template ? (
-                      <TemplateSwatch template={c.template} className="size-full" />
-                    ) : (
-                      <div className="grid size-full place-items-center bg-pill text-fg-3">
-                        <Sparkles className="size-6 opacity-50" />
+            <div className="columns-2 gap-4 sm:columns-3 lg:columns-4 xl:columns-5">
+              {filteredCases.map((c) => {
+                const ratioAspect: Record<Ratio, string> = {
+                  "9:16": "9 / 14",
+                  "3:4": "3 / 4",
+                  "16:9": "16 / 10",
+                  "1:1": "1 / 1",
+                };
+                return (
+                  <article
+                    key={c.id}
+                    onClick={() => openCaseModal(c)}
+                    className="surface-media group relative mb-4 break-inside-avoid cursor-pointer overflow-hidden rounded-2xl bg-card"
+                  >
+                    <div className="relative w-full overflow-hidden bg-surface" style={{ aspectRatio: ratioAspect[c.ratio] }}>
+                      {c.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={c.imageUrl}
+                          alt={c.title}
+                          loading="lazy"
+                          className="size-full object-cover transition-transform duration-300 ease-[var(--ease-out-soft)] group-hover:scale-[1.028]"
+                        />
+                      ) : c.template ? (
+                        <TemplateSwatch template={c.template} className="size-full transition-transform duration-300 ease-[var(--ease-out-soft)] group-hover:scale-[1.028]" />
+                      ) : (
+                        <div className="grid size-full place-items-center bg-pill text-fg-3">
+                          <Sparkles className="size-6 opacity-50" />
+                        </div>
+                      )}
+
+                      {/* 静止态仅视频/工作流保留极轻角标；普通图零噪点 */}
+                      {(c.kind === "video" || c.kind === "workflow") && (
+                        <span className="pointer-events-none absolute top-2.5 right-2.5 inline-flex h-5.5 items-center gap-1 rounded-full bg-black/62 px-2 text-[10.5px] font-medium text-white/95 backdrop-blur-xs transition-opacity duration-200 group-hover:opacity-0">
+                          {c.kind === "video" ? "▶ 视频" : "工作流"}
+                        </span>
+                      )}
+
+                      {/* 悬浮态：左上轻标签 + 底部渐变渐显标题、比例与纯白复刻胶囊 */}
+                      <div className="pointer-events-none absolute top-2.5 left-2.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                        <span className="inline-flex h-5.5 items-center rounded-full bg-black/68 px-2.5 text-[10.5px] font-medium text-white backdrop-blur-xs">
+                          {c.badge}
+                        </span>
                       </div>
-                    )}
-                    <div className="absolute top-2.5 left-2.5 opacity-0 transition-opacity group-hover:opacity-100">
-                      <span className="rounded-full bg-black/72 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur">
-                        {c.badge}
-                      </span>
+                      <div
+                        className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 px-3.5 pt-12 pb-3 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                        style={{ background: "linear-gradient(to top, rgba(6,7,10,0.88) 0%, rgba(6,7,10,0.45) 60%, transparent 100%)" }}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-white">{c.title}</div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-white/70">
+                            <span className="truncate">{c.author}</span>
+                            <span>·</span>
+                            <span className="shrink-0 tabular-nums">{c.ratio}</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[10.5px] text-white/65">{c.model}</span>
+                          <span className="shrink-0 rounded-full bg-[#f5f6f8] px-2.5 py-1 text-[11px] font-semibold text-[#0b0c0e] shadow-xs">
+                            {c.kind === "workflow" ? "查看工作流" : "换商品复刻"}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div
-                      className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-3 opacity-0 transition-opacity group-hover:opacity-100"
-                      style={{ background: "linear-gradient(to top, rgba(0,0,0,0.82), transparent)" }}
-                    >
-                      <span className="truncate text-[11px] text-white/90">{c.model}</span>
-                      <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0b0c0e]">
-                        {c.kind === "workflow" ? "查看工作流" : "换商品复刻"}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="px-3 py-2.5">
-                    <div className="truncate text-xs font-semibold text-fg">{c.title}</div>
-                    <div className="mt-0.5 flex items-center justify-between text-[11px] text-fg-3">
-                      <span className="truncate">{c.author}</span>
-                      <span className="shrink-0 tabular-nums">{c.ratio}</span>
-                    </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>
@@ -2324,7 +2326,7 @@ export function Studio(props: {
             <button
               type="button"
               onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-              className="inline-flex h-7 items-center gap-1 rounded-full bg-cta-bg px-3 font-semibold text-cta-fg transition-opacity hover:opacity-90"
+              className="pressable inline-flex h-7 items-center gap-1 rounded-full bg-cta-bg px-3 font-semibold text-cta-fg hover:brightness-95"
             >
               回到创作浮岛 ↑
             </button>
@@ -2417,6 +2419,6 @@ export function Studio(props: {
           </div>
         )}
       </Dialog>
-    </div>
+    </main>
   );
 }

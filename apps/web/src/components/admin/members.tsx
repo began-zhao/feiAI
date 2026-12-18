@@ -108,7 +108,7 @@ export function Members({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜姓名或邮箱…"
-              className="h-8 w-44 rounded-full border border-border-strong bg-pill pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3 focus:border-fg sm:w-52"
+              className="surface-input h-8 w-44 rounded-full border border-border-strong bg-pill pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3 sm:w-52"
             />
           </label>
           {!hideAddButton && (
@@ -363,8 +363,9 @@ function AddMemberDrawer({
         <Field label="姓名">
           <input name="name" required maxLength={40} className={inputCls} autoFocus />
         </Field>
-        <Field label="角色权限">
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-pill p-1 text-xs">
+        <div role="group" aria-label="角色权限" className="block text-xs font-medium text-fg-2">
+          <div>角色权限</div>
+          <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-xl border border-border bg-pill p-1 text-xs">
             {(
               [
                 ["member", "普通成员"],
@@ -383,7 +384,7 @@ function AddMemberDrawer({
               </button>
             ))}
           </div>
-        </Field>
+        </div>
         <Field label="登录邮箱">
           <input name="email" type="email" required maxLength={200} className={inputCls} />
         </Field>

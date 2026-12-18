@@ -106,6 +106,7 @@ function DemoBar() {
     setBusy(true);
     await fetch("/api/__demo/reset", { method: "POST" });
     setBusy(false);
+    window.dispatchEvent(new Event("feiai:history-refresh"));
     refresh();
   }
   return (

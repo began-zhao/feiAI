@@ -4,13 +4,13 @@ import * as RadixDialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
 export const inputCls =
-  "h-9 w-full rounded-xl border border-border-strong bg-card px-3 text-[13px] text-fg outline-none transition-colors placeholder:text-fg-3 focus:border-fg";
+  "surface-input h-9 w-full rounded-xl border border-border-strong bg-card px-3 text-[13px] text-fg outline-none placeholder:text-fg-3";
 export const btnPrimary =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-cta-bg px-4 text-[13px] font-semibold text-cta-fg transition-opacity duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45";
+  "pressable inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-cta-bg px-4 text-[13px] font-semibold text-cta-fg hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-45";
 export const btnSecondary =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-border-strong px-4 text-[13px] font-medium text-fg-btn transition-colors duration-150 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45";
+  "pressable inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-border-strong px-4 text-[13px] font-medium text-fg-btn hover:border-fg-3/50 hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-45";
 export const btnSmall =
-  "inline-flex h-7 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-fg-btn transition-colors duration-150 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45";
+  "pressable inline-flex h-7 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-fg-btn hover:border-border-strong hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-45";
 
 /** 基于 Radix Dialog 的统一受控弹窗：自适应深浅色遮罩、Esc/点击外部关闭、85dvh 防裁切滚动。 */
 export function Dialog({

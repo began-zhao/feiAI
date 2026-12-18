@@ -202,7 +202,7 @@ export function NewBatchForm(props: {
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索 SKU、名称…"
               aria-label="搜索商品"
-              className="h-8 w-full rounded-full border border-border-strong bg-pill pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3 focus:border-fg"
+              className="surface-input h-8 w-full rounded-full border border-border-strong bg-pill pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3"
             />
           </label>
 

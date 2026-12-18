@@ -1,30 +1,31 @@
 import { strToU8, zipSync } from "fflate";
 import { expect, pngBytes, test } from "./fixtures";
 
-const card = (page: import("@playwright/test").Page, sku: string) => page.getByRole("button", { name: new RegExp(`^编辑 ${sku} `) });
+const card = (page: import("@playwright/test").Page, sku: string) => page.getByRole("button", { name: new RegExp(`^查看并编辑 ${sku} `) });
 
 test("商品库：搜索筛选、编辑、归档后从选择器里消失、恢复", async ({ demo, page }) => {
   await demo.open("/products");
   await expect(page.getByRole("heading", { name: "商品库" })).toBeVisible();
-  await expect(page.getByRole("radio", { name: /已归档 1/ })).toBeVisible();
-  await expect(page.getByRole("radio", { name: /缺商品图 1/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /已归档\s*1/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /缺商品图\s*1/ })).toBeVisible();
 
   // 搜索
-  await page.getByRole("searchbox", { name: "搜索商品" }).or(page.getByLabel("搜索商品")).fill("马克杯");
+  await page.getByRole("button", { name: "搜索商品" }).click();
+  await page.getByLabel("搜索商品").fill("马克杯");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/q=/);
   await expect(card(page, "DEMO-3001")).toBeVisible();
   await expect(page.locator("main ul > li")).toHaveCount(1);
-  await page.getByRole("button", { name: "清除筛选" }).click();
+  await page.getByRole("button", { name: "重置" }).click();
   await expect(page.locator("main ul > li")).toHaveCount(6);
 
   // 编辑名称和卖点
   await card(page, "DEMO-3001").click();
-  const dialog = page.getByRole("dialog", { name: "编辑商品 · DEMO-3001" });
+  const dialog = page.getByRole("dialog");
   await dialog.getByLabel("商品名称").fill("陶瓷马克杯 · 新名字");
   await dialog.getByLabel(/卖点/).fill("哑光釉面，可进洗碗机");
-  await dialog.getByRole("button", { name: "保存" }).click();
-  await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "保存更改" }).click();
+  await expect(dialog.getByRole("button", { name: "保存更改" })).toBeDisabled();
   await dialog.getByRole("button", { name: "关闭", exact: true }).first().click();
   await expect(card(page, "DEMO-3001")).toContainText("陶瓷马克杯 · 新名字");
   await expect(card(page, "DEMO-3001")).toContainText("哑光釉面 · 可进洗碗机");
@@ -32,14 +33,15 @@ test("商品库：搜索筛选、编辑、归档后从选择器里消失、恢�
   // 归档：列表和工作台的商品选择里都没有了
   await card(page, "DEMO-3001").click();
   await dialog.getByRole("button", { name: "归档" }).click();
+  await page.getByRole("dialog", { name: /归档商品/ }).getByRole("button", { name: "确认归档" }).click();
   await expect(dialog).toBeHidden();
   await expect(card(page, "DEMO-3001")).toHaveCount(0);
-  await expect(page.getByRole("radio", { name: /已归档 2/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /已归档\s*2/ })).toBeVisible();
   const studio = await demo.pageData("studio");
   expect(studio.products.some((p: any) => p.sku === "DEMO-3001")).toBe(false);
 
   // 已归档里恢复
-  await page.getByRole("radio", { name: /已归档/ }).click();
+  await page.getByRole("button", { name: /已归档/ }).click();
   await expect(card(page, "DEMO-3001")).toContainText("已归档");
   await card(page, "DEMO-3001").click();
   await page.getByRole("dialog").getByRole("button", { name: "恢复商品" }).click();
@@ -54,26 +56,26 @@ test("商品库：搜索筛选、编辑、归档后从选择器里消失、恢�
 test("商品图：换原图、手动上传透明图（要有透明通道）、改用原图", async ({ demo, page }) => {
   await demo.open("/products");
   await card(page, "DEMO-5001").click();
-  const dialog = page.getByRole("dialog", { name: "编辑商品 · DEMO-5001" });
-  await expect(dialog.getByText("还没有商品图")).toBeVisible();
-  await expect(dialog.getByText("自动抠图未开启，可以手动上传透明图")).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("还没有上传商品图")).toBeVisible();
+  await expect(dialog.getByText(/手动上传透明图/)).toBeVisible();
 
   await dialog.locator("label", { hasText: "上传原图" }).locator("input").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: pngBytes(80, 80) });
-  await expect(dialog.getByRole("img", { name: "原图" })).toBeVisible();
+  await expect(dialog.getByRole("img", { name: "商品原图" })).toBeVisible();
 
   // 不透明的图不能当透明图
   await dialog.locator("label", { hasText: "上传透明图" }).locator("input").setInputFiles({ name: "b.png", mimeType: "image/png", buffer: pngBytes(80, 80) });
   await expect(dialog.getByRole("alert")).toContainText("透明图要有透明通道");
 
   await dialog.locator("label", { hasText: "上传透明图" }).locator("input").setInputFiles({ name: "c.png", mimeType: "image/png", buffer: pngBytes(80, 80, { transparent: true }) });
-  await expect(dialog.getByRole("img", { name: "透明图" })).toBeVisible();
-  await expect(dialog.getByText("透明图是手动上传的")).toBeVisible();
+  await expect(dialog.getByRole("img", { name: "透明底图" })).toBeVisible();
+  await expect(dialog.getByText(/手动上传的透明底图/)).toBeVisible();
   await dialog.getByRole("button", { name: "关闭", exact: true }).first().click();
-  await expect(card(page, "DEMO-5001")).toContainText("透明图");
 
   await card(page, "DEMO-5001").click();
+  await expect(dialog.getByRole("img", { name: "透明底图" })).toBeVisible();
   await dialog.getByRole("button", { name: "改用原图" }).click();
-  await expect(dialog.getByRole("img", { name: "原图" })).toBeVisible();
+  await expect(dialog.getByRole("img", { name: "商品原图" })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "改用原图" })).toHaveCount(0);
 });
 
@@ -137,21 +139,21 @@ test("只传图片：按文件名给已有商品补图", async ({ demo, page }) 
   await dialog.getByRole("button", { name: "导入 1 个商品" }).click();
   await expect(dialog.getByRole("status")).toContainText("更新 1 个");
   await dialog.getByRole("button", { name: "完成" }).click();
-  await expect(page.getByRole("radio", { name: /缺商品图 0/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /缺商品图/ })).toHaveCount(0);
 });
 
 test("模板：新建、编辑、复制、调整顺序、上传封面、归档", async ({ demo, page }) => {
   await demo.open("/templates");
-  await expect(page.getByRole("heading", { name: "模板" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /风格模板/ })).toBeVisible();
   // 成员自己建的模板显示作者
-  await expect(page.getByText("周舟（演示） 创建")).toBeVisible();
+  await expect(page.getByText(/周舟（演示）/)).toBeVisible();
 
-  await page.getByRole("button", { name: "新建模板" }).click();
-  let dialog = page.getByRole("dialog", { name: "新建模板" });
+  await page.getByRole("button", { name: "新建风格模板" }).click();
+  let dialog = page.getByRole("dialog", { name: "新建风格模板" });
   await dialog.getByLabel("名称").fill("测试场景");
   await dialog.getByLabel(/提示词/).fill("木质餐桌，午后暖光，背景虚化");
   await dialog.locator("label", { hasText: "上传封面" }).locator("input").setInputFiles({ name: "cover.png", mimeType: "image/png", buffer: pngBytes(90, 120) });
-  await dialog.getByRole("button", { name: "保存" }).click();
+  await dialog.getByRole("button", { name: /保存/ }).click();
   await expect(dialog).toBeHidden();
   const item = page.locator("main ul > li", { hasText: "测试场景" }).first();
   await expect(item.locator("img")).toHaveCount(1);
@@ -160,24 +162,31 @@ test("模板：新建、编辑、复制、调整顺序、上传封面、归档",
   expect((await names()).at(-1)).toBe("测试场景");
 
   // 编辑
-  await item.getByRole("button", { name: "编辑" }).click();
-  dialog = page.getByRole("dialog", { name: "编辑模板 · 测试场景" });
+  await item.hover();
+  await item.getByRole("button", { name: "编辑 测试场景" }).click();
+  dialog = page.getByRole("dialog", { name: "编辑风格模板 · 测试场景" });
   await dialog.getByLabel("名称").fill("测试场景 2");
-  await dialog.getByRole("button", { name: "保存" }).click();
-  await expect(page.locator("main ul > li", { hasText: "测试场景 2" })).toHaveCount(1);
+  await dialog.getByRole("button", { name: /保存/ }).click();
+  const item2 = page.locator("main ul > li", { hasText: "测试场景 2" });
+  await expect(item2).toHaveCount(1);
 
   // 调整顺序（管理员）
+  await item2.hover();
   await page.getByRole("button", { name: "测试场景 2 前移" }).click();
   await expect.poll(async () => (await names()).at(-2)).toBe("测试场景 2");
 
   // 复制
+  await item2.hover();
   await page.getByRole("button", { name: "复制 测试场景 2" }).click();
-  await expect(page.locator("main ul > li", { hasText: "测试场景 2 副本" })).toHaveCount(1);
+  const copy = page.locator("main ul > li", { hasText: "测试场景 2 副本" });
+  await expect(copy).toHaveCount(1);
 
   // 归档：工作台里不再出现
-  await page.locator("main ul > li", { hasText: "测试场景 2 副本" }).getByRole("button", { name: "归档" }).click();
-  await expect(page.locator("main ul > li", { hasText: "测试场景 2 副本" })).toHaveCount(0);
+  await copy.hover();
+  await copy.getByRole("button", { name: "归档 测试场景 2 副本" }).click();
+  await page.getByRole("dialog", { name: /归档风格模板/ }).getByRole("button", { name: "确认归档" }).click();
+  await expect(copy).toHaveCount(0);
   expect(await names()).not.toContain("测试场景 2 副本");
-  await page.getByLabel(/显示已归档/).check();
-  await expect(page.locator("main ul > li", { hasText: "测试场景 2 副本" })).toContainText("已归档");
+  await page.getByRole("button", { name: /已归档 \(1\)/ }).click();
+  await expect(copy).toContainText("已归档");
 });

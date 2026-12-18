@@ -76,7 +76,7 @@ function NavLink({
       aria-label={item.label}
       aria-current={active ? "page" : undefined}
       title={collapsed ? item.label : undefined}
-      className={`flex h-9 items-center gap-2.5 rounded-xl text-[13px] font-medium transition-colors duration-150 ${
+      className={`pressable flex h-9 items-center gap-2.5 rounded-xl text-[13px] font-medium ${
         collapsed ? "justify-center px-0" : "px-2.5"
       } ${active ? "bg-pill-active text-fg" : "text-fg-2 hover:bg-hover hover:text-fg"}`}
     >
@@ -235,6 +235,9 @@ export function Rail({
 
   useEffect(() => {
     void loadRecent();
+    const onRefresh = () => void loadRecent();
+    window.addEventListener("feiai:history-refresh", onRefresh);
+    return () => window.removeEventListener("feiai:history-refresh", onRefresh);
   }, [loadRecent, pathname]);
 
   async function quickCreateCanvas() {

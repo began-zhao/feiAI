@@ -226,8 +226,9 @@ function CreateTokenDialog({ open, onClose, onCreated }: { open: boolean; onClos
         <Field label="名称" hint="写上用在哪里，方便以后辨认，如「Claude Desktop」「商品同步脚本」">
           <input name="name" required maxLength={40} autoFocus autoComplete="off" className={inputCls} placeholder="Claude Desktop" />
         </Field>
-        <Field label="有效期">
-          <div className="grid grid-cols-4 gap-1.5 text-xs">
+        <div role="group" aria-label="有效期" className="block text-xs font-medium text-fg-2">
+          <div>有效期</div>
+          <div className="mt-1.5 grid grid-cols-4 gap-1.5 text-xs">
             {EXPIRY.map((o) => {
               const active = expires === o.value;
               return (
@@ -246,7 +247,7 @@ function CreateTokenDialog({ open, onClose, onCreated }: { open: boolean; onClos
               );
             })}
           </div>
-        </Field>
+        </div>
         <ErrorNote>{error}</ErrorNote>
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" onClick={onClose} className={btnSecondary}>

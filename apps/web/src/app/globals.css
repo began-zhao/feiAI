@@ -1,5 +1,24 @@
 @import "tailwindcss";
 
+/* 本地离线自托管英数 UI 字体（Inter Variable）与等宽字体（JetBrains Mono Variable），内网离线零依赖 */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter-latin-var.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin-var.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 /*
  * feiAI Obsidian Neutral (Dark) × Warm Paper (Light) 设计令牌。
  * 界面采用低饱和黑曜石/暖白纸灰阶，主操作按钮使用纯白/纯黑高对比；
@@ -48,6 +67,10 @@
   --skeleton-b: #222630;
   --checker-a: #1b1e25;
   --checker-b: #232730;
+  --ring-focus: rgba(243, 244, 246, 0.14);
+  --card-highlight: rgba(255, 255, 255, 0.055);
+  --card-hover-shadow: 0 12px 30px rgb(0 0 0 / 0.36);
+  --media-hover-ring: rgba(255, 255, 255, 0.22);
 }
 
 [data-theme="light"] {
@@ -92,6 +115,10 @@
   --skeleton-b: #f7f7f4;
   --checker-a: #e8e8e4;
   --checker-b: #f4f4f1;
+  --ring-focus: rgba(20, 22, 26, 0.10);
+  --card-highlight: rgba(255, 255, 255, 0.92);
+  --card-hover-shadow: 0 10px 26px rgb(15 23 42 / 0.08);
+  --media-hover-ring: rgba(15, 23, 42, 0.18);
 }
 
 @theme inline {
@@ -128,8 +155,9 @@
   --color-danger-line: var(--danger-line);
   --shadow-float: var(--shadow);
   --shadow-soft: var(--shadow-sm);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", Roboto, "Noto Sans SC", "Microsoft YaHei", sans-serif;
-  --ease-out-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --font-sans: "Inter", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Source Han Sans SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html,
@@ -140,8 +168,116 @@ body {
 
 body {
   font-family: var(--font-sans);
-  font-feature-settings: "tnum";
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11", "tnum";
+  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.015em;
+}
+
+/* ==================== 全站统一 5 类控件微交互契约（Linear / Raycast / 即梦基准） ==================== */
+/* 1. 轻按压物理反馈：所有按钮、胶囊与交互触发器统一细腻回弹 */
+.pressable {
+  transition:
+    transform 140ms var(--ease-out-soft),
+    background-color 160ms var(--ease-out-soft),
+    border-color 160ms var(--ease-out-soft),
+    color 160ms var(--ease-out-soft),
+    opacity 160ms ease,
+    box-shadow 180ms var(--ease-out-soft);
+}
+.pressable:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* 2. 图片/视频全出血媒体卡：零跳动抖动，柔和外轮廓提亮 + 阴影抬升 + 统一外扩选中环 */
+.surface-media {
+  box-shadow: 0 0 0 1px var(--border);
+  transition:
+    box-shadow 220ms var(--ease-out-soft),
+    transform 140ms var(--ease-out-soft);
+}
+.surface-media:hover {
+  box-shadow:
+    0 0 0 1px var(--media-hover-ring),
+    var(--card-hover-shadow);
+}
+.surface-media[data-selected="true"] {
+  box-shadow:
+    0 0 0 1.5px var(--cta-bg),
+    0 0 0 3.5px var(--bg);
+}
+
+/* 3. 功能/列表/渠道卡：顶部 1px 细腻内高光 + 柔和悬浮提亮（深浅双主题统一） */
+.surface-card {
+  box-shadow: inset 0 1px 0 var(--card-highlight);
+  transition:
+    border-color 180ms var(--ease-out-soft),
+    background-color 180ms var(--ease-out-soft),
+    box-shadow 220ms var(--ease-out-soft),
+    transform 140ms var(--ease-out-soft);
+}
+.surface-card:hover {
+  border-color: var(--media-hover-ring);
+  box-shadow:
+    inset 0 1px 0 var(--card-highlight),
+    var(--card-hover-shadow);
+}
+.surface-card[data-selected="true"] {
+  border-color: var(--cta-bg);
+  box-shadow:
+    inset 0 1px 0 var(--card-highlight),
+    0 0 0 1px var(--cta-bg);
+}
+
+/* 4. 输入框与搜索框：悬浮微亮 + 3px 极克制柔和焦点环（告别硬白边框） */
+.surface-input {
+  transition:
+    border-color 160ms var(--ease-out-soft),
+    background-color 160ms var(--ease-out-soft),
+    box-shadow 180ms var(--ease-out-soft);
+}
+.surface-input:hover:not(:focus):not(:disabled) {
+  border-color: var(--media-hover-ring);
+}
+.surface-input:focus,
+.surface-input:focus-within {
+  border-color: var(--fg-2);
+  box-shadow: 0 0 0 3px var(--ring-focus);
+}
+
+/* 5. 上传与拖拽投递区：雕塑感磨砂细虚线舞台 + 悬浮径向内微光 + 拖入高对比光晕 */
+.surface-dropzone {
+  background: radial-gradient(ellipse 80% 70% at 50% 0%, rgba(255, 255, 255, 0.035) 0%, transparent 72%), var(--panel);
+  box-shadow: inset 0 1px 0 var(--card-highlight), var(--shadow-sm);
+  transition:
+    border-color 200ms var(--ease-out-soft),
+    background-color 200ms var(--ease-out-soft),
+    box-shadow 240ms var(--ease-out-soft),
+    transform 180ms var(--ease-out-soft);
+}
+[data-theme="light"] .surface-dropzone {
+  background: radial-gradient(ellipse 80% 70% at 50% 0%, rgba(255, 255, 255, 0.95) 0%, transparent 72%), var(--panel);
+}
+.surface-dropzone:hover {
+  border-color: var(--media-hover-ring);
+  box-shadow:
+    inset 0 1px 0 var(--card-highlight),
+    var(--card-hover-shadow);
+}
+.surface-dropzone[data-dragging="true"] {
+  border-style: solid;
+  border-color: var(--cta-bg);
+  box-shadow:
+    inset 0 1px 0 var(--card-highlight),
+    0 0 0 3px var(--ring-focus),
+    var(--shadow);
+  transform: scale(1.006);
 }
 
 select option {

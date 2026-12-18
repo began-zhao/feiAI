@@ -67,8 +67,10 @@ export function ProductsScreen({ query: initialQuery, initialItems, initialNext,
   const [shown, setShown] = useState(initialItems);
   if (shown !== initialItems) {
     setShown(initialItems);
-    setItems(initialItems);
-    setNext(initialNext);
+    if (toQuery(query) === toQuery(initialQuery)) {
+      setItems(initialItems);
+      setNext(initialNext);
+    }
   }
 
   const [loading, setLoading] = useState(false);
@@ -342,7 +344,7 @@ export function ProductsScreen({ query: initialQuery, initialItems, initialNext,
                     }}
                     placeholder="搜 SKU、品名或卖点…"
                     aria-label="搜索商品"
-                    className="h-8 w-44 rounded-full border border-border-strong bg-pill pr-7 pl-3 text-xs text-fg outline-none placeholder:text-fg-3 focus:border-fg sm:w-52"
+                    className="surface-input h-8 w-44 rounded-full border border-border-strong bg-pill pr-7 pl-3 text-xs text-fg outline-none placeholder:text-fg-3 sm:w-52"
                   />
                   {search && (
                     <button
@@ -437,11 +439,11 @@ export function ProductsScreen({ query: initialQuery, initialItems, initialNext,
                     aria-label={`查看并编辑 ${p.sku} ${p.name}`}
                     className="cursor-pointer text-left outline-none"
                   >
-                    <div className="studio-stage relative aspect-square w-full overflow-hidden rounded-2xl p-5 ring-1 ring-border/75 transition-all duration-200 group-hover:ring-border-strong">
+                    <div className="surface-media studio-stage relative aspect-square w-full overflow-hidden rounded-2xl p-5">
                       <ProductThumb
                         product={p}
                         checker={false}
-                        className={`size-full transition-transform duration-300 group-hover:scale-[1.04] ${
+                        className={`size-full transition-transform duration-300 ease-[var(--ease-out-soft)] group-hover:scale-[1.03] ${
                           p.archived ? "opacity-55" : ""
                         }`}
                       />
