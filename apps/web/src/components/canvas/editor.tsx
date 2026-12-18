@@ -148,7 +148,8 @@ const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
   },
 ];
 
-const newId = (kind: string) => `${kind}-${crypto.randomUUID().slice(0, 8)}`;
+// 公网 HTTP 页面没有 crypto.randomUUID，getRandomValues 仍可用。
+const newId = (kind: string) => `${kind}-${crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8, "0")}`;
 const edgeClass = (handle: string | null | undefined) => `feiai-edge-${portOf(handle) ?? "image"}`;
 const withClass = (e: Edge): Edge => ({ ...e, className: edgeClass(e.targetHandle) });
 

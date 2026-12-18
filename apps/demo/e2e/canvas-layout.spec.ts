@@ -1,6 +1,19 @@
 import { unzipSync } from "fflate";
 import { expect, test } from "./fixtures";
 
+test("画布：浏览器缺少 randomUUID 时仍可添加并保存节点", async ({ demo, page }) => {
+  await demo.open("/canvas");
+  const { id } = (await demo.api("/api/canvases", { body: {} })).body;
+  await demo.open(`/canvas/${id}`);
+  await page.evaluate(() => Object.defineProperty(crypto, "randomUUID", { value: undefined }));
+  await page.getByRole("button", { name: "添加商品节点", exact: true }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(1);
+  await expect.poll(async () => {
+    const { canvas } = (await demo.api(`/api/canvases/${id}`)).body;
+    return canvas.graph.nodes[0]?.id;
+  }).toMatch(/^product-[0-9a-f]{8}$/);
+});
+
 test("画布：全部重新运行，视频节点等上游出图；缺输入时定位到节点", async ({ demo, page }) => {
   await demo.open("/canvas");
   const { canvases } = await demo.pageData("canvases");
