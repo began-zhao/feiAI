@@ -50,6 +50,20 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
   const grid = useRef<HTMLDivElement>(null);
 
   const { products, columns } = batch;
+  useEffect(()=>{
+    const sp=new URLSearchParams(location.search);
+    const id=sp.get("result");
+    if(!id)return;
+    for(const [row,p] of initial.products.entries())for(const [col,c] of initial.columns.entries()){
+      const slot=slotsOf(initial.cells[cellKey(p.id,c.id)]).findIndex(a=>a.id===id);
+      if(slot<0)continue;
+      setPos({row,col,slot});
+      setPreview(true);
+      const f=sp.get("filter");
+      if(f==="unpicked"||f==="failed")setFilter(f);
+      return;
+    }
+  },[initial]);
   const hasVideo = columns.some((c) => c.duration);
 
   const cellAt = useCallback(
@@ -102,10 +116,10 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
           if (filter === "failed") return cell?.task?.status === "failed";
           return !slotsOf(cell).some((x) => x.picked);
         });
-        return matches ? r : -1;
+        return matches || (preview&&pos.row===r) ? r : -1;
       })
       .filter((r) => r >= 0);
-  }, [filter, products, columns, batch.cells]);
+  }, [filter, products, columns, batch.cells,preview,pos.row]);
 
   // ---- 轮询：有进行中的格子时每 2 秒刷新；全部结束时刷新一次页头额度 ----
   const reload = useCallback(async () => {
@@ -522,7 +536,7 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
 
       {preview && focused && p && t && (
         <Preview
-          slot={focused}
+          slot={focused} filter={filter}
           title={`${p.sku} · ${p.name} × ${t.name}`}
           batchId={batch.id}
           batchName={batch.name}
@@ -532,6 +546,13 @@ export function BatchReview({ initial, presets }: { initial: BatchDetailView; pr
           }}
           onKeyDown={onKeyDown}
           onToggle={() => togglePick(focused)}
+          original={slotsOf(cellAt(pos.row,pos.col)).find(r=>r.id===focused.batchSource)}
+          onReplace={async()=>{
+            const r=await api("/api/batches/"+batch.id+"/versions",{body:{result:focused.id,replace:true}});
+            if(!r.ok){toast.error(r.error);return;}
+            await reload();
+            toast.success("已改用精修版，原图已保留");
+          }}
         />
       )}
     </div>
@@ -606,7 +627,7 @@ function Cell({
               onClick={() => onSlotClick(i, s)}
               onDoubleClick={() => onPreview(i)}
               aria-pressed={s.picked}
-              aria-label={`${s.picked ? "取消精选" : "加入精选"}第 ${i + 1} ${s.type === "video" ? "个视频" : "张"}${s.old ? "（重跑前的结果）" : ""}`}
+              aria-label={`${s.picked ? "取消精选" : "加入精选"}第 ${i + 1} ${s.type === "video" ? "个视频" : "张"}${s.batchSource?"（精修版）":s.old ? "（重跑前的结果）" : ""}`}
               className={`checker fade-in block size-full overflow-hidden rounded-xl transition-all duration-150 ${
                 s.picked
                   ? "ring-[1.5px] ring-cta-bg/80 shadow-[0_6px_18px_-6px_rgba(0,0,0,0.45)]"
@@ -635,7 +656,7 @@ function Cell({
                   s.type === "video" ? "right-1" : "left-1"
                 }`}
               >
-                重跑前
+                {s.batchSource?"精修版":"重跑前"}
               </span>
             )}
             <button
@@ -699,7 +720,7 @@ function Cell({
 }
 
 function Preview({
-  slot,
+  original,onReplace,filter,slot,
   title,
   batchId,
   batchName,
@@ -707,7 +728,7 @@ function Preview({
   onKeyDown,
   onToggle,
 }: {
-  slot: Slot;
+  original?:Slot;onReplace:()=>Promise<void>;filter:ReviewFilter;slot: Slot;
   title: string;
   batchId: string;
   batchName: string;
@@ -717,7 +738,8 @@ function Preview({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => ref.current?.focus(), []);
-  const editHref = `/edit?src=${encodeURIComponent(`result:${slot.id}`)}&returnTo=${encodeURIComponent(`/batch/${batchId}`)}&returnTitle=${encodeURIComponent(batchName)}`;
+  const [compare,showOriginal]=useState(false);
+  const editHref = `/edit?src=${encodeURIComponent(`result:${slot.id}`)}&returnTo=${encodeURIComponent(`/batch/${batchId}?result=${slot.id}&filter=${filter}`)}&returnTitle=${encodeURIComponent(batchName)}`;
 
   return (
     <div
@@ -751,7 +773,7 @@ function Preview({
           />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files
-          <img src={slot.url} alt={title} className="block max-h-[calc(100dvh-140px)] max-w-full object-contain" />
+          <img src={compare&&original?original.url:slot.url} alt={title} className="block max-h-[calc(100dvh-140px)] max-w-full object-contain" />
         )}
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs text-white/90">
@@ -766,6 +788,10 @@ function Preview({
           <Star className={`size-3.5 ${slot.picked ? "fill-[#e5b34b] text-[#e5b34b]" : ""}`} strokeWidth={2} />
           {slot.picked ? "已精选（C）" : "加入精选（C）"}
         </button>
+        {original&&<button className="lib-btn" onClick={()=>showOriginal(!compare)}>{compare?"查看精修版":"对比原图"}</button>}
+        {original?.picked&&<button className="lib-btn primary" onClick={()=>void onReplace()}>改用精修版</button>}
+        <Link className="lib-btn" href={"/assets?result="+slot.id}>作品详情</Link>
+        <Link className="lib-btn" href={"/assets?review=1&result="+slot.id}>请同事确认</Link>
         {slot.type === "image" && (
           <Link
             href={editHref}

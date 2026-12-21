@@ -422,6 +422,7 @@ export function ProductsScreen({ query: initialQuery, initialItems, initialNext,
           <ul className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
             {items.map((p) => {
               const badge = productBadge(p);
+              const showOriginal = p.originalUrl && !p.cutoutUrl;
               // 正常状态（透明图 / 原图）静默不打扰；仅异常/进行中/已归档显示轻量提醒角标
               const showBadge = p.archived || !p.originalUrl || p.cutoutStatus === "failed" || busy(p);
               return (
@@ -439,7 +440,11 @@ export function ProductsScreen({ query: initialQuery, initialItems, initialNext,
                     aria-label={`查看并编辑 ${p.sku} ${p.name}`}
                     className="cursor-pointer text-left outline-none"
                   >
-                    <div className="surface-media studio-stage relative aspect-square w-full overflow-hidden rounded-2xl p-5">
+                    <div
+                      className={`surface-media relative aspect-square w-full overflow-hidden rounded-2xl ${
+                        showOriginal ? "[&_img]:object-cover" : "studio-stage p-5"
+                      }`}
+                    >
                       <ProductThumb
                         product={p}
                         checker={false}

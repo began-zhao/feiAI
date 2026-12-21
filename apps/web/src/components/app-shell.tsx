@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { BrandLogo } from "./brand-logo";
+import { LibraryProvider } from "./library/context";
 import { Rail } from "./rail";
 import { TaskQueuePopover } from "./task-queue-popover";
 import { ThemeToggle } from "./theme-toggle";
@@ -23,6 +24,10 @@ export interface ShellUser {
  * 进入具体画布或排版编辑器时自动切换为全屏沉浸模式，把空间还给画布。
  */
 export function AppShell({ user, notice, children }: { user: ShellUser; notice?: React.ReactNode; children: React.ReactNode }) {
+  return <LibraryProvider key={user.email}><Shell user={user} notice={notice}>{children}</Shell></LibraryProvider>;
+}
+
+function Shell({ user, notice, children }: { user: ShellUser; notice?: React.ReactNode; children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -86,6 +91,10 @@ export function AppShell({ user, notice, children }: { user: ShellUser; notice?:
                   <span className="text-sm font-semibold">feiAI</span>
                 </Link>
               </div>
+              {pathname!=="/studio"&&<nav className="hidden gap-1 rounded-full bg-pill p-1 md:flex">
+                <Link className="lib-tab !h-7 !rounded-full" href="/studio">创作与案例</Link>
+                <Link className="lib-tab !h-7 !rounded-full" href="/studio?view=feed">生成记录</Link>
+              </nav>}
               <div id="shell-topbar-left" className="flex min-w-0 items-center" />
             </div>
 

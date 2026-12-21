@@ -27,6 +27,9 @@ import {
   ZoomIn,
   type LucideIcon,
 } from "lucide-react";
+import { toast } from "../toast";
+import { QuickSkills } from "../library/skills";
+import { renderPrompt } from "@/lib/library";
 import { useMemo, useRef, useState } from "react";
 import { ProductThumb } from "@/components/product-thumb";
 import { TemplateSwatch } from "@/components/template-swatch";
@@ -116,6 +119,7 @@ export function CanvasContextDock({
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [quick,setQuick]=useState(false);
   const [expanded, setExpanded] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState("");
@@ -207,7 +211,7 @@ export function CanvasContextDock({
         <div className="mb-2.5 flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
             <Layers className="size-3.5 text-accent" strokeWidth={1.85} />
-            <span className="font-semibold">选择风格配方</span>
+            <span className="font-semibold">选择风格模板</span>
           </div>
           {closeBtn}
         </div>
@@ -603,6 +607,14 @@ export function CanvasContextDock({
         />
 
         <div className="flex shrink-0 items-center gap-0.5">
+          <QuickSkills canvas templates={templates} open={quick} setOpen={setQuick}
+            insert={v=>update(node.id,{prompt:[d.prompt,v].filter(Boolean).join("，")})}
+            choose={s=>{
+              if((s.tool==="video")!==isVid){toast.error(isVid?"请选择视频技能":"请选择图片技能");return;}
+              update(node.id,{prompt:renderPrompt(s,undefined,d.prompt),ratio:s.ratio,
+                ...(toolModels.some(m=>m.providerId+"::"+m.id===s.model)?{modelKey:s.model}:{}),
+                ...(isVid?{duration:s.duration}:{})});
+            }}/>
           <button
             type="button"
             onClick={() => onToggleSelectMode(node.id)}
@@ -697,7 +709,7 @@ export function CanvasContextDock({
             </Popover.Portal>
           </Popover.Root>
 
-          {/* 风格配方 Popover（2 列白底 + 3 列场景视觉网格，彻底告别横滑滚轮） */}
+          {/* 风格模板 Popover（2 列白底 + 3 列场景视觉网格，彻底告别横滑滚轮） */}
           <Popover.Root open={styleOpen} onOpenChange={setStyleOpen}>
             <Popover.Trigger asChild>
               <button
@@ -718,7 +730,7 @@ export function CanvasContextDock({
                 className="glass fade-in z-50 w-80 rounded-2xl p-3 text-xs text-fg"
               >
                 <div className="mb-2.5 flex items-center justify-between">
-                  <span className="font-semibold">{isVid ? "视频运镜预设" : "选择风格配方"}</span>
+                  <span className="font-semibold">{isVid ? "视频运镜预设" : "选择风格模板"}</span>
                   {activeTpl && (
                     <button
                       type="button"

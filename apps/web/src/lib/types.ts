@@ -3,6 +3,11 @@
 export type TaskStatus = "blocked" | "queued" | "running" | "succeeded" | "failed" | "canceled";
 
 export interface TaskView {
+  audio?: boolean;
+  frames?: import("@feiai/db").TaskInput["frames"];
+  frameUrls?: string[];
+  needsFrames?: boolean;
+  canCancel?: boolean;
   id: string;
   tool: string;
   provider: string;
@@ -58,6 +63,7 @@ export interface EditHistoryView {
 export type EditOpName = "cutout" | "erase" | "inpaint" | "outpaint" | "upscale" | "instruct" | "remove_text";
 
 export interface ResultView {
+  batchSource?:string;
   id: string;
   url: string;
   type: "image" | "video";
@@ -209,6 +215,12 @@ export interface AssetView {
   tool: string;
   model: string;
   batchId: string | null;
+  provider: string;
+  userPrompt: string | null;
+  aspectRatio: string;
+  templateId: string | null;
+  productId: string | null;
+  sourceResultId: string | null;
   mine: boolean;
   userName: string;
   sku: string | null;

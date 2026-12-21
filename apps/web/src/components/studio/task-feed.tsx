@@ -1,28 +1,36 @@
 "use client";
 
-import {
-  AlertCircle,
-  Download,
-  ExternalLink,
-  LayoutGrid,
-  Loader2,
-  Plus,
-  RotateCcw,
-  Rows3,
-  Search,
-  Star,
-  Wand2,
-  X,
-} from "lucide-react";
+import { AlertCircle, Layers, LayoutGrid, Loader2, Plus, RotateCcw, Rows3, Search, Star } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { EXPORT_PRESETS } from "@feiai/core/shared";
+import type { FeedTask } from "@/lib/feed";
+import { fromAsset } from "@/lib/library";
+import { Lightbox } from "../assets/lightbox";
+import { ExportDialog } from "../export-dialog";
+import { useLibrary } from "../library/context";
+import { ShareCaseDialog } from "../library/forms";
+import { sendSelection } from "../library/generator";
 import { api } from "@/lib/client";
-import type { ProductView, ResultView, TaskView, TemplateView } from "@/lib/types";
+import type { AssetView, ProductView, ResultView, TaskView, TemplateView } from "@/lib/types";
 import { toast } from "../toast";
 import { VideoTile } from "../video-tile";
 
 type FeedFilter = "all" | "running" | "image" | "video" | "failed";
 type FeedView = "flow" | "grid";
+export type FeedState = { filter: FeedFilter; view: FeedView; query: string; anchor?: string; detail?: string };
+
+export function readFeedState(sp: URLSearchParams): FeedState {
+  const filter = sp.get("filter");
+  return {
+    filter: filter === "image" || filter === "video" || filter === "running" || filter === "failed" ? filter : "all",
+    view: sp.get("layout") === "grid" ? "grid" : "flow",
+    query: sp.get("q") ?? "",
+    anchor: sp.get("anchor") ?? undefined,
+    detail: sp.get("detail") ?? undefined,
+  };
+}
 
 const TOOL_LABELS: Record<string, string> = {
   scene: "场景主图",
@@ -58,6 +66,7 @@ function stageLabel(t: TaskView, elapsed: number) {
 
 function aspectClass(ratio: string) {
   if (ratio === "16:9") return "aspect-video";
+  if (ratio === "4:3") return "aspect-[4/3]";
   if (ratio === "3:4") return "aspect-[3/4]";
   if (ratio === "9:16") return "aspect-[9/16]";
   return "aspect-square";
@@ -65,23 +74,39 @@ function aspectClass(ratio: string) {
 
 export function TaskFeed({
   tasks,
+  state,
+  setState,
+  onRefresh,
+  onVideo,
   products,
   templates,
   onTogglePick,
   onReuseTask,
   onContinueCreate,
 }: {
-  tasks: TaskView[];
+  tasks: FeedTask[];
+  state: FeedState;
+  setState: (state: FeedState) => void;
+  onRefresh: () => Promise<void>;
+  onVideo: (asset: AssetView) => void;
   products: Map<string, ProductView>;
   templates: Map<string, TemplateView>;
   onTogglePick: (resultId: string, picked: boolean) => void;
   onReuseTask?: (task: TaskView) => void;
   onContinueCreate?: () => void;
 }) {
-  const [filter, setFilter] = useState<FeedFilter>("all");
-  const [view, setView] = useState<FeedView>("flow");
-  const [query, setQuery] = useState("");
-  const [preview, setPreview] = useState<{ result: ResultView; title: string } | null>(null);
+  const { filter, view, query } = state;
+  const { data } = useLibrary();
+  const router = useRouter();
+  const [review, setReview] = useState(false);
+  const [preview, setPreview] = useState(state.detail);
+  const [immersive, setImmersive] = useState(false);
+  const [share, setShare] = useState<AssetView>();
+  const [exporting, setExporting] = useState<AssetView>();
+  const [retrying, setRetrying] = useState<string>();
+  const feed = useRef<HTMLElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const restored = useRef(false);
   const [now, setNow] = useState(() => Date.now());
 
   const runningCount = useMemo(() => tasks.filter(isRunning).length, [tasks]);
@@ -95,11 +120,15 @@ export function TaskFeed({
   }, [runningCount]);
 
   useEffect(() => {
-    if (!preview) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setPreview(null);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [preview]);
+    if (!state.anchor || restored.current) return;
+    const tile = Array.from(feed.current?.querySelectorAll<HTMLElement>("[data-result]") ?? []).find(
+      (el) => el.dataset.result === state.anchor,
+    );
+    if (tile) {
+      restored.current = true;
+      tile.scrollIntoView({ block: "center", behavior: "instant" });
+    }
+  }, [state.anchor, tasks]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -149,21 +178,228 @@ export function TaskFeed({
   };
 
   const compactTiles = useMemo(() => {
-    const out: { task: TaskView; prod?: ProductView; result?: ResultView; idx: number }[] = [];
-    for (const tk of filtered) {
-      if (tk.status === "failed") continue;
-      const prod = tk.productId ? products.get(tk.productId) : undefined;
-      if (isRunning(tk)) {
-        for (let i = 0; i < Math.max(1, tk.count); i++) out.push({ task: tk, prod, idx: i });
-      } else {
-        tk.results.forEach((r, i) => out.push({ task: tk, prod, result: r, idx: i }));
+    const out: { task: FeedTask; result?: AssetView; idx: number }[] = [];
+    const byResult = new Map<string, AssetView>();
+    const groups = new Map<string, AssetView[]>();
+    for (const task of filtered) {
+      if (isRunning(task)) {
+        for (let i = 0; i < Math.max(1, task.count); i++) out.push({ task, idx: i });
+      } else if (task.status === "succeeded") {
+        const prod = task.productId ? products.get(task.productId) : undefined;
+        const tpl = task.templateId ? templates.get(task.templateId) : undefined;
+        const group: AssetView[] = [];
+        for (const version of [task, ...task.variants]) {
+          for (const r of version.results) {
+            const result: AssetView = {
+              ...r,
+              createdAt: version.createdAt,
+              tool: version.tool,
+              model: version.model,
+              provider: version.provider,
+              aspectRatio: version.aspectRatio,
+              userPrompt: version.userPrompt,
+              productId: task.productId,
+              templateId: task.templateId,
+              batchId: task.batchId,
+              sourceResultId: version.edit?.sourceResultId ?? null,
+              mine: true,
+              userName: "我",
+              sku: prod?.sku ?? null,
+              productName: prod?.name ?? null,
+              templateName: tpl?.name ?? null,
+            };
+            group.push(result);
+            byResult.set(result.id, result);
+            groups.set(result.id, group);
+          }
+        }
+        task.results.forEach((r, idx) => out.push({ task, result: byResult.get(r.id), idx }));
       }
     }
-    return out;
-  }, [filtered, products]);
+    return { tiles: out, assets: byResult, groups };
+  }, [filtered, products, templates]);
+
+  const { tiles, assets, groups } = compactTiles;
+  const selected = preview && assets.get(preview);
+  const group = preview ? (groups.get(preview) ?? []) : [];
+  const activeTask = selected && tiles.find((t) => t.result?.id === group[0]?.id)?.task;
+  const pool = group.length > 1 ? group : [...assets.values()];
+  const at = pool.findIndex((a) => a.id === preview);
+  const closePreview = () => {
+    setReview(false);
+    setPreview(undefined);
+    setImmersive(false);
+    if (state.detail || state.anchor) setState({ filter, view, query });
+  };
+
+  function returnTo(id: string, detail = false) {
+    const anchor = assets.get(id)?.sourceResultId ? (groups.get(id)?.[0]?.id ?? id) : id;
+    const sp = new URLSearchParams({ view: "feed", layout: view, filter, anchor });
+    if (query) sp.set("q", query);
+    if (detail) sp.set("detail", id);
+    return "/studio?" + sp;
+  }
+
+  function batchButton(asset: AssetView) {
+    if (asset.type !== "image") return null;
+    return (
+      <button
+        type="button"
+        className="inline-flex h-7 items-center gap-1 rounded-lg bg-pill px-2.5 text-xs text-fg-2 hover:bg-hover hover:text-fg"
+        onClick={() => {
+          sendSelection({ skill: fromAsset(asset), productId: asset.productId ?? undefined }, "batch");
+          router.push("/batch/new?use=skill");
+        }}
+      >
+        <Layers className="size-3.5" />
+        批量套用
+      </button>
+    );
+  }
+
+  async function cancel(task: TaskView) {
+    const res = await api<{ refunded: number }>(`/api/tasks/${task.id}/cancel`, { method: "POST" });
+    if (res.ok) toast.success(`已取消任务，退回 ${res.data.refunded} 点`);
+    else toast.error(res.error);
+    await onRefresh();
+    router.refresh();
+  }
+
+  async function retry(task: TaskView) {
+    if (retrying) return;
+    setRetrying(task.id);
+    try {
+      const response = await api("/api/tasks", {
+        body: {
+          tool: task.tool,
+          modelId: task.model,
+          providerId: task.provider,
+          templateId: task.templateId ?? undefined,
+          productId: task.productId ?? undefined,
+          userPrompt: task.userPrompt ?? undefined,
+          count: task.count,
+          aspectRatio: task.aspectRatio,
+          videoMode: task.videoMode ?? undefined,
+          duration: task.duration ?? undefined,
+          audio: task.audio,
+          ...task.frames,
+        },
+      });
+      if (!response.ok) return toast.error(response.error);
+      setState({ view, filter: "all", query: "" });
+      await onRefresh();
+      router.refresh();
+      window.scrollTo({ top: 0 });
+      toast.success("已重新提交生成");
+    } finally {
+      setRetrying(undefined);
+    }
+  }
+
+  useEffect(() => {
+    function shortcuts(e: KeyboardEvent) {
+      if (
+        preview ||
+        share ||
+        exporting ||
+        e.defaultPrevented ||
+        e.repeat ||
+        e.isComposing ||
+        e.altKey ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.shiftKey ||
+        (e.key !== " " && e.key.toLowerCase() !== "c") ||
+        document.querySelector('[role="dialog"],[role="menu"]')
+      )
+        return;
+      const target = e.target as HTMLElement;
+      if (
+        target.isContentEditable ||
+        target.closest("input,textarea,select,video") ||
+        (e.key === " " && target.closest("[data-result] button, [data-result] a"))
+      )
+        return;
+      const tile =
+        feed.current?.querySelector<HTMLElement>("[data-result]:hover") ??
+        feed.current?.querySelector<HTMLElement>("[data-result]:focus-within");
+      const asset = tile && assets.get(tile.dataset.result!);
+      if (!asset) return;
+      e.preventDefault();
+      if (e.key === " ") setPreview(asset.id);
+      else void togglePick(asset);
+    }
+    window.addEventListener("keydown", shortcuts);
+    return () => window.removeEventListener("keydown", shortcuts);
+  }, [preview, share, exporting, assets, onTogglePick]);
+
+  function tile(asset: AssetView, aspect: string) {
+    const published = data?.cases.some((c) => c.result === asset.id);
+    const action =
+      "inline-flex h-7 items-center whitespace-nowrap rounded-lg bg-black/50 px-1 text-[11px] @min-[150px]:px-1.5 @min-[180px]:px-2 font-medium text-white backdrop-blur-md transition-colors hover:bg-black/75";
+    return (
+      <div
+        key={asset.id}
+        data-result={asset.id}
+        className={`@container blur-in group relative overflow-hidden rounded-2xl border border-line bg-card ${aspect}`}
+      >
+        <button
+          type="button"
+          className="absolute inset-0 size-full text-left"
+          onClick={() => setPreview(asset.id)}
+          aria-label={"查看作品 · " + (asset.productName || asset.templateName || TOOL_LABELS[asset.tool])}
+        >
+          {asset.type === "video" ? (
+            <VideoTile
+              url={asset.url}
+              posterUrl={asset.posterUrl}
+              durationMs={asset.durationMs}
+              label="生成视频"
+              className="size-full"
+            />
+          ) : (
+            <img
+              src={asset.url}
+              alt=""
+              loading="lazy"
+              className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.025]"
+            />
+          )}
+        </button>
+        {groups.get(asset.id)?.some((a) => a.tool === "edit") && asset.type === "image" && (
+          <span className="pointer-events-none absolute top-2 left-2 rounded-full bg-black/50 px-2 py-1 text-[10px] text-white">
+            有精修版
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={() => void togglePick(asset)}
+          aria-pressed={asset.picked}
+          title={asset.picked ? "取消精选（C）" : "加入精选（C）"}
+          aria-label={asset.picked ? "取消精选" : "加入精选"}
+          className={`absolute top-2 right-2 grid size-7 place-items-center rounded-full bg-black/45 text-white backdrop-blur-md transition-opacity hover:bg-black/60 ${asset.picked ? "text-amber-300" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"}`}
+        >
+          <Star className={`size-3.5 ${asset.picked ? "fill-amber-300 text-amber-300" : ""}`} />
+        </button>
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center gap-0.5 @min-[150px]:gap-1 bg-gradient-to-t from-black/50 to-transparent px-1 pb-2 pt-5 opacity-0 transition-opacity group-hover:[&>*]:pointer-events-auto group-focus-within:[&>*]:pointer-events-auto [@media(hover:none)]:[&>*]:pointer-events-auto group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+          {asset.type === "image" && (
+            <Link className={action} href={"/edit?src=result:" + asset.id + "&returnTo=" + encodeURIComponent(returnTo(asset.id))}>
+              精修
+            </Link>
+          )}
+          <button className={action} onClick={() => setShare(asset)}>
+            {published ? "管理案例" : "分享案例"}
+          </button>
+          <button className={action} onClick={() => setExporting(asset)}>
+            导出
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <section className="w-full space-y-6">
+    <section ref={feed} className="w-full space-y-6">
       {/* 1 行清爽筛选与视图工具栏（1:1 对齐定稿原型） */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
         <div className="thin-scroll flex items-center gap-1.5 overflow-x-auto whitespace-nowrap text-xs">
@@ -173,7 +409,8 @@ export function TaskFeed({
               <button
                 key={p.id}
                 type="button"
-                onClick={() => setFilter(p.id)}
+                aria-pressed={filter === p.id}
+                onClick={() => setState({ filter: p.id, query, view })}
                 className={`h-7 rounded-full px-3 font-medium transition-colors ${
                   active
                     ? "bg-pill-active text-fg"
@@ -193,7 +430,7 @@ export function TaskFeed({
             <Search className="pointer-events-none absolute left-3 size-3.5 text-fg-3" strokeWidth={1.75} />
             <input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => setState({ filter, view, query: e.target.value })}
               placeholder="搜商品或提示词..."
               className="h-8 w-44 rounded-full border border-border bg-card pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3 focus:border-border-strong sm:w-52"
             />
@@ -202,7 +439,8 @@ export function TaskFeed({
           <div className="inline-flex items-center rounded-xl border border-border bg-pill p-0.5">
             <button
               type="button"
-              onClick={() => setView("flow")}
+              aria-pressed={view === "flow"}
+              onClick={() => setState({ filter, query, view: "flow" })}
               title="任务流视图（按批次显示参数与复用）"
               aria-label="任务流视图"
               className={`grid size-7 place-items-center rounded-lg transition-colors ${
@@ -213,7 +451,8 @@ export function TaskFeed({
             </button>
             <button
               type="button"
-              onClick={() => setView("grid")}
+              aria-pressed={view === "grid"}
+              onClick={() => setState({ filter, query, view: "grid" })}
               title="紧凑画廊视图（纯图快速扫选）"
               aria-label="紧凑画廊视图"
               className={`grid size-7 place-items-center rounded-lg transition-colors ${
@@ -245,8 +484,7 @@ export function TaskFeed({
             <button
               type="button"
               onClick={() => {
-                setFilter("all");
-                setQuery("");
+                setState({ filter: "all", view, query: "" });
               }}
               className="h-7 rounded-full border border-border-strong px-3 text-fg transition-colors hover:bg-hover"
             >
@@ -256,13 +494,13 @@ export function TaskFeed({
         </div>
       ) : view === "grid" ? (
         /* ==================== MODE 2: 紧凑画廊视图 ==================== */
-        compactTiles.length === 0 ? (
+        tiles.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border py-16 text-center text-xs text-fg-3">
             紧凑画廊仅展示进行中与已成功成片，可切换回任务流查看失败退点记录
           </div>
         ) : (
           <div className="fade-in grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
-            {compactTiles.map(({ task, prod, result, idx }) => {
+            {tiles.map(({ task, result, idx }) => {
               if (!result) {
                 const elapsed = Math.max(0, Math.floor((now - new Date(task.createdAt).getTime()) / 1000));
                 return (
@@ -275,49 +513,7 @@ export function TaskFeed({
                   </div>
                 );
               }
-              return (
-                <div
-                  key={result.id}
-                  className="blur-in group relative aspect-square cursor-pointer overflow-hidden rounded-2xl border border-border bg-card"
-                  onClick={() => setPreview({ result, title: taskHeadline(task) })}
-                >
-                  {result.type === "video" ? (
-                    <VideoTile url={result.url} posterUrl={result.posterUrl} durationMs={result.durationMs} label="成片视频" className="size-full" />
-                  ) : (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={result.url} alt="" loading="lazy" className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
-                  )}
-                  {result.picked && (
-                    <span className="absolute top-2 left-2 grid size-6 place-items-center rounded-full bg-black/60 text-accent backdrop-blur">
-                      <Star className="size-3 fill-current" />
-                    </span>
-                  )}
-                  <div
-                    className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1.5 p-2 opacity-0 transition-opacity group-hover:opacity-100"
-                    style={{ background: "linear-gradient(to top, rgba(0,0,0,0.82), transparent)" }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <span className="truncate text-[11px] text-white/95">{prod?.name ?? TOOL_LABELS[task.tool] ?? "成片"}</span>
-                    <div className="flex shrink-0 gap-1">
-                      {result.type === "image" && (
-                        <Link
-                          href={`/edit?src=result:${result.id}`}
-                          className="inline-flex h-6 items-center rounded-md bg-white/20 px-2 text-[11px] font-medium text-white backdrop-blur hover:bg-white/30"
-                        >
-                          精修
-                        </Link>
-                      )}
-                      <a
-                        href={result.url}
-                        download
-                        className="inline-flex h-6 items-center rounded-md bg-white/20 px-2 text-[11px] font-medium text-white backdrop-blur hover:bg-white/30"
-                      >
-                        下载
-                      </a>
-                    </div>
-                  </div>
-                </div>
-              );
+              return tile(result, "aspect-square");
             })}
           </div>
         )
@@ -344,14 +540,28 @@ export function TaskFeed({
                       </div>
                     </div>
                   </div>
-                  {onReuseTask && (
+                  {task.tool === "edit" ? (
+                    task.edit?.sourceResultId && (
+                      <Link
+                        className="lib-btn"
+                        href={"/edit?src=result:" + task.edit.sourceResultId + "&returnTo=" + encodeURIComponent("/studio?view=feed")}
+                      >
+                        返回精修
+                      </Link>
+                    )
+                  ) : task.needsFrames ? (
+                    <button className="lib-btn" onClick={() => onReuseTask?.(task)}>
+                      补充参考图重试
+                    </button>
+                  ) : (
                     <button
-                      type="button"
-                      onClick={() => onReuseTask(task)}
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-border-strong bg-elevated px-3 text-xs font-semibold text-fg transition-colors hover:bg-hover"
+                      className="lib-btn"
+                      disabled={!!retrying}
+                      onClick={() => void retry(task)}
+                      title={"重新生成，预计 " + task.cost + " 点"}
                     >
-                      <RotateCcw className="size-3.5" strokeWidth={1.8} />
-                      一键重试
+                      <RotateCcw />
+                      {retrying === task.id ? "提交中…" : "一键重试"}
                     </button>
                   )}
                 </article>
@@ -367,15 +577,15 @@ export function TaskFeed({
                   ? "grid-cols-2 lg:grid-cols-4"
                   : "grid-cols-2 md:grid-cols-4";
             const aspect = aspectClass(task.aspectRatio);
+            const first = task.results.length ? assets.get(task.results[0]!.id) : undefined;
+            if (!active && !first) return null;
 
             return (
               <article key={task.id} className="fade-in">
                 {/* 利落 1 行批次头（左：状态点 + 商品·模板 + 模型 + 比例点数；右：同参数复用 + 时间） */}
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span
-                      className={`size-2 shrink-0 rounded-full ${active ? "animate-pulse bg-accent" : "bg-success"}`}
-                    />
+                    <span className={`size-2 shrink-0 rounded-full ${active ? "animate-pulse bg-accent" : "bg-success"}`} />
                     <span className="truncate font-semibold text-fg">{headline}</span>
                     <span className="rounded-md bg-pill px-2 py-0.5 text-[11px] text-fg-2">{task.model}</span>
                     <span className="font-mono text-[11px] text-fg-3 tabular-nums">
@@ -384,7 +594,8 @@ export function TaskFeed({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">
-                    {onReuseTask && (
+                    {first && batchButton(first)}
+                    {onReuseTask && task.tool !== "edit" && (
                       <button
                         type="button"
                         onClick={() => onReuseTask(task)}
@@ -406,72 +617,25 @@ export function TaskFeed({
                     ? Array.from({ length: count }, (_, idx) => (
                         <div
                           key={idx}
-                          className={`breathe-card relative flex flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border border-border text-xs ${aspect}`}
+                          className={`breathe-card group relative flex flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border border-border text-xs ${aspect}`}
                         >
                           <Loader2 className="size-4.5 animate-spin text-accent" strokeWidth={2} />
                           <div className="font-medium text-fg">{stageLabel(task, elapsed)}</div>
                           <div className="text-[11px] text-fg-3 tabular-nums">
                             {formatElapsed(elapsed)} · {idx + 1}/{count}
                           </div>
+                          {task.canCancel && (
+                            <button
+                              type="button"
+                              onClick={() => void cancel(task)}
+                              className="absolute bottom-3 rounded-full bg-pill px-3 py-1.5 opacity-0 hover:bg-hover group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                            >
+                              取消任务
+                            </button>
+                          )}
                         </div>
                       ))
-                    : task.results.map((r) => (
-                        <div
-                          key={r.id}
-                          onClick={() => setPreview({ result: r, title: headline })}
-                          className={`blur-in group relative cursor-pointer overflow-hidden rounded-2xl border border-border bg-card ${aspect}`}
-                        >
-                          {r.type === "video" ? (
-                            <VideoTile url={r.url} posterUrl={r.posterUrl} durationMs={r.durationMs} label="生成视频" className="size-full" />
-                          ) : (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={r.url} alt="" loading="lazy" className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
-                          )}
-
-                          {/* 标星角标 */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void togglePick(r);
-                            }}
-                            title={r.picked ? "取消精选" : "加入精选（同步至资产中心）"}
-                            aria-label={r.picked ? "取消精选" : "加入精选"}
-                            className={`absolute top-2.5 right-2.5 grid size-7 place-items-center rounded-full backdrop-blur-md transition-opacity ${
-                              r.picked
-                                ? "bg-black/52 text-[#f4c96b] opacity-100 ring-1 ring-white/15"
-                                : "bg-black/34 text-white/80 opacity-0 group-hover:opacity-100 hover:bg-black/50 hover:text-white"
-                            }`}
-                          >
-                            <Star className={`size-3.5 ${r.picked ? "fill-current" : ""}`} strokeWidth={1.85} />
-                          </button>
-
-                          {/* 悬停底部精修 / 下载 */}
-                          <div
-                            className="absolute inset-x-0 bottom-0 flex items-center justify-end gap-1.5 p-2.5 opacity-0 transition-opacity group-hover:opacity-100"
-                            style={{ background: "linear-gradient(to top, rgba(0,0,0,0.78), transparent)" }}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {r.type === "image" && (
-                              <Link
-                                href={`/edit?src=result:${r.id}`}
-                                className="inline-flex h-7 items-center gap-1 rounded-lg bg-white/20 px-2.5 text-xs font-medium text-white backdrop-blur hover:bg-white/30"
-                              >
-                                <Wand2 className="size-3" strokeWidth={1.85} />
-                                精修
-                              </Link>
-                            )}
-                            <a
-                              href={r.url}
-                              download
-                              className="inline-flex h-7 items-center gap-1 rounded-lg bg-white/20 px-2.5 text-xs font-medium text-white backdrop-blur hover:bg-white/30"
-                            >
-                              <Download className="size-3" strokeWidth={1.85} />
-                              导出
-                            </a>
-                          </div>
-                        </div>
-                      ))}
+                    : task.results.map((r) => tile(assets.get(r.id)!, aspect))}
                 </div>
               </article>
             );
@@ -479,56 +643,60 @@ export function TaskFeed({
         </div>
       )}
 
-      {/* 高清看图弹窗 */}
-      {preview && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={preview.title}
-          onClick={() => setPreview(null)}
-          className="fixed inset-0 z-50 grid place-items-center bg-black/85 p-6 backdrop-blur-xs"
-        >
-          <div className="relative flex max-h-[90dvh] max-w-[90vw] flex-col items-center gap-3" onClick={(e) => e.stopPropagation()}>
-            <div className="flex w-full items-center justify-between gap-4 text-xs text-white">
-              <span className="truncate font-medium">{preview.title}</span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {preview.result.type === "image" && (
-                  <Link
-                    href={`/edit?src=result:${preview.result.id}`}
-                    className="inline-flex h-7 items-center gap-1 rounded-full bg-white/15 px-3 text-white hover:bg-white/25"
-                  >
-                    <Wand2 className="size-3" />
-                    精修
-                  </Link>
-                )}
-                <a
-                  href={preview.result.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex h-7 items-center gap-1 rounded-full bg-white/15 px-3 text-white hover:bg-white/25"
-                >
-                  <ExternalLink className="size-3" />
-                  原图
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setPreview(null)}
-                  aria-label="关闭预览"
-                  className="grid size-7 place-items-center rounded-full bg-white/15 text-white hover:bg-white/25"
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
-            </div>
-            {preview.result.type === "video" ? (
-              <video src={preview.result.url} controls autoPlay className="max-h-[82dvh] max-w-[88vw] rounded-2xl" />
-            ) : (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={preview.result.url} alt={preview.title} className="max-h-[82dvh] max-w-[88vw] rounded-2xl object-contain" />
-            )}
-          </div>
-        </div>
+      {selected && activeTask && (
+        <Lightbox
+          key={selected.id}
+          review={review}
+          setReview={setReview}
+          asset={selected}
+          versions={group}
+          position={`${at + 1} / ${pool.length}`}
+          startImmersive={immersive}
+          onClose={closePreview}
+          onSelect={setPreview}
+          onMove={
+            pool.length > 1
+              ? (step, full) => {
+                  setImmersive(full);
+                  setPreview(pool[(at + step + pool.length) % pool.length]!.id);
+                }
+              : undefined
+          }
+          onToggleStar={() => void togglePick(selected)}
+          onExport={() => {
+            closePreview();
+            setExporting(selected);
+          }}
+          returnTo={returnTo(selected.id, true)}
+          actions={batchButton(selected)}
+          onVideo={() => (selected.type === "image" ? onVideo(selected) : onReuseTask?.(activeTask))}
+        />
       )}
+      {share && <ShareCaseDialog asset={share} close={() => setShare(undefined)} />}
+      {exporting && (
+        <ExportDialog
+          open
+          count={1}
+          videoCount={exporting.type === "video" ? 1 : 0}
+          presets={EXPORT_PRESETS}
+          onClose={() => setExporting(undefined)}
+          onExport={(choice) => {
+            const el = form.current!;
+            (el.elements.namedItem("presets") as HTMLInputElement).value = choice.presets.join(",");
+            (el.elements.namedItem("fit") as HTMLInputElement).value = choice.fit;
+            (el.elements.namedItem("layoutId") as HTMLInputElement).value = choice.layoutId ?? "";
+            el.submit();
+            setExporting(undefined);
+          }}
+        />
+      )}
+      <form ref={form} method="post" action="/api/exports" target="feed-export" className="hidden">
+        <input type="hidden" name="resultIds" value={exporting?.id ?? ""} />
+        <input type="hidden" name="presets" />
+        <input type="hidden" name="fit" />
+        <input type="hidden" name="layoutId" />
+      </form>
+      <iframe name="feed-export" title="导出作品" className="hidden" />
     </section>
   );
 }

@@ -1,4 +1,6 @@
 "use client";
+import { renderPrompt } from "@/lib/library";
+import type { Selection } from "../library/generator";
 
 import { TemplateSwatch } from "@/components/template-swatch";
 import { ArrowUpRight, Check, ChevronLeft, GitBranch, Layers, Search, Sparkles } from "lucide-react";
@@ -75,6 +77,19 @@ export function NewBatchForm(props: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  useEffect(()=>{
+    if(new URLSearchParams(location.search).get("use")!=="skill")return;
+    const raw=sessionStorage.getItem("fei:batch");
+    if(!raw)return;
+    sessionStorage.removeItem("fei:batch");
+    const {skill,productId,extra}=JSON.parse(raw) as Selection;
+    if(skill.tool!=="white_bg"&&skill.tool!=="scene")return;
+    setName(skill.name.slice(0,60));setTool(skill.tool);setRatio(skill.ratio);setCount(1);
+    if(productId)setProductIds(new Set([productId]));
+    const template=props.templates.find(t=>t.id===skill.templateId&&t.tool===skill.tool&&!t.archived);
+    setTemplateIds(new Set(template?[template.id]:[]));
+    setUserPrompt(renderPrompt(skill,undefined,extra));setModelKey(skill.model);
+  },[]);
   const toolTemplates = props.templates.filter((t) => t.tool === tool && !t.archived);
   const toolModels = props.models.filter((m) => m.tools.includes(tool));
   const model = toolModels.find((m) => `${m.providerId}::${m.id}` === modelKey) ?? toolModels[0];

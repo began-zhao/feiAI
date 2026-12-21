@@ -194,6 +194,7 @@ export async function createTask(
     }
   }
   const [spec] = await prepareTasks([specArgs]);
+  if (toResolve.length) spec!.input.frames = { firstFrame, lastFrame, references };
   const [task] = await getDb().transaction((tx) => enqueueTasks(tx, specArgs.userId, [spec!], { apiTokenId }));
   return task!;
 }
@@ -313,6 +314,21 @@ export async function completeTask(task: Task, files: GeneratedFile[]): Promise<
 async function refund(tx: DbTx, task: Task, delta: number) {
   await tx.update(users).set({ creditBalance: sql`${users.creditBalance} + ${delta}` }).where(eq(users.id, task.userId));
   await tx.insert(creditLedger).values({ userId: task.userId, delta, reason: "refund", taskId: task.id });
+}
+
+/** 只允许取消尚未被 worker 领取的个人创作，状态变更与退点在同一事务内完成。 */
+export async function cancelStudioTask(userId: string, taskId: string) {
+  return getDb().transaction(async (tx) => {
+    const [task] = await tx.update(tasks)
+      .set({ status: "canceled", finishedAt: new Date() })
+      .where(and(
+        eq(tasks.id, taskId), eq(tasks.userId, userId), eq(tasks.status, "queued"),
+        isNull(tasks.startedAt), isNull(tasks.batchId), isNull(tasks.canvasId), isNull(tasks.apiTokenId),
+      )).returning();
+    if (!task) return null;
+    await refund(tx, task, task.cost);
+    return task.cost;
+  });
 }
 
 /** 标记失败并退回额度。可以重复调用，只会退一次。等着它出图的下游任务会跟着失败。 */

@@ -316,7 +316,11 @@ export const channelModels = pgTable(
 
 export type VideoMode = "first_frame" | "first_last" | "text_to_video" | "omni_ref";
 
+type StudioFrame = { kind: "result" | "upload" | "product"; id: string };
+
 export type TaskInput = {
+  /** 工作台保留可重新校验的素材引用，复用时不能直接提交存储路径。 */
+  frames?: { firstFrame?: StudioFrame; lastFrame?: StudioFrame; references?: StudioFrame[] };
   prompt: string;
   /** 用户自己写的补充描述，用于界面展示。 */
   userPrompt?: string;
@@ -333,6 +337,8 @@ export type TaskInput = {
   seed?: number;
   /** 画布 / 工作流任务：发起的节点 id */
   nodeId?: string;
+  /** 返回批次的精修候选，保留原任务作为该格的生成记录。 */
+  batchSource?: string;
   /**
    * 画布任务的参考图，按顺序。{ task } 是还没出图的上游任务，出图后换成它的第一张结果，
    * 然后写入 referenceImageKeys 并转为 queued。
@@ -456,3 +462,8 @@ export type ProviderProtocol = (typeof providerProtocol.enumValues)[number];
 export type ToolKind = (typeof toolKind.enumValues)[number];
 export type TaskStatus = (typeof taskStatus.enumValues)[number];
 export type CutoutStatus = (typeof cutoutStatus.enumValues)[number];
+
+export const studioLibraries = pgTable("studio_libraries", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  content: jsonb("content").notNull(),
+});

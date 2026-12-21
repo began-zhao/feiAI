@@ -26,6 +26,7 @@ export interface PoolItem {
 
 export interface DemoState {
   data: DemoDataset;
+  books?: import("@/lib/library").Books;
   /** 预置结果池（载入数据集时算好，之后不变） */
   pool: PoolItem[];
   /** 模拟 worker 处理到的时间点（毫秒） */
@@ -78,7 +79,7 @@ function buildPool(d: DemoDataset): PoolItem[] {
 async function seed(): Promise<DemoState> {
   const data = await fetchJson<DemoDataset>("/demo/data.json");
   await files.clear();
-  return { data, pool: buildPool(data), clock: Date.now(), finishAt: {}, counters: {} };
+  return { data, books:data.books, pool: buildPool(data), clock: Date.now(), finishAt: {}, counters: {} };
 }
 
 async function load(): Promise<DemoState> {

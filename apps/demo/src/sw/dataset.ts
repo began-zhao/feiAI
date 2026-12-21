@@ -41,6 +41,7 @@ export interface DemoDataset {
   layoutPreviews: Record<string, { key: string; at: number }>;
   /** 首页展示的结果 id */
   showcase: string[];
+  books?: import("@/lib/library").Books;
 }
 
 const DATE_KEY = /At$/;

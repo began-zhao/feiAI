@@ -165,6 +165,7 @@ export const createBatchSchema = z.object({
 
 /** 列：模板矩阵是模板 id，工作流批次是输出节点 id。 */
 export const rerunCellSchema = z.object({ productId: z.uuid("商品 id 无效"), column: z.string().min(1).max(64) });
+export const batchVersionSchema = z.object({result:z.uuid(),replace:z.boolean().default(false)});
 export const pickSchema = z.object({ picked: z.boolean() });
 
 export const createMemberSchema = z.object({

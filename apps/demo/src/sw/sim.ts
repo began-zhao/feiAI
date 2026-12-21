@@ -95,6 +95,17 @@ export function enqueueTasks(
 
 // ---------------------------------------------------------------- 完成 / 失败
 
+export function cancelStudioTask(s: DemoState, taskId: string) {
+  const t = s.data.tasks.find(t => t.id === taskId && t.userId === s.data.meId);
+  if (!t || t.canvasId || t.batchId || t.apiTokenId || (t.status !== "queued" && t.status !== "running")) return null;
+  t.status = "canceled";
+  t.lockedAt = null;
+  t.finishedAt = new Date();
+  delete s.finishAt[t.id];
+  me(s).creditBalance += t.cost;
+  return t.cost;
+}
+
 function failTask(s: DemoState, t: Task, error: string, code: string, at: number) {
   if (t.status !== "blocked" && t.status !== "queued" && t.status !== "running") return;
   t.status = "failed";

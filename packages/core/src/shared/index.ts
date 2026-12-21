@@ -76,6 +76,7 @@ export function cellKeyOf(batch: BatchShape, input: TaskInput): string | null {
 export function latestPerCell<T extends { input: TaskInput; createdAt: Date }>(batch: BatchShape, list: T[]): Map<string, T> {
   const map = new Map<string, T>();
   for (const t of list) {
+    if(t.input.batchSource) continue;
     const key = cellKeyOf(batch, t.input);
     if (!key) continue;
     const prev = map.get(key);

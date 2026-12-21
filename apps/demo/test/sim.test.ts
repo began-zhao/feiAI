@@ -1,7 +1,7 @@
 import type { TaskSpec } from "@feiai/core/task-spec";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DemoDataset } from "../src/sw/dataset";
-import { NO_PRESET, advance, enqueueTasks, me, releaseBlocked, resultsOf } from "../src/sw/sim";
+import { NO_PRESET, advance, cancelStudioTask, enqueueTasks, me, releaseBlocked, resultsOf } from "../src/sw/sim";
 import type { DemoState, PoolItem } from "../src/sw/store";
 
 const T0 = new Date("2026-06-01T08:00:00Z").getTime();
@@ -188,4 +188,22 @@ describe("演示站的图片编辑", () => {
     // 原图尺寸从上游结果里取
     expect(resultsOf(s, [down!.id]).get(down!.id)!.map((r) => [r.width, r.height])).toEqual([[800, 800]]);
   });
+});
+
+it("生成记录取消运行中的模拟任务只退一次，不影响批次或其他人的任务", () => {
+  const s = state();
+  const [task] = enqueueTasks(s, [spec()]);
+  advance(s);
+  expect(task!.status).toBe("running");
+  expect(cancelStudioTask(s, task!.id)).toBe(10);
+  expect(cancelStudioTask(s, task!.id)).toBeNull();
+  expect(me(s).creditBalance).toBe(1000);
+  advance(s, T0 + 60000);
+  expect(s.data.results).toHaveLength(0);
+  const [batch] = enqueueTasks(s,[spec()],{batchId:"b"});
+  const [other] = enqueueTasks(s,[spec()]);
+  other!.userId="u2";
+  expect(cancelStudioTask(s,batch!.id)).toBeNull();
+  expect(cancelStudioTask(s,other!.id)).toBeNull();
+  expect(me(s).creditBalance).toBe(980);
 });

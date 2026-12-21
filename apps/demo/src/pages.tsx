@@ -13,6 +13,7 @@ import { ImageEditor } from "@/components/edit/image-editor";
 import { editorKey } from "@/lib/edit-source";
 import { ProductsScreen } from "@/components/products/products-screen";
 import { TemplatesScreen } from "@/components/templates/templates-screen";
+import { SkillsScreen } from "@/components/library/skills";
 import { Studio } from "@/components/studio/studio";
 import { TasksScreen } from "@/components/tasks/tasks-screen";
 import { PageError } from "./page-error";
@@ -49,6 +50,11 @@ export function usePageData<N extends PageName>(name: N, params: Record<string, 
 
   if (error) throw error;
   return state && state.url === url ? state.data : null;
+}
+
+export function SkillsPage() {
+  const d = usePageData("studio");
+  return d && <SkillsScreen {...d} />;
 }
 
 export function StudioPage() {

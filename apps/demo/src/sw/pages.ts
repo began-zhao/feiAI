@@ -106,13 +106,13 @@ const loaders: { [N in PageName]: Loader<N> } = {
     const parsed = schema.safeParse(raw);
     const p = parsed.success ? parsed.data : schema.parse({});
     const { items, next } = listAssets(s, {
-      userId: p.scope === "mine" ? s.data.meId : undefined,
+      userId: raw.scope === "mine" ? s.data.meId : undefined,
       tool: p.tool,
       media: "all",
       q: p.q,
       pickedOnly: p.picked === "1",
     });
-    const filters: AssetFilters = { scope: p.scope, tool: p.tool ?? "", q: p.q ?? "", picked: p.picked === "1" };
+    const filters: AssetFilters = { scope: raw.scope==="mine"?"mine":"team", tool: p.tool ?? "", q: p.q ?? "", picked: p.picked === "1" };
     return { filters, initialItems: items.map((a) => toAssetView(a, s.data.meId)), initialNext: next, presets: EXPORT_PRESETS };
   },
 

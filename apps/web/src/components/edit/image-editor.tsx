@@ -105,7 +105,8 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
   const searchParams = useSearchParams();
   const rawReturnTo = searchParams.get("returnTo");
   const returnTo =
-    rawReturnTo && (rawReturnTo.startsWith("/canvas/") || rawReturnTo.startsWith("/batch/")) ? rawReturnTo : null;
+    rawReturnTo && /^\/(canvas\/|batch\/|(?:studio|skills|assets)(?:\?|$))/.test(rawReturnTo) ? rawReturnTo : null;
+  const origin=returnTo?.startsWith("/skills")?"技能详情":returnTo?.startsWith("/assets")?"作品详情":returnTo?.startsWith("/studio")?returnTo.includes("case=")?"案例":"生成记录":null;
   const isBatchReturn = Boolean(returnTo?.startsWith("/batch/"));
   const returnTitle = searchParams.get("returnTitle") || (isBatchReturn ? "批量审图" : "当前画布");
 
@@ -307,8 +308,23 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
   const bigUpscale = op === "upscale" && W && Math.max(W, H) * scale > MAX_UPSCALE_SIDE;
   const isStarred = current.kind === "result" && starredIds.has(current.id);
 
-  function applyAndReturnToCanvas() {
+  async function applyAndReturnToCanvas() {
     if (!returnTo) return;
+    if(origin||isBatchReturn){
+      const dest=new URL(returnTo,location.origin);
+      if(isBatchReturn && current.taskId && current.id!==dest.searchParams.get("result")){
+        setBusy(true);
+        const r=await api("/api/batches/"+dest.pathname.split("/")[2]+"/versions",{body:{result:current.id}});
+        setBusy(false);
+        if(!r.ok){toast.error(r.error);return;}
+        dest.searchParams.set("result",current.id);
+      }
+      if(current.kind==="result" && current.taskId && origin==="生成记录") dest.searchParams.set("detail",current.id);
+      if(current.kind==="result"&&origin==="作品详情")dest.searchParams.set("result",current.id);
+      if(current.taskId&&(origin==="案例"||origin==="技能详情"))dest.searchParams.set("task",current.taskId);
+      router.push(dest.pathname+dest.search);
+      return;
+    }
     const canvasId = returnTo.replace(/^\/canvas\//, "").split(/[/?#]/)[0];
     if (canvasId && current.kind === "result") {
       try {
@@ -335,7 +351,7 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
             >
               <ArrowLeft className="size-3.5" strokeWidth={1.85} />
               <span className="max-w-[180px] truncate">
-                {isBatchReturn ? `返回批次「${returnTitle}」` : `返回画布「${returnTitle}」`}
+                {origin?"返回"+origin:isBatchReturn ? `返回批次「${returnTitle}」` : `返回画布「${returnTitle}」`}
               </span>
             </Link>
           ) : (
@@ -356,7 +372,7 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
           )}
           {returnTo && (
             <span className="hidden shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-text sm:inline">
-              {isBatchReturn ? "来自批量" : "来自画布"}
+              {origin?"来自"+origin:isBatchReturn ? "来自批量" : "来自画布"}
             </span>
           )}
         </div>
@@ -402,11 +418,12 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
           {returnTo && (
             <button
               type="button"
-              onClick={applyAndReturnToCanvas}
+              disabled={busy||!!follow}
+              onClick={()=>void applyAndReturnToCanvas()}
               className="inline-flex h-8 items-center gap-1.5 rounded-full bg-cta-bg px-3.5 font-semibold text-cta-fg transition-opacity hover:opacity-90"
             >
               <Check className="size-3.5" strokeWidth={2.2} />
-              <span>{isBatchReturn ? "完成并返回批次" : "完成并带回画布"}</span>
+              <span>{origin?"完成并返回"+origin:isBatchReturn ? "完成并返回批次" : "完成并带回画布"}</span>
             </button>
           )}
         </div>

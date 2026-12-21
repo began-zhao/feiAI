@@ -35,6 +35,11 @@ export interface AssetRow {
   taskId: string;
   tool: ToolKind;
   model: string;
+  provider: string;
+  userPrompt: string | null;
+  aspectRatio: string;
+  templateId: string | null;
+  sourceResultId: string | null;
   batchId: string | null;
   userId: string;
   userName: string;
@@ -76,6 +81,11 @@ function baseQuery(where: SQL | undefined) {
       taskId: tasks.id,
       tool: tasks.tool,
       model: tasks.model,
+      provider: tasks.provider,
+      userPrompt: sql<string | null>`${tasks.input}->>'userPrompt'`,
+      aspectRatio: sql<string>`${tasks.input}->>'aspectRatio'`,
+      templateId: templates.id,
+      sourceResultId: tasks.sourceResultId,
       batchId: tasks.batchId,
       userId: users.id,
       userName: users.name,
