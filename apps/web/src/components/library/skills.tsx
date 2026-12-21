@@ -52,7 +52,8 @@ export function HomeSkills({
   const [prev, setPrev] = useState(false);
   const [next, setNext] = useState(false);
   function measure() {
-    const el = rail.current!;
+    const el = rail.current;
+    if (!el) return;
     setPrev(el.scrollLeft > 2);
     setNext(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
   }
