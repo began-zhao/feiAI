@@ -4,6 +4,7 @@ import {
   Images,
   Layers,
   LayoutTemplate,
+  Library,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
@@ -47,6 +48,7 @@ const PRIMARY_ITEMS: NavItem[] = [
     icon: LayoutTemplate,
     match: (p) => p.startsWith("/layouts") || p.startsWith("/templates"),
   },
+  { href: "/skills", label: "技能库", icon: Library },
   {
     href: "/assets",
     label: "资产中心",

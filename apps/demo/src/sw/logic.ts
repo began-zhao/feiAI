@@ -102,7 +102,9 @@ export function createTask(
       };
     }
   }
-  return enqueueTasks(s, [buildSpec(specArgs, lookup(s))])[0]!;
+  const spec = buildSpec(specArgs, lookup(s));
+  if (toResolve.length) spec.input.frames = { firstFrame, lastFrame, references };
+  return enqueueTasks(s, [spec])[0]!;
 }
 
 // ---------------------------------------------------------------- 画布编译（对应 canvas/run.ts）
@@ -698,28 +700,7 @@ export function pickedFiles(s: DemoState, batchId: string): { batch: Batch; file
 
 // ---------------------------------------------------------------- 作品库（对应 assets.ts）
 
-export interface AssetRow {
-  id: string;
-  storageKey: string;
-  mime: string | null;
-  width: number | null;
-  height: number | null;
-  type: "image" | "video";
-  posterKey: string | null;
-  durationMs: number | null;
-  picked: boolean;
-  createdAt: Date;
-  taskId: string;
-  tool: Task["tool"];
-  model: string;
-  batchId: string | null;
-  userId: string;
-  userName: string;
-  productId: string | null;
-  sku: string | null;
-  productName: string | null;
-  templateName: string | null;
-}
+export type AssetRow = import("@feiai/core").AssetRow;
 
 function assetRows(s: DemoState): AssetRow[] {
   const tasks = new Map(s.data.tasks.map((t) => [t.id, t]));
@@ -747,6 +728,11 @@ function assetRows(s: DemoState): AssetRow[] {
         taskId: t.id,
         tool: t.tool,
         model: t.model,
+        provider: t.provider,
+        userPrompt: t.input.userPrompt ?? null,
+        aspectRatio: t.input.aspectRatio,
+        templateId: tpl?.id ?? null,
+        sourceResultId: t.sourceResultId,
         batchId: t.batchId,
         userId: u.id,
         userName: u.name,

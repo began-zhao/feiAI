@@ -4,13 +4,14 @@
  */
 import type { GraphEdge, GraphNode } from "@feiai/core/canvas-graph";
 import type { LayoutDoc } from "@feiai/core/layout";
-import { fileUrl } from "@feiai/core/shared";
+import { cellKeyOf, fileUrl } from "@feiai/core/shared";
 import { AppError } from "@feiai/core/task-spec";
 import {
   createApiTokenSchema,
   adjustCreditsSchema,
   assetQuerySchema,
   createBatchSchema,
+  batchVersionSchema,
   createCanvasSchema,
   createEditSchema,
   createLayoutSchema,
@@ -45,8 +46,9 @@ import * as C from "./catalog";
 import * as E from "./edits";
 import * as L from "./logic";
 import { loadPage } from "./pages";
-import { advance, me, tasksWhere } from "./sim";
+import { advance, cancelStudioTask, me, tasksWhere } from "./sim";
 import { resetState, withState, type DemoState } from "./store";
+import { actionSchema, emptyBook, libraryView, references, updateBook, visibleResults, type Books } from "@/lib/library";
 import { taskView } from "./views";
 import * as T from "./tokens";
 
@@ -115,10 +117,33 @@ on("GET", "/api/tasks", ({ url, s }) => {
   });
 });
 
+on("POST", "/api/tasks/:id/cancel", ({ s, params }) => {
+  const refunded = cancelStudioTask(s, id(params[0]));
+  if (refunded === null) throw new HttpError(409, "任务已结束，无法取消");
+  return json({ refunded });
+});
+
 on("POST", "/api/tasks", async ({ req, s }) => {
   const body = createTaskSchema.parse(await req.json());
   const task = L.createTask(s, body);
   return json({ id: task.id }, 201);
+});
+
+on("POST", "/api/batches/:id/versions",async ({req,params,s})=>{
+  const batch=L.ownBatch(s,id(params[0]));
+  const {result,replace}=batchVersionSchema.parse(await req.json());
+  const {rootResultId}=E.editHistory(s,result);
+  const taskOf=(rid:string|null)=>s.data.tasks.find(t=>t.id===s.data.results.find(r=>r.id===rid)?.taskId);
+  const source=taskOf(rootResultId);
+  const edit=taskOf(result);
+  if(!rootResultId||source?.batchId!==batch.id||!cellKeyOf(batch,source.input)||!edit||edit.userId!==s.data.meId||
+    edit.tool!=="edit"||edit.status!=="succeeded"||edit.canvasId||edit.batchId&&edit.batchId!==batch.id)
+    throw new HttpError(400,"精修版本与原批次不匹配");
+  const {productId,templateId,nodeId}=source.input;
+  edit.input={...edit.input,productId,templateId,nodeId,batchSource:rootResultId};
+  edit.batchId=batch.id;
+  if(replace){L.setPicked(s,rootResultId,false);L.setPicked(s,result,true);}
+  return json({ok:true});
 });
 
 on("PATCH", "/api/results/:id", async ({ req, params, s }) => {
@@ -256,7 +281,39 @@ on("POST", "/api/edits", async ({ req, s }) => {
 
 on("GET", "/api/edits/history", ({ url, s }) => json(E.loadEditHistory(s, id(url.searchParams.get("result") ?? undefined))));
 
+function demoLibrary(s: DemoState) {
+  const { meId, users, showcase, tasks, results } = s.data;
+  const team = users.filter(u => !u.disabled).map(({id,name,role}) => ({id,name,role}));
+  const media = (ids: string[]) => L.assetsByIds(s,ids).map(a => toAssetView(a,meId));
+  if (!s.books) {
+    const books: Books = {};
+    for (const a of media(showcase)) {
+      const owner = tasks.find(t => t.id === results.find(r => r.id === a.id)?.taskId)?.userId;
+      if (!owner) continue;
+      const book = books[owner] ??= emptyBook();
+      book.cases.push({ result:a.id, name:a.templateName || a.productName || "自由创作",
+        prompt:a.userPrompt || a.templateName || "自然柔光，保留主体细节", created:Date.parse(a.createdAt) });
+    }
+    s.books = books;
+  }
+  return { meId, team, media, books: s.books };
+}
+
+on("GET", "/api/library", ({ s }) => {
+  const { meId, team, media, books } = demoLibrary(s);
+  return json(libraryView(meId, team, books, media(visibleResults(meId, books))));
+});
+on("POST", "/api/library", async ({ s, req }) => {
+  const { meId, team, media, books } = demoLibrary(s);
+  const action = actionSchema.parse(await req.json());
+  const error = updateBook(books[meId] ??= emptyBook(), action, meId, media(references(action)), team, books);
+  if (error) throw new HttpError(400, error);
+  return json({ ok:true });
+});
+
 on("GET", "/api/assets", ({ url, s }) => {
+  const result = url.searchParams.get("result");
+  if(result) return json({items:L.assetsByIds(s,[id(result)]).map(a=>toAssetView(a,s.data.meId)),next:null});
   const p = assetQuerySchema.parse(Object.fromEntries(url.searchParams));
   const { items, next } = L.listAssets(s, {
     userId: p.scope === "mine" ? s.data.meId : undefined,

@@ -112,7 +112,7 @@ export function TemplatesScreen({ templates, isAdmin }: TemplatesData) {
             {t.canEdit && (
               <button
                 type="button"
-                title="编辑配方"
+                title="编辑模板"
                 aria-label={`编辑 ${t.name}`}
                 disabled={!!busy}
                 onClick={() => setEditing({ mode: "edit", template: t })}
@@ -261,7 +261,7 @@ export function TemplatesScreen({ templates, isAdmin }: TemplatesData) {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 type="search"
-                placeholder="搜索名称或配方…"
+                placeholder="搜索名称或提示词…"
                 aria-label="搜索模板"
                 className="h-7.5 w-full rounded-full border border-border bg-pill pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3 focus:border-border-strong"
               />
@@ -471,7 +471,7 @@ function TemplateForm({ editing, onDone, onCancel }: { editing: Editing; onDone:
         <Field label="模板名称">
           <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={30} placeholder="北欧暖木晨光" className={`${inputCls} rounded-xl`} />
         </Field>
-        <Field label="提示词配方" hint={meta.hint}>
+        <Field label="提示词" hint={meta.hint}>
           <textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}

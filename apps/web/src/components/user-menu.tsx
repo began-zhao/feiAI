@@ -1,4 +1,5 @@
 "use client";
+import { Inbox } from "./library/work";
 
 import * as Popover from "@radix-ui/react-popover";
 import { Code2, KeyRound, LogOut, Settings } from "lucide-react";
@@ -52,6 +53,7 @@ export function UserMenu({ name, email, role }: { name: string; email: string; r
               </div>
               <div className="mt-0.5 truncate text-xs text-fg-3">{email}</div>
             </div>
+            <Inbox close={()=>setOpen(false)}/>
             <div className="mb-1 border-t border-line" />
 
             {role === "admin" ? (

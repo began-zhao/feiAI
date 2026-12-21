@@ -6,13 +6,10 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
-  Film,
-  Layers,
   Loader2,
   Lock,
   Pin,
   Plus,
-  Scissors,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -20,7 +17,6 @@ import {
   Upload,
   Volume2,
   Wand2,
-  Workflow,
   X,
   Zap,
 } from "lucide-react";
@@ -32,9 +28,15 @@ import { TemplateSwatch } from "@/components/template-swatch";
 import type { ModelView, ProductView, TaskView, TemplateView, WorkflowView } from "@/lib/types";
 import { ProductThumb } from "../product-thumb";
 import { toast } from "../toast";
-import { Dialog } from "../ui";
+import { CaseWall, FlowDialog } from "../library/wall";
+import { HomeSkills, QuickSkills, SkillChip } from "../library/skills";
+import { blank, SkillForm } from "../library/forms";
+import { useLibrary } from "../library/context";
+import { fields, renderPrompt, type Skill } from "@/lib/library";
+import type { Selection } from "../library/generator";
 import { nearestRatio } from "./first-frame-picker";
-import { TaskFeed } from "./task-feed";
+import { groupFeedTasks } from "@/lib/feed";
+import { TaskFeed, readFeedState, type FeedState } from "./task-feed";
 
 type MediaMode = "image" | "video";
 type VideoMode = "first_frame" | "first_last" | "text_to_video" | "omni_ref";
@@ -84,22 +86,6 @@ const CAMERA_PRESET_META: Record<string, { group: (typeof CAMERA_GROUP_ORDER)[nu
   自然微动: { group: "氛围大片运镜", icon: "〰", desc: "商品稳固不动，蒸汽、水波与树影轻柔微动" },
 };
 
-type ShowcaseKind = "scene" | "video" | "workflow";
-
-interface ShowcaseCase {
-  id: string;
-  kind: ShowcaseKind;
-  badge: string;
-  title: string;
-  author: string;
-  model: string;
-  ratio: Ratio;
-  imageUrl: string | null;
-  template?: TemplateView;
-  productId?: string;
-  prompt: string;
-}
-
 const RATIO_SPECS: { id: Ratio; label: string; platform: string; bw: number; bh: number; imgPx: string; vidPx: string }[] = [
   { id: "1:1", label: "1:1", platform: "淘宝/天猫", bw: 16, bh: 16, imgPx: "1024 × 1024", vidPx: "720 × 720" },
   { id: "3:4", label: "3:4", platform: "小红书/京东", bw: 13, bh: 17, imgPx: "896 × 1152", vidPx: "640 × 854" },
@@ -124,17 +110,19 @@ export function Studio(props: {
   initialTasks: TaskView[];
 }) {
   const router = useRouter();
+  const [feedState, setFeedState] = useState<FeedState>({filter:"all",view:"flow",query:""});
   const [homeSubView, setHomeSubView] = useState<"discover" | "feed">("discover");
   const [topbarSlot, setTopbarSlot] = useState<HTMLElement | null>(null);
   const [showMiniDock, setShowMiniDock] = useState(false);
   const [heroMode, setHeroMode] = useState<"gen" | "canvas">("gen");
   const [mediaMode, setMediaMode] = useState<MediaMode>("image");
   const [videoMode, setVideoMode] = useState<VideoMode>("first_frame");
-  const [showcaseTab, setShowcaseTab] = useState<"all" | ShowcaseKind>("all");
-  const [showcaseSearch, setShowcaseSearch] = useState("");
-  const [activeCase, setActiveCase] = useState<ShowcaseCase | null>(null);
-  const [swapSkuId, setSwapSkuId] = useState<string | undefined>(() => props.products[0]?.id);
-  const [casePromptOpen, setCasePromptOpen] = useState(false);
+  const [skill,setSkill]=useState<Skill>();
+  const [quick,setQuick]=useState(false);
+  const [tune,setTune]=useState(false);
+  const [workflow,setWorkflow]=useState<WorkflowView>();
+  const [undo,setUndo]=useState<(()=>void)>();
+  const {save}=useLibrary();
 
   // 图片模式灵活参考来源：支持「不选图（默认自由生成）」「商品库 SKU」「临时上传图（免建档）」
   const [productId, setProductId] = useState<string | undefined>(undefined);
@@ -171,6 +159,7 @@ export function Studio(props: {
 
   // 任务队列与提交态
   const [tasks, setTasks] = useState<TaskView[]>(props.initialTasks);
+  const feedTasks = useMemo(() => groupFeedTasks(tasks), [tasks]);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingRef, setUploadingRef] = useState(false);
   const [recentCanvases, setRecentCanvases] = useState<{ id: string; name: string; nodes: number; updatedAt: string }[]>([]);
@@ -204,7 +193,9 @@ export function Studio(props: {
       const view = sp.get("view");
       const mode = sp.get("mode");
       const pid = sp.get("productId");
+      if(sp.has("case"))return;
       if (view === "feed") {
+        setFeedState(readFeedState(sp));
         setHomeSubView("feed");
         scheduleCleanUrl();
       } else if (mode === "canvas") {
@@ -284,7 +275,7 @@ export function Studio(props: {
         });
         setRecentCanvases(sorted.slice(0, 4));
       }
-      if (wJson?.workflows) setTeamWorkflows(wJson.workflows.slice(0, 3));
+      if (wJson?.workflows) setTeamWorkflows(wJson.workflows);
     });
     return () => {
       alive = false;
@@ -311,35 +302,6 @@ export function Studio(props: {
     }
   }
 
-  async function openWorkflowInCanvas(w: WorkflowView) {
-    if (launchingCanvas) return;
-    if (w.canvasId) {
-      router.push(`/canvas/${w.canvasId}`);
-      return;
-    }
-    setLaunchingCanvas(`wf:${w.id}`);
-    try {
-      const res = await fetch(`/api/workflows/${w.id}/fork`, { method: "POST" });
-      const json = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
-      if (!res.ok || !json.id) {
-        toast.error(json.error ?? "打开工作流失败");
-        return;
-      }
-      router.push(`/canvas/${json.id}`);
-    } finally {
-      setLaunchingCanvas(null);
-    }
-  }
-
-  function openLatestOrNewCanvas() {
-    const latest = recentCanvases[0];
-    if (latest) {
-      router.push(`/canvas/${latest.id}`);
-      return;
-    }
-    void launchNewCanvas("latest", "未命名画布");
-  }
-
   const product = useMemo(() => props.products.find((p) => p.id === productId), [props.products, productId]);
   const template = useMemo(() => props.templates.find((t) => t.id === templateId), [props.templates, templateId]);
 
@@ -350,11 +312,12 @@ export function Studio(props: {
   // 自动推导后端 tool，100% 兼容 /api/tasks 协议
   const effectiveTool: BackendTool = useMemo(() => {
     if (mediaMode === "video") return "video";
+    if (skill && !template) return skill.tool;
     if (template?.tool === "white_bg") return "white_bg";
     if (template?.tool === "scene") return "scene";
     if ((product || uploadedRef) && lockProduct) return "scene";
     return "free";
-  }, [mediaMode, template, product, uploadedRef, lockProduct]);
+  }, [mediaMode, template, product, uploadedRef, lockProduct,skill]);
 
   const toolModels = useMemo(() => {
     const filtered = props.models.filter((m) => m.tools.includes(effectiveTool));
@@ -384,16 +347,21 @@ export function Studio(props: {
 
   const hasRef = !!(uploadedRef || product);
   const activeVideoModeMeta = VIDEO_MODES.find((m) => m.id === videoMode) ?? VIDEO_MODES[0]!;
+  const promptProduct=isVideo?props.products.find(p=>p.id===videoStart?.productId):product;
+  const finalPrompt=skill?renderPrompt(skill,promptProduct,userPrompt):userPrompt.trim();
+  const needsProduct=skill&&(skill.tool!=="free"||skill.prompt.includes("{商品}"))&&!(isVideo?videoStart:hasRef);
   const canSubmitVideo =
     videoMode === "text_to_video"
-      ? Boolean(userPrompt.trim() || template)
+      ? Boolean(finalPrompt || template)
       : videoMode === "omni_ref"
         ? Boolean(omniRefs.length > 0 || userPrompt.trim() || template)
         : Boolean(videoStart);
   const canSubmit =
-    !!activeModel &&
+    !!activeModel && !needsProduct && finalPrompt.length<=1000 &&
+    !(skill&&fields(skill.prompt).some(k=>!skill.values[k]?.trim())) &&
+    !(skill&&modelTier==="manual"&&!manualModelKey) &&
     !submitting &&
-    (isVideo ? canSubmitVideo : Boolean(userPrompt.trim() || template || product || uploadedRef));
+    (isVideo ? canSubmitVideo : Boolean(finalPrompt || template || product || uploadedRef));
 
   const recentGeneratedImages = useMemo<VideoSlotItem[]>(() => {
     const out: VideoSlotItem[] = [];
@@ -522,6 +490,7 @@ export function Studio(props: {
   }
 
   function switchMediaMode(next: MediaMode) {
+    if(next!==mediaMode){setSkill(undefined);setUndo(undefined);}
     setMediaMode(next);
     if (next === "video") {
       if (template && template.tool !== "video") setTemplateId(undefined);
@@ -602,19 +571,6 @@ export function Studio(props: {
     setAssistPopOpen(false);
   }
 
-  function applyQuickTemplate(tpl: TemplateView) {
-    setHeroMode("gen");
-    if (tpl.tool === "video") {
-      switchMediaMode("video");
-      setTemplateId(tpl.id);
-    } else {
-      setMediaMode("image");
-      setTemplateId(tpl.id);
-      setRatio(tpl.tool === "white_bg" ? "1:1" : "3:4");
-    }
-    toast(`已套用「${tpl.name}」`);
-  }
-
   // 挂载顶栏左侧槽位（创作与案例 | 生成记录）与滚动悬浮回顶胶囊
   useEffect(() => {
     setTopbarSlot(document.getElementById("shell-topbar-left"));
@@ -635,172 +591,99 @@ export function Studio(props: {
     );
   }
 
-  // 团队精选案例墙（优先真实成片，不足时用模板与画布流示例补齐，保证视觉饱满）
-  const showcaseCases = useMemo<ShowcaseCase[]>(() => {
-    const cases: ShowcaseCase[] = [];
-    const seen = new Set<string>();
-    const succeeded = tasks.filter((t) => t.status === "succeeded" && t.results.length > 0);
-    for (const t of succeeded) {
-      const r = t.results.find((x) => x.picked) ?? t.results[0];
-      if (!r || seen.has(r.id)) continue;
-      seen.add(r.id);
-      const prod = t.productId ? productMap.get(t.productId) : undefined;
-      const tpl = t.templateId ? templateMap.get(t.templateId) : undefined;
-      const kind: ShowcaseKind = t.tool === "video" ? "video" : "scene";
-      cases.push({
-        id: `task-${t.id}`,
-        kind,
-        badge: kind === "video" ? "主图视频" : t.tool === "white_bg" ? "棚拍白底" : "场景主图",
-        title: prod && tpl ? `${prod.name.split(" ")[0]} · ${tpl.name}` : tpl?.name ?? prod?.name ?? "精选商业成片",
-        author: prod ? prod.sku : "团队沉淀",
-        model: t.model,
-        ratio: (["1:1", "3:4", "9:16", "16:9"].includes(t.aspectRatio) ? t.aspectRatio : "1:1") as Ratio,
-        imageUrl: r.type === "video" ? r.posterUrl : r.url,
-        template: tpl,
-        productId: prod?.id,
-        prompt: t.userPrompt ?? (tpl ? `套用「${tpl.name}」风格配方` : "高质感电商主图商业摄影"),
-      });
-    }
-    for (const tpl of props.templates.slice(0, 6)) {
-      if (cases.some((c) => c.template?.id === tpl.id)) continue;
-      const kind: ShowcaseKind = tpl.tool === "video" ? "video" : "scene";
-      cases.push({
-        id: `tpl-${tpl.id}`,
-        kind,
-        badge: kind === "video" ? "主图视频" : tpl.tool === "white_bg" ? "棚拍白底" : "场景主图",
-        title: tpl.name,
-        author: "官方风格配方",
-        model: kind === "video" ? "Seedance 1.5 Pro" : "Seedream 4.5 Pro",
-        ratio: tpl.tool === "white_bg" ? "1:1" : kind === "video" ? "9:16" : "3:4",
-        imageUrl: tpl.coverUrl,
-        template: tpl,
-        prompt: `套用「${tpl.name}」电商视觉配方，保留商品外形与细节纹理`,
-      });
-    }
-    cases.push(
-      {
-        id: "wf-main-video",
-        kind: "workflow",
-        badge: "成熟画布流",
-        title: "商品主图 + 5s 视频一站流",
-        author: "4 节点 · 团队工作流",
-        model: "Seedream + Seedance",
-        ratio: "3:4",
-        imageUrl: cases[0]?.imageUrl ?? null,
-        template: sceneTemplates[0],
-        prompt: "先根据商品自动生成 4 张场景主图，选定最优图直连 5s 推镜视频节点并打包导出",
-      },
-      {
-        id: "wf-multi-platform",
-        kind: "workflow",
-        badge: "成熟画布流",
-        title: "SKU 白底 + 4平台尺寸直出",
-        author: "3 节点 · 团队工作流",
-        model: "Seedream + 响应式排版",
-        ratio: "1:1",
-        imageUrl: cases[2]?.imageUrl ?? cases[1]?.imageUrl ?? null,
-        template: whiteBgTemplates[0],
-        prompt: "先输出纯净白底主图，再自动同步导出淘宝 1:1 / 小红书 3:4 / 抖店 9:16 规范包",
-      },
-    );
-    return cases;
-  }, [tasks, productMap, templateMap, props.templates, sceneTemplates, whiteBgTemplates]);
-
-  const filteredCases = useMemo(() => {
-    const q = showcaseSearch.trim().toLowerCase();
-    return showcaseCases.filter(
-      (c) =>
-        (showcaseTab === "all" || c.kind === showcaseTab) &&
-        (!q || c.title.toLowerCase().includes(q) || c.prompt.toLowerCase().includes(q) || c.model.toLowerCase().includes(q)),
-    );
-  }, [showcaseCases, showcaseTab, showcaseSearch]);
-
-  function openCaseModal(c: ShowcaseCase) {
-    if (c.kind === "workflow") {
-      openLatestOrNewCanvas();
-      return;
-    }
-    setActiveCase(c);
-    setSwapSkuId(c.productId ?? props.products[0]?.id);
-    setCasePromptOpen(false);
-  }
-
-  function applyCaseToDock(c: ShowcaseCase, pid?: string) {
-    setActiveCase(null);
-    setHomeSubView("discover");
+  function applySkill({skill:s,productId:pid,extra}:Selection) {
+    const nextVideo=s.tool==="video";
+    setUndo(()=>()=>{
+      setMediaMode(mediaMode);setVideoMode(videoMode);setSkill(skill);setUserPrompt(userPrompt);
+      setProductId(productId);setUploadedRef(uploadedRef);setTemplateId(templateId);
+      setVideoStart(videoStart);setVideoEnd(videoEnd);setOmniRefs(omniRefs);
+      setRatio(ratio);setDuration(duration);setCount(count);setVideoCount(videoCount);
+      setModelTier(modelTier);setManualModelKey(manualModelKey);setUndo(undefined);
+    });
     setHeroMode("gen");
-    setMediaMode(c.kind === "video" ? "video" : "image");
-    setProductId(pid ?? c.productId);
-    setUploadedRef(null);
-    setTemplateId(c.template?.id);
-    setRatio(c.ratio);
-    setUserPrompt(c.prompt);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    toast("已将案例配方带入创作框，可直接微调或生成");
-  }
-
-  async function generateFromCase(c: ShowcaseCase, pid?: string) {
-    const targetMode: MediaMode = c.kind === "video" ? "video" : "image";
-    const pool = props.models.filter((m) => m.tools.includes(targetMode === "video" ? "video" : "scene"));
-    const chosenModel = pool[0] ?? activeModel;
-    if (!chosenModel) return toast.error("暂无可用生成模型");
-    setActiveCase(null);
-    setSubmitting(true);
-    try {
-      const tool: BackendTool =
-        targetMode === "video" ? "video" : c.template?.tool === "white_bg" ? "white_bg" : c.template ? "scene" : "free";
-      const res = await fetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tool,
-          providerId: chosenModel.providerId,
-          modelId: chosenModel.id,
-          productId: pid ?? c.productId,
-          templateId: c.template?.id,
-          userPrompt: c.prompt,
-          aspectRatio: c.ratio,
-          count: targetMode === "video" ? 1 : 4,
-          ...(targetMode === "video" ? { duration: 5, audio: false } : {}),
-        }),
-      });
-      if (!res.ok) {
-        const err = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "提交失败";
-        toast.error(err);
-        return;
-      }
-      toast.success("已用所选商品发起复刻生成");
-      setHomeSubView("feed");
-      await refresh();
-      router.refresh();
-    } finally {
-      setSubmitting(false);
+    setHomeSubView("discover");
+    setSkill(s);
+    setMediaMode(nextVideo?"video":"image");
+    const selected=pid?productMap.get(pid):isVideo?productMap.get(videoStart?.productId??""):product;
+    if(pid || isVideo && !nextVideo){
+      setProductId(selected?.id);setUploadedRef(null);
     }
+    if(nextVideo){
+      setVideoMode("first_frame");
+      if(pid||!isVideo)setVideoStart(selected?productToSlot(selected):uploadedRef?{ref:{kind:"upload",id:uploadedRef.id},url:uploadedRef.url,label:"参考图"}:null);
+      setVideoEnd(null);setOmniRefs([]);
+    }
+    setRatio(s.ratio);setDuration(s.duration);setCount(1);setVideoCount(1);
+    setTemplateId(s.templateId && templateMap.has(s.templateId)?s.templateId:undefined);
+    if(s.model){
+      if(props.models.some(m=>modelKeyOf(m)===s.model&&m.tools.includes(s.tool))){
+        setModelTier("manual");setManualModelKey(s.model);
+      }else {setModelTier("manual");setManualModelKey("");toast.error("原模型不可用，请先选择模型");}
+    }
+    if(extra)setUserPrompt(v=>[v,extra].filter(Boolean).join("，"));
+    setQuick(false);setRefPopOpen(false);
+    window.scrollTo({top:0,behavior:"smooth"});
   }
+  const received=useRef(false);
+  useEffect(()=>{
+    if(received.current)return;
+    const use=new URLSearchParams(location.search).get("use");
+    if(use!=="skill"&&use!=="clip")return;
+    received.current=true;
+    const key=use==="clip"?"fei:clip":"fei:studio";
+    const value=sessionStorage.getItem(key);
+    if(value){
+      if(use==="clip")setUserPrompt(value);
+      else applySkill(JSON.parse(value) as Selection);
+      sessionStorage.removeItem(key);
+    }
+    history.replaceState(null,"","/studio");
+  },[]);
 
   function handleReuseTask(t: TaskView) {
+    setSkill(undefined);
+    setUndo(undefined);
     setHomeSubView("discover");
     setHeroMode("gen");
     setMediaMode(t.tool === "video" ? "video" : "image");
     setProductId(t.productId ?? undefined);
     setUploadedRef(null);
+    setLockProduct(t.tool !== "free");
     setTemplateId(t.templateId ?? undefined);
     setUserPrompt(t.userPrompt ?? "");
     setRatio(t.aspectRatio as Ratio);
+    setModelTier("manual");
+    setManualModelKey(t.provider + "::" + t.model);
+    setVideoEnd(null);
+    setVideoStart(null);
+    setOmniRefs([]);
+    const slot = (ref: VideoSlotItem["ref"] | undefined, i: number): VideoSlotItem | null => {
+      if (!ref) return null;
+      const product = ref.kind === "product" && productMap.get(ref.id);
+      if (product) return productToSlot(product);
+      const url = t.frameUrls?.[i];
+      return url ? {ref, url, label: "参考图 " + (i+1)} : null;
+    };
     if (t.tool === "video") {
       setVideoMode(t.videoMode ?? "first_frame");
+      setAudio(t.audio ?? false);
       setVideoCount(Math.min(2, t.count));
       if (t.duration === 5 || t.duration === 10) setDuration(t.duration);
-      if (t.productId) {
-        const p = props.products.find((x) => x.id === t.productId);
-        const slot = p ? productToSlot(p) : null;
-        if (slot) setVideoStart(slot);
+      const prod = t.productId && productMap.get(t.productId);
+      if (t.videoMode === "omni_ref") {
+        setOmniRefs((t.frames?.references ?? []).map(slot).filter((s): s is VideoSlotItem => !!s));
+      } else if (t.videoMode !== "text_to_video") {
+        setVideoStart(slot(t.frames?.firstFrame,0) ?? (prod ? productToSlot(prod) : null));
+        setVideoEnd(slot(t.frames?.lastFrame,1));
       }
     } else {
       setCount(t.count);
+      const ref = t.frames?.firstFrame;
+      const url = t.frameUrls?.at(-1);
+      if (ref?.kind === "upload" && url) setUploadedRef({id:ref.id,url});
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
-    toast("已回填同批参数到创作框");
+    toast(t.needsFrames ? "已回填参数，旧记录请重新选择参考图" : "已回填同批参数到创作框");
   }
 
   async function generate() {
@@ -838,7 +721,7 @@ export function Studio(props: {
           providerId: activeModel.providerId,
           modelId: activeModel.id,
           templateId: template?.id,
-          userPrompt: userPrompt.trim() || undefined,
+          userPrompt: finalPrompt || undefined,
           aspectRatio: ratio,
           count: batchCount,
           ...videoPayload,
@@ -849,7 +732,10 @@ export function Studio(props: {
         toast.error(err);
         return;
       }
+      if(skill?.id)void save({type:"mark",kind:"uses",on:true,id:skill.id});
       toast.success(`已提交生成（消耗 ${cost} 点）`);
+      setFeedState(prev => ({filter:"all", view:prev.view, query:""}));
+      window.scrollTo({top:0});
       setHomeSubView("feed");
       await refresh();
       router.refresh();
@@ -864,14 +750,6 @@ export function Studio(props: {
     if (!q) return props.products;
     return props.products.filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q));
   }, [props.products, skuSearch]);
-
-  const quickRecipes = useMemo(() => {
-    const picks: TemplateView[] = [];
-    if (whiteBgTemplates[0]) picks.push(whiteBgTemplates[0]);
-    picks.push(...sceneTemplates.slice(0, 3));
-    if (videoTemplates[0]) picks.push(videoTemplates[0]);
-    return picks;
-  }, [whiteBgTemplates, sceneTemplates, videoTemplates]);
 
   const assembledPreview = useMemo(() => {
     const parts: string[] = [];
@@ -888,10 +766,10 @@ export function Studio(props: {
       if (product) parts.push(`【商品】${product.name}（${product.sku}）`);
       if (uploadedRef) parts.push("【参考图】已上传临时图");
     }
-    if (userPrompt.trim()) parts.push(`【描述】${userPrompt.trim()}`);
+    if (finalPrompt) parts.push(`【描述】${finalPrompt}`);
     if (hasRef && lockProduct && !isVideo) parts.push("【护栏】锁定商品外形与 Logo 不变形");
     return parts.join(" + ");
-  }, [isVideo, activeVideoModeMeta, videoMode, videoStart, videoEnd, omniRefs, template, product, uploadedRef, userPrompt, hasRef, lockProduct]);
+  }, [isVideo, activeVideoModeMeta, videoMode, videoStart, videoEnd, omniRefs, template, product, uploadedRef, finalPrompt, hasRef, lockProduct]);
 
   const refThumbUrl = uploadedRef?.url ?? product?.imageUrl ?? product?.originalUrl ?? null;
 
@@ -914,7 +792,7 @@ export function Studio(props: {
         }`}
       >
         <span>生成记录</span>
-        <span className="text-[11px] opacity-75 tabular-nums">{tasks.length}</span>
+        <span className="text-[11px] opacity-75 tabular-nums">{feedTasks.length}</span>
       </button>
     </div>
   );
@@ -950,7 +828,23 @@ export function Studio(props: {
       {homeSubView === "feed" ? (
         <div className="relative z-10 w-full pt-2">
           <TaskFeed
-            tasks={tasks}
+            tasks={feedTasks}
+            state={feedState}
+            setState={setFeedState}
+            onRefresh={refresh}
+            onVideo={asset => {
+              setSkill(undefined);
+              setUndo(undefined);
+              setHeroMode("gen");
+              setMediaMode("video");
+              setVideoMode("first_frame");
+              setVideoStart({ref:{kind:"result",id:asset.id},url:asset.url,label:asset.productName || "作品首帧"});
+              setVideoEnd(null);
+              setOmniRefs([]);
+              setTemplateId(undefined);
+              setHomeSubView("discover");
+              window.scrollTo({top:0});
+            }}
             products={productMap}
             templates={templateMap}
             onTogglePick={handleTogglePick}
@@ -962,9 +856,9 @@ export function Studio(props: {
           />
         </div>
       ) : (
-      <div className="relative z-10 flex w-full flex-col gap-9">
+      <div className="relative z-10 flex w-full flex-col gap-5">
         {/* ==================== HERO 创作区 ==================== */}
-        <section className="space-y-6 pt-3">
+        <section className={heroMode === "gen" ? "space-y-4 pt-1 [@media(max-height:780px)]:space-y-3" : "space-y-6 pt-3"}>
           <div className="space-y-3 text-center">
             <div className="inline-flex items-center rounded-full border border-border-strong bg-pill p-1 text-xs">
               <button
@@ -1233,6 +1127,7 @@ export function Studio(props: {
                             </button>
                           </div>
 
+                          {(pickerSlot==="image"||pickerSlot==="start")&&<button className="lib-btn w-full !justify-start" onClick={()=>{setRefPopOpen(false);setQuick(true);}}><Wand2/>技能<span className="ml-auto text-fg-3">/</span></button>}
                           {/* 三源合一切换：近期出图 | 商品库 SKU | 本地上传 */}
                           <div className="grid grid-cols-3 gap-1 rounded-xl bg-pill p-0.5 text-[11px]">
                             <button
@@ -1392,8 +1287,12 @@ export function Studio(props: {
                     value={userPrompt}
                     onChange={(e) => {
                       const v = e.target.value;
-                      setUserPrompt(v);
-                      if (v.endsWith("@")) openFramePicker(isVideo ? (videoMode === "omni_ref" ? "omni" : "start") : "image");
+                      if (/[／/]$/.test(v) || v.endsWith("@技能")) {
+                        setUserPrompt(v.replace(/(?:[／/]|@技能)$/,""));setQuick(true);
+                      } else if (v.endsWith("@")) {
+                        setUserPrompt(v.slice(0,-1));
+                        openFramePicker(isVideo ? (videoMode === "omni_ref" ? "omni" : "start") : "image");
+                      } else setUserPrompt(v);
                     }}
                     onKeyDown={(e) => {
                       if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && canSubmit) {
@@ -1404,7 +1303,7 @@ export function Studio(props: {
                     rows={2}
                     placeholder={
                       !isVideo
-                        ? "描述你想生成的画面，输入 @ 关联商品，或点击下方 / 快捷配方..."
+                        ? "描述你想生成的画面，输入 @ 关联商品，/ 调用技能…"
                         : videoMode === "text_to_video"
                           ? "直接描述视频画面、主体动作与光影氛围，如：清晨阳光穿过百叶窗，咖啡热气袅袅升起…"
                           : videoMode === "first_last"
@@ -1417,9 +1316,13 @@ export function Studio(props: {
                   />
                 </div>
 
-                {/* 渐进式上下文胶囊（仅在挂了商品/参考图/模板或运镜时浮现） */}
-                {((!isVideo && hasRef) || (isVideo && videoMode !== "text_to_video" && Boolean(videoStart || videoEnd)) || template) && (
+                {(skill || (!isVideo && hasRef) || (isVideo && videoMode!=="text_to_video" && (videoStart || videoEnd)) || template) && (
                   <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {skill&&<>
+                      <SkillChip skill={skill} change={setSkill} preview={finalPrompt} remove={()=>{setSkill(undefined);setTemplateId(undefined);setUndo(undefined);}}/>
+                      {needsProduct&&<button className="lib-tab !h-7" onClick={()=>openFramePicker(isVideo?"start":"image")}>＋ 选择商品</button>}
+                      {undo&&<button className="px-1 text-fg-3 hover:text-fg" onClick={undo}>撤销</button>}
+                    </>}
                     {!isVideo && product && (
                       <span className="inline-flex h-6 items-center gap-1 rounded-full bg-pill px-2.5 text-fg-2">
                         {product.name} · {product.sku}
@@ -1452,7 +1355,7 @@ export function Studio(props: {
                         <span>{lockProduct ? "锁商品外观" : "自由重绘"}</span>
                       </button>
                     )}
-                    {template && (
+                    {template && !skill && (
                       <span className="inline-flex h-6 items-center gap-1 rounded-full bg-pill-active px-2.5 text-fg">
                         <span>
                           {isVideo
@@ -1477,7 +1380,7 @@ export function Studio(props: {
                 )}
 
                 {/* 下区：单行极简工具栏 */}
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
+                <div className="@container mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {/* 2 档媒介切换：图片 | 视频 */}
                     <div className="inline-flex items-center rounded-xl border border-border bg-pill p-0.5 text-xs">
@@ -1566,7 +1469,7 @@ export function Studio(props: {
                           ) : (
                             <Sparkles className="size-3.5 text-accent" strokeWidth={1.75} />
                           )}
-                          <span className="max-w-[140px] truncate">{activeModel?.name ?? "未配置模型"}</span>
+                          <span className="max-w-[86px] truncate @min-[760px]:max-w-[140px]">{activeModel?.name ?? "未配置模型"}</span>
                           <ChevronDown className="size-3 text-fg-3" />
                         </button>
                       </Popover.Trigger>
@@ -1686,7 +1589,7 @@ export function Studio(props: {
                             template ? "text-fg" : "text-fg-2"
                           }`}
                         >
-                          <span className="max-w-[116px] truncate">
+                          <span className="max-w-[74px] truncate @min-[800px]:max-w-[116px]">
                             {template
                               ? isVideo
                                 ? `${CAMERA_PRESET_META[template.name]?.icon ?? ""} ${template.name}`.trim()
@@ -1953,7 +1856,8 @@ export function Studio(props: {
                   </div>
 
                   {/* 右侧：Tt + ✦ 辅助 + 点数 + 纯白圆形提交键 */}
-                  <div className="ml-auto flex items-center gap-1.5">
+                  <div className="ml-auto flex items-center gap-0.5 @min-[760px]:gap-1.5">
+                    <QuickSkills open={quick} setOpen={setQuick} templates={props.templates} current={skill} choose={skill=>applySkill({skill})} insert={appendChip}/>
                     {!isVideo && (
                       <button
                         type="button"
@@ -1997,6 +1901,7 @@ export function Studio(props: {
                             </div>
                           </div>
                           <div className="border-t border-line pt-2">
+                            {(userPrompt.trim()||skill||template)&&<button className="lib-tab mb-1 w-full !justify-start" onClick={()=>{setTune(true);setAssistPopOpen(false);}}><Wand2/>存为技能</button>}
                             <button
                               type="button"
                               onClick={() => {
@@ -2043,21 +1948,6 @@ export function Studio(props: {
                 </div>
               </div>
 
-              {/* 快捷 / 配方条 */}
-              {quickRecipes.length > 0 && (
-                <div className="thin-scroll flex items-center justify-center gap-1.5 overflow-x-auto pb-0.5 whitespace-nowrap">
-                  {quickRecipes.map((tpl) => (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => applyQuickTemplate(tpl)}
-                      className="pressable h-7 shrink-0 rounded-full border border-border bg-pill px-3 text-xs text-fg-2 hover:border-border-strong hover:bg-hover hover:text-fg"
-                    >
-                      / {tpl.name}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
           ) : (
             /* 画布与工作流起步条（100% 真实画布 + 已发布工作流驱动，零假卡、零批量矩阵混入） */
@@ -2104,7 +1994,7 @@ export function Studio(props: {
                       key={w.id}
                       type="button"
                       disabled={launchingCanvas !== null}
-                      onClick={() => void openWorkflowInCanvas(w)}
+                      onClick={() => setWorkflow(w)}
                       className="surface-card pressable flex h-36 flex-col justify-between rounded-2xl border border-border bg-card p-3.5 text-left disabled:opacity-60"
                     >
                       <div className="flex w-full items-center justify-between text-xs">
@@ -2116,7 +2006,7 @@ export function Studio(props: {
                       <div className="w-full">
                         <div className="truncate text-xs font-semibold text-fg">{w.name}</div>
                         <div className="mt-1 truncate text-[11px] text-fg-3">
-                          {w.description || (w.canvasId ? "点击打开来源画布" : "点击复制成画布开始编排")}
+                          {w.description || "预览节点与步骤"}
                         </div>
                       </div>
                     </button>
@@ -2143,174 +2033,11 @@ export function Studio(props: {
           )}
         </section>
 
-        {/* ==================== 轻量单行快捷入口条（替代 5 大框卡，让案例瀑布流进入首屏） ==================== */}
-        <section aria-label="快捷入口" className="no-scrollbar flex items-center justify-center gap-2 overflow-x-auto py-0.5 whitespace-nowrap">
-          <Link
-            href="/batch"
-            className="surface-card pressable inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs text-fg"
-          >
-            <Layers className="size-3.5 text-fg-2" strokeWidth={1.75} />
-            <span className="font-medium">SKU 批量矩阵</span>
-            <span className="text-[11px] text-fg-3">400 张/批</span>
-          </Link>
-          <Link
-            href="/edit"
-            className="surface-card pressable inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs text-fg"
-          >
-            <Wand2 className="size-3.5 text-fg-2" strokeWidth={1.75} />
-            <span className="font-medium">智能精修</span>
-            <span className="text-[11px] text-fg-3">消除 / 4×超清</span>
-          </Link>
-          <button
-            type="button"
-            onClick={() => {
-              setHeroMode("gen");
-              switchMediaMode("video");
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-            className="surface-card pressable inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs text-fg"
-          >
-            <Film className="size-3.5 text-fg-2" strokeWidth={1.75} />
-            <span className="font-medium">图生主图视频</span>
-            <span className="text-[11px] text-fg-3">5s / 10s</span>
-          </button>
-          <Link
-            href="/products"
-            className="surface-card pressable inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs text-fg"
-          >
-            <Scissors className="size-3.5 text-fg-2" strokeWidth={1.75} />
-            <span className="font-medium">本地自动抠图</span>
-            <span className="text-[11px] text-success-text">免点数</span>
-          </Link>
-          <button
-            type="button"
-            onClick={() => {
-              setHeroMode("canvas");
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-            className="surface-card pressable inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs text-fg"
-          >
-            <Workflow className="size-3.5 text-fg-2" strokeWidth={1.75} />
-            <span className="font-medium">节点画布</span>
-            <span className="text-[11px] text-fg-3">工作流编排</span>
-          </button>
-        </section>
+        <HomeSkills catalog={props} productId={isVideo ? videoStart?.productId : productId}
+          apply={applySkill} onTask={() => void refresh()} />
 
-        {/* ==================== 全宽团队精选案例 · 自然比例全出血瀑布流 ==================== */}
-        <section className="space-y-4">
-          <div className="sticky top-12 z-20 -mx-2 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-bg/88 px-2 py-2.5 backdrop-blur-md">
-            <div className="thin-scroll flex items-center gap-2 overflow-x-auto whitespace-nowrap">
-              <h2 className="mr-2 text-sm font-semibold text-fg">团队精选案例</h2>
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    ["all", "全部"],
-                    ["scene", "场景主图"],
-                    ["video", "主图视频"],
-                    ["workflow", "成熟画布流"],
-                  ] as const
-                ).map(([tabId, label]) => (
-                  <button
-                    key={tabId}
-                    type="button"
-                    onClick={() => setShowcaseTab(tabId)}
-                    className={`pressable h-7 rounded-full px-3 text-xs font-medium ${
-                      showcaseTab === tabId ? "bg-pill-active text-fg" : "bg-pill text-fg-2 hover:bg-hover hover:text-fg"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <label className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-2.5 size-3.5 text-fg-3" strokeWidth={1.75} />
-              <input
-                value={showcaseSearch}
-                onChange={(e) => setShowcaseSearch(e.target.value)}
-                type="text"
-                placeholder="搜索案例/风格..."
-                className="surface-input h-7 w-40 rounded-full border border-border bg-card pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3 sm:w-52"
-              />
-            </label>
-          </div>
-
-          {filteredCases.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border py-14 text-center text-xs text-fg-3">
-              没有匹配的精选案例
-            </div>
-          ) : (
-            <div className="columns-2 gap-4 sm:columns-3 lg:columns-4 xl:columns-5">
-              {filteredCases.map((c) => {
-                const ratioAspect: Record<Ratio, string> = {
-                  "9:16": "9 / 14",
-                  "3:4": "3 / 4",
-                  "16:9": "16 / 10",
-                  "1:1": "1 / 1",
-                };
-                return (
-                  <article
-                    key={c.id}
-                    onClick={() => openCaseModal(c)}
-                    className="surface-media group relative mb-4 break-inside-avoid cursor-pointer overflow-hidden rounded-2xl bg-card"
-                  >
-                    <div className="relative w-full overflow-hidden bg-surface" style={{ aspectRatio: ratioAspect[c.ratio] }}>
-                      {c.imageUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={c.imageUrl}
-                          alt={c.title}
-                          loading="lazy"
-                          className="size-full object-cover transition-transform duration-300 ease-[var(--ease-out-soft)] group-hover:scale-[1.028]"
-                        />
-                      ) : c.template ? (
-                        <TemplateSwatch template={c.template} className="size-full transition-transform duration-300 ease-[var(--ease-out-soft)] group-hover:scale-[1.028]" />
-                      ) : (
-                        <div className="grid size-full place-items-center bg-pill text-fg-3">
-                          <Sparkles className="size-6 opacity-50" />
-                        </div>
-                      )}
-
-                      {/* 静止态仅视频/工作流保留极轻角标；普通图零噪点 */}
-                      {(c.kind === "video" || c.kind === "workflow") && (
-                        <span className="pointer-events-none absolute top-2.5 right-2.5 inline-flex h-5.5 items-center gap-1 rounded-full bg-black/62 px-2 text-[10.5px] font-medium text-white/95 backdrop-blur-xs transition-opacity duration-200 group-hover:opacity-0">
-                          {c.kind === "video" ? "▶ 视频" : "工作流"}
-                        </span>
-                      )}
-
-                      {/* 悬浮态：左上轻标签 + 底部渐变渐显标题、比例与纯白复刻胶囊 */}
-                      <div className="pointer-events-none absolute top-2.5 left-2.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                        <span className="inline-flex h-5.5 items-center rounded-full bg-black/68 px-2.5 text-[10.5px] font-medium text-white backdrop-blur-xs">
-                          {c.badge}
-                        </span>
-                      </div>
-                      <div
-                        className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 px-3.5 pt-12 pb-3 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
-                        style={{ background: "linear-gradient(to top, rgba(6,7,10,0.88) 0%, rgba(6,7,10,0.45) 60%, transparent 100%)" }}
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-semibold text-white">{c.title}</div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-white/70">
-                            <span className="truncate">{c.author}</span>
-                            <span>·</span>
-                            <span className="shrink-0 tabular-nums">{c.ratio}</span>
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[10.5px] text-white/65">{c.model}</span>
-                          <span className="shrink-0 rounded-full bg-[#f5f6f8] px-2.5 py-1 text-[11px] font-semibold text-[#0b0c0e] shadow-xs">
-                            {c.kind === "workflow" ? "查看工作流" : "换商品复刻"}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
+        <CaseWall catalog={props} workflows={teamWorkflows} productId={isVideo?videoStart?.productId:productId}
+          apply={applySkill} onTask={()=>void refresh()}/>
       </div>
       )}
 
@@ -2334,91 +2061,12 @@ export function Studio(props: {
         </div>
       )}
 
-      {/* 精选案例「换商品复刻」弹窗 */}
-      <Dialog
-        open={activeCase !== null}
-        onClose={() => setActiveCase(null)}
-        title={activeCase?.title ?? "案例复刻"}
-        description={activeCase ? `${activeCase.model} · ${activeCase.ratio}${activeCase.template ? ` · 模板「${activeCase.template.name}」` : ""}` : undefined}
-        width={740}
-      >
-        {activeCase && (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
-            <div className="overflow-hidden rounded-2xl border border-line bg-surface md:col-span-6">
-              <div className="aspect-[4/3] w-full overflow-hidden">
-                {activeCase.imageUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={activeCase.imageUrl} alt={activeCase.title} className="size-full object-cover" />
-                ) : activeCase.template ? (
-                  <TemplateSwatch template={activeCase.template} className="size-full" />
-                ) : null}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-4 md:col-span-6">
-              <div>
-                <div className="mb-2 text-xs font-semibold text-fg">一键替换为我的商品</div>
-                {props.products.length === 0 ? (
-                  <p className="text-xs text-fg-3">暂无商品档案，将直接按自由生成配方套用。</p>
-                ) : (
-                  <div className="thin-scroll grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto">
-                    {props.products.map((p) => {
-                      const sel = swapSkuId === p.id;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setSwapSkuId(p.id)}
-                          className={`flex items-center gap-2 rounded-xl border p-1.5 text-left text-xs transition-colors ${
-                            sel ? "border-fg bg-pill-active text-fg" : "border-border bg-card text-fg-2 hover:bg-hover"
-                          }`}
-                        >
-                          <ProductThumb product={p} className="size-7 shrink-0 rounded-lg" />
-                          <span className="truncate font-medium">{p.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setCasePromptOpen((v) => !v)}
-                  className="text-xs text-fg-3 transition-colors hover:text-fg"
-                >
-                  {casePromptOpen ? "收起配方 Prompt ▲" : "展开查看配方 Prompt 与底层参数 ▾"}
-                </button>
-                {casePromptOpen && (
-                  <div className="mt-2 rounded-xl border border-line bg-card p-3 text-xs leading-relaxed text-fg-2">
-                    {activeCase.prompt}
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-auto flex flex-col gap-2 pt-2">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => void generateFromCase(activeCase, swapSkuId)}
-                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-cta-bg text-xs font-semibold text-cta-fg transition-opacity hover:opacity-90 disabled:opacity-50"
-                >
-                  <Sparkles className="size-3.5" strokeWidth={2} />
-                  用所选商品直接复刻生成
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyCaseToDock(activeCase, swapSkuId)}
-                  className="inline-flex h-9 w-full items-center justify-center rounded-xl border border-border bg-pill text-xs font-medium text-fg-2 transition-colors hover:bg-hover hover:text-fg"
-                >
-                  带参数回到创作框微调
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </Dialog>
+      {workflow&&<FlowDialog flow={workflow} catalog={props} close={()=>setWorkflow(undefined)}/>}
+      {tune&&<SkillForm models={props.models} products={props.products} initial={{
+        ...(skill??blank),id:"",team:false,tool:effectiveTool,model:activeModel?modelKeyOf(activeModel):"",ratio,duration,
+        name:skill?.name??template?.name??"",prompt:[skill?.prompt,userPrompt].filter(Boolean).join("，")||template?.prompt||"",
+        templateId:template?.id,
+      }} close={()=>setTune(false)}/>}
     </main>
   );
 }

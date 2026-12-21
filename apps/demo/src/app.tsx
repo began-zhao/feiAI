@@ -12,6 +12,7 @@ export const REPO_URL = "https://github.com/began-zhao/feiAI";
 /** 应用页面按需加载：首页不用下载编辑器的代码 */
 type Pages = Omit<typeof import("./pages"), "usePageData">;
 const page = <K extends keyof Pages>(name: K) => lazy(async () => ({ default: (await import("./pages"))[name] }));
+const SkillsPage = page("SkillsPage");
 const StudioPage = page("StudioPage");
 const ProductsPage = page("ProductsPage");
 const TemplatesPage = page("TemplatesPage");
@@ -36,6 +37,7 @@ const route = (path: string, render: Route["render"]): Route => {
 };
 
 const APP_ROUTES: Route[] = [
+  route("/skills", () => <SkillsPage />),
   route("/studio", () => <StudioPage />),
   route("/products", () => <ProductsPage />),
   route("/templates", () => <TemplatesPage />),

@@ -10,13 +10,13 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
   const p = parsed.success ? parsed.data : assetQuerySchema.omit({ cursor: true }).parse({});
 
   const { items, next } = await listAssets({
-    userId: p.scope === "mine" ? user.id : undefined,
+    userId: raw.scope === "mine" ? user.id : undefined,
     tool: p.tool,
     media: "all",
     q: p.q,
     pickedOnly: p.picked === "1",
   });
-  const filters: AssetFilters = { scope: p.scope, tool: p.tool ?? "", q: p.q ?? "", picked: p.picked === "1" };
+  const filters: AssetFilters = { scope: raw.scope==="mine"?"mine":"team", tool: p.tool ?? "", q: p.q ?? "", picked: p.picked === "1" };
 
   return (
     <AssetLibrary

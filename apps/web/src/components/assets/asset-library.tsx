@@ -1,4 +1,7 @@
 "use client";
+import { assetTitle, Lightbox, TOOL_LABEL } from "./lightbox";
+import { ProjectTools, anyProject } from "../library/work";
+import { useLibrary } from "../library/context";
 
 import { isGenKind } from "@feiai/core/canvas-graph";
 import * as Popover from "@radix-ui/react-popover";
@@ -21,20 +24,19 @@ import {
   Sparkles,
   Star,
   Trash2,
-  Video,
   Wand2,
   Workflow,
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client";
 import type { AssetView, ExportPresetView, WorkflowView } from "@/lib/types";
 import { ExportDialog, type ExportChoice } from "../export-dialog";
 import { toast } from "../toast";
 import { ConfirmDialog } from "../ui";
-import { VideoTile, formatDuration } from "../video-tile";
+import { VideoTile } from "../video-tile";
 
 export interface AssetFilters {
   scope: "mine" | "team";
@@ -56,14 +58,6 @@ interface CanvasSummary {
   updatedAt: string;
 }
 
-const TOOL_LABEL: Record<string, string> = {
-  scene: "场景图",
-  white_bg: "白底图",
-  free: "自由生成",
-  edit: "图片精修",
-  video: "商品视频",
-};
-
 const TOOL_OPTIONS: { id: AssetFilters["tool"]; label: string }[] = [
   { id: "", label: "全部类型" },
   { id: "white_bg", label: "白底图" },
@@ -72,18 +66,6 @@ const TOOL_OPTIONS: { id: AssetFilters["tool"]; label: string }[] = [
   { id: "edit", label: "图片精修" },
   { id: "video", label: "商品视频" },
 ];
-
-const DENSITY_GRID: Record<number, string> = {
-  3: "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3",
-  4: "grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4",
-  5: "grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5",
-};
-
-const DENSITY_MASONRY: Record<number, string> = {
-  3: "columns-1 gap-4 sm:columns-2 lg:columns-3",
-  4: "columns-2 gap-4 sm:columns-3 lg:columns-4",
-  5: "columns-2 gap-4 sm:columns-3 lg:columns-4 xl:columns-5",
-};
 
 const MAX_EXPORT = 500;
 const DENSITY_KEY = "feiai-assets-density-v2";
@@ -100,15 +82,13 @@ function cardAspectRatio(a: AssetView): string {
 function toQuery(f: AssetFilters, cursor?: string | null, forApi = false) {
   const q = new URLSearchParams();
   if (forApi) q.set("media", "all");
-  if (f.scope !== "mine") q.set("scope", f.scope);
+  q.set("scope", f.scope);
   if (f.tool) q.set("tool", f.tool);
   if (f.q.trim()) q.set("q", f.q.trim());
   if (f.picked) q.set("picked", "1");
   if (cursor) q.set("cursor", cursor);
   return q.toString();
 }
-
-const assetTitle = (a: AssetView) => a.templateName ?? TOOL_LABEL[a.tool] ?? a.tool;
 
 function dateBucket(iso: string): string {
   const d = new Date(iso);
@@ -135,6 +115,32 @@ export function AssetLibrary({
   const router = useRouter();
   const [filters, setFilters] = useState<AssetFilters>(initialFilters);
   const [items, setItems] = useState(initialItems);
+  const {data:library}=useLibrary();
+  const [project,setProject]=useState(anyProject);
+  const [review, setReview] = useState(false);
+  const params = useSearchParams();
+  const resultId = params.get("result");
+  const fromInbox = params.has("review");
+  useEffect(() => {
+    if (!resultId) return;
+    setReview(fromInbox);
+    const initial = initialItems.find(a => a.id === resultId);
+    if (initial) {
+      setItems(prev => prev.some(a => a.id === resultId) ? prev : [initial, ...prev]);
+      setViewingId(resultId);
+      return;
+    }
+    let live = true;
+    void api<{ items: AssetView[] }>("/api/assets?result=" + encodeURIComponent(resultId)).then(res => {
+      if (!live) return;
+      const asset = res.ok ? res.data.items[0] : undefined;
+      if (asset) {
+        setItems(prev => [asset, ...prev.filter(a => a.id !== asset.id)]);
+        setViewingId(resultId);
+      } else toast.error("作品不存在");
+    });
+    return () => { live = false; };
+  }, [initialItems, resultId, fromInbox]);
   const [next, setNext] = useState(initialNext);
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -142,6 +148,19 @@ export function AssetLibrary({
   const [tab, setTab] = useState<AssetTab>(initialFilters.picked ? "starred" : "all");
   const [media, setMedia] = useState<MediaFilter>("all");
   const [density, setDensity] = useState<number>(4);
+  const gallery = useRef<HTMLDivElement>(null);
+  const [maxColumns, setMaxColumns] = useState(5);
+  const columns = Math.min(density, maxColumns);
+
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      // 每张卡片留出至少 100px 放置操作按钮，列间距为 16px。
+      const capacity = Math.floor((entry!.contentRect.width + 16) / (100 + 16));
+      setMaxColumns(Math.max(2, Math.min(5, capacity)));
+    });
+    observer.observe(gallery.current!);
+    return () => observer.disconnect();
+  }, []);
   const [layoutMode, setLayoutMode] = useState<GalleryLayout>("masonry");
   const [searchOpen, setSearchOpen] = useState(Boolean(initialFilters.q));
   const [search, setSearch] = useState(initialFilters.q);
@@ -278,11 +297,13 @@ export function AssetLibrary({
       if (nextTab !== "all" && !(nextTab === "starred" && nextFilters.picked)) qs.set("tab", nextTab);
       if (nextTab === "canvases" && nextSub === "workflows") qs.set("sub", "workflows");
       const str = qs.toString();
-      window.history.replaceState(null, "", str ? `/assets?${str}` : "/assets");
+      const url = str ? `/assets?${str}` : "/assets";
+      if (resultId) router.replace(url, { scroll: false });
+      else window.history.replaceState(null, "", url);
     } catch {
       // ignore
     }
-  }, [canvasSub]);
+  }, [canvasSub, resultId, router]);
 
   const applyFilters = useCallback(
     async (patch: Partial<AssetFilters>, targetTab?: AssetTab) => {
@@ -329,7 +350,7 @@ export function AssetLibrary({
     const res = await api<{ items: AssetView[]; next: string | null }>(`/api/assets?${toQuery(filters, next, true)}`);
     setLoading(false);
     if (!res.ok) return;
-    setItems((list) => [...list, ...res.data.items]);
+    setItems((list) => [...new Map([...list,...res.data.items].map(a=>[a.id,a])).values()]);
     setNext(res.data.next);
   }, [filters, next, loading]);
 
@@ -343,9 +364,11 @@ export function AssetLibrary({
 
   // 客户端媒体类型筛选（图片 / 视频即时过滤，无需重载页面）
   const visibleItems = useMemo(() => {
-    if (media === "all") return items;
-    return items.filter((a) => a.type === media);
-  }, [items, media]);
+    const matching=Object.values(project).some(Boolean)?new Set(library?.projects.filter(p=>
+      (!project.brand||p.brand===project.brand)&&(!project.shop||p.shop===project.shop)&&(!project.campaign||p.campaign===project.campaign)
+    ).flatMap(p=>p.ids)):null;
+    return items.filter(a=>(!matching||matching.has(a.id))&&(media==="all"||a.type===media));
+  }, [items, media,project,library]);
 
   // 按时间段分组
   const dateGroups = useMemo(() => {
@@ -462,13 +485,13 @@ export function AssetLibrary({
   }, [workflows, search]);
   const exportVideos = exportIds ? items.filter((a) => a.type === "video" && exportIds.includes(a.id)).length : 0;
   const tooMany = selectedIds.length > MAX_EXPORT;
-  const hasServerFilter = Boolean(filters.tool || filters.q || filters.scope === "team");
+  const hasServerFilter = Boolean(filters.tool || filters.q || filters.scope === "mine");
   const viewingIdx = viewingId ? visibleItems.findIndex((a) => a.id === viewingId) : -1;
-  const viewingAsset = viewingIdx >= 0 ? visibleItems[viewingIdx] : null;
+  const viewingAsset = viewingIdx >= 0 ? visibleItems[viewingIdx] : viewingId ? items.find(a => a.id === viewingId) : null;
   const isMasonry = layoutMode === "masonry";
-  const galleryCls = isMasonry
-    ? (DENSITY_MASONRY[density] ?? DENSITY_MASONRY[4])
-    : (DENSITY_GRID[density] ?? DENSITY_GRID[4]);
+  const galleryProps = isMasonry
+    ? { className: "gap-4", style: { columnCount: columns } }
+    : { className: "grid gap-4", style: { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } };
 
   const renderCard = (a: AssetView) => {
     const on = selected.has(a.id);
@@ -750,14 +773,14 @@ export function AssetLibrary({
               </button>
             ))}
 
-            {/* 仅当开启了服务端筛选时显示可一键关闭的轻量中性胶囊 */}
-            {filters.scope === "team" && (
+            <ProjectTools filter={project} change={p=>{setProject(p);setSelected(new Set());}}/>
+            {filters.scope === "mine" && (
               <button
                 type="button"
-                onClick={() => void applyFilters({ scope: "mine" })}
+                onClick={() => void applyFilters({ scope: "team" })}
                 className="ml-1 inline-flex h-6 items-center gap-1 rounded-full bg-pill-active px-2.5 text-[11px] text-fg"
               >
-                <span>团队全部</span>
+                <span>仅看我的</span>
                 <X className="size-3 opacity-70" />
               </button>
             )}
@@ -824,16 +847,19 @@ export function AssetLibrary({
                   <div className="border-t border-line pt-3">
                     <div className="mb-2 flex items-center justify-between">
                       <span className="text-fg-2">每行列数</span>
-                      <span className="font-medium tabular-nums">{density} 列</span>
+                      <span className="font-medium tabular-nums">{columns} 列</span>
                     </div>
-                    <input
-                      type="range"
-                      min={3}
-                      max={5}
-                      value={density}
-                      onChange={(e) => changeDensity(Number(e.target.value))}
-                      className="w-full cursor-pointer accent-[var(--cta-bg)]"
-                    />
+                    {maxColumns > 3 && (
+                      <input
+                        type="range"
+                        aria-label="每行列数"
+                        min={3}
+                        max={maxColumns}
+                        value={columns}
+                        onChange={(e) => changeDensity(Number(e.target.value))}
+                        className="w-full cursor-pointer accent-[var(--cta-bg)]"
+                      />
+                    )}
                   </div>
 
                   <div className="space-y-2 border-t border-line pt-3">
@@ -885,7 +911,7 @@ export function AssetLibrary({
                           setMedia("all");
                           setSearch("");
                           setSearchOpen(false);
-                          void applyFilters({ scope: "mine", tool: "", q: "", picked: tab === "starred" });
+                          setProject(anyProject);void applyFilters({ scope: "team", tool: "", q: "", picked: tab === "starred" });
                         }}
                         className="text-fg-3 hover:text-fg"
                       >
@@ -902,7 +928,7 @@ export function AssetLibrary({
       </header>
 
       {/* 全宽呼吸画廊内容区 */}
-      <div className="flex-1 px-6 pt-3 md:px-10">
+      <div ref={gallery} className="flex-1 px-6 pt-3 md:px-10">
         {tab === "canvases" ? (
           canvasSub === "workflows" ? (
             filteredWorkflows === null ? (
@@ -1176,7 +1202,7 @@ export function AssetLibrary({
                       </button>
                     </div>
                   </div>
-                  <div className={galleryCls}>{g.items.map(renderCard)}</div>
+                  <div {...galleryProps}>{g.items.map(renderCard)}</div>
                 </section>
               );
             })}
@@ -1189,7 +1215,7 @@ export function AssetLibrary({
                   <h2 className="text-xs font-medium text-fg-2">{label}</h2>
                   <span className="text-[11px] text-fg-3 tabular-nums">{list.length}</span>
                 </div>
-                <div className={galleryCls}>{list.map(renderCard)}</div>
+                <div {...galleryProps}>{list.map(renderCard)}</div>
               </section>
             ))}
           </div>
@@ -1207,6 +1233,7 @@ export function AssetLibrary({
         <div className="fade-in fixed inset-x-0 bottom-5 z-30 flex justify-center px-4">
           <div className="glass flex flex-wrap items-center gap-2 rounded-full px-4 py-2 text-xs text-fg">
             <span className="font-semibold tabular-nums">已选 {selected.size} 项</span>
+            <ProjectTools ids={[...selected]}/>
             <span className="h-3.5 w-px bg-line" />
             {tooMany && <span className="text-danger">单次最多导出 {MAX_EXPORT} 项</span>}
             <button
@@ -1249,16 +1276,20 @@ export function AssetLibrary({
 
       {viewingAsset && (
         <Lightbox
+          key={viewingAsset.id}
           asset={viewingAsset}
-          position={`${viewingIdx + 1} / ${visibleItems.length}${next ? "+" : ""}`}
-          onClose={() => setViewingId(null)}
-          onMove={(d) => {
+          review={review}
+          setReview={setReview}
+          versions={items.filter(a=>a.sourceResultId===viewingAsset.id||a.id===viewingAsset.sourceResultId||!!a.sourceResultId&&a.sourceResultId===viewingAsset.sourceResultId)}
+          position={viewingIdx < 0 ? "协作作品" : `${viewingIdx + 1} / ${visibleItems.length}${next ? "+" : ""}`}
+          onClose={() => {setViewingId(null);setReview(false);syncUrl(filters,tab);}}
+          onMove={viewingIdx < 0 ? undefined : (d) => {
             const n = viewingIdx + d;
             if (n >= 0 && n < visibleItems.length) setViewingId(visibleItems[n]!.id);
             if (n >= visibleItems.length - 3) void loadMore();
           }}
           onToggleStar={() => void toggleStar(viewingAsset)}
-          onExport={() => setExportIds([viewingAsset.id])}
+          onExport={() => { if (resultId) syncUrl(filters,tab);setViewingId(null);setReview(false);setExportIds([viewingAsset.id]); }}
         />
       )}
 
@@ -1294,187 +1325,5 @@ export function AssetLibrary({
       </form>
       <iframe name="export-frame" title="导出" className="hidden" />
     </main>
-  );
-}
-
-function Lightbox({
-  asset,
-  position,
-  onClose,
-  onMove,
-  onToggleStar,
-  onExport,
-}: {
-  asset: AssetView;
-  position: string;
-  onClose: () => void;
-  onMove: (d: number) => void;
-  onToggleStar: () => void;
-  onExport: () => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => ref.current?.focus(), []);
-  const ext = asset.url.split(".").pop();
-
-  return (
-    <div
-      ref={ref}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${asset.sku ?? ""} ${assetTitle(asset)}`}
-      tabIndex={-1}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-        else if (e.key === "ArrowLeft") onMove(-1);
-        else if (e.key === "ArrowRight") onMove(1);
-        else if ((e.key === "c" || e.key === "C") && !e.metaKey && !e.ctrlKey && !e.altKey) onToggleStar();
-        else return;
-        e.preventDefault();
-      }}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
-      className="fade-in fixed inset-0 z-50 flex items-center justify-center gap-6 bg-black/88 p-6 backdrop-blur-md outline-none max-lg:flex-col max-lg:gap-4"
-    >
-      <button
-        type="button"
-        onClick={() => onMove(-1)}
-        aria-label="上一张"
-        className="grid size-10 shrink-0 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 max-lg:hidden"
-      >
-        <ChevronLeft className="size-5" />
-      </button>
-
-      <div className="flex max-h-[calc(100dvh-56px)] min-w-0 items-center overflow-hidden rounded-2xl border border-white/10 bg-[#12141a] shadow-2xl max-lg:max-h-[58dvh]">
-        {asset.type === "video" ? (
-          <video
-            key={asset.id}
-            src={asset.url}
-            poster={asset.posterUrl ?? undefined}
-            controls
-            autoPlay
-            loop
-            playsInline
-            className="block max-h-[calc(100dvh-56px)] max-w-[min(960px,calc(100vw-420px))] bg-black max-lg:max-h-[58dvh] max-lg:max-w-full"
-          />
-        ) : (
-          // eslint-disable-next-line @next/next/no-img-element -- 存储文件走 /api/files
-          <img
-            src={asset.url}
-            alt=""
-            className="block max-h-[calc(100dvh-56px)] max-w-[min(960px,calc(100vw-420px))] object-contain max-lg:max-h-[58dvh] max-lg:max-w-full"
-          />
-        )}
-      </div>
-
-      <aside className="w-72 shrink-0 rounded-2xl border border-white/10 bg-[#15171d]/92 p-5 text-xs text-white/85 backdrop-blur-md max-lg:w-full max-lg:max-w-md">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="truncate text-[15px] font-semibold text-white">{asset.sku ?? "自由创作"}</div>
-            <div className="mt-0.5 truncate text-white/55">{asset.productName ?? "未关联商品档案"}</div>
-          </div>
-          <button
-            type="button"
-            onClick={onToggleStar}
-            title={asset.picked ? "取消精选（C）" : "加入精选（C）"}
-            className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors ${
-              asset.picked ? "bg-[#f4c96b]/18 text-[#f4c96b] ring-1 ring-[#f4c96b]/30" : "bg-white/10 text-white/75 hover:bg-white/20"
-            }`}
-          >
-            <Star className={`size-4 ${asset.picked ? "fill-current" : ""}`} />
-          </button>
-        </div>
-
-        <dl className="mt-4 grid grid-cols-[56px_1fr] gap-y-2 border-t border-white/10 pt-4 text-[12px]">
-          <dt className="text-white/45">类型</dt>
-          <dd>{TOOL_LABEL[asset.tool] ?? asset.tool}</dd>
-          <dt className="text-white/45">风格</dt>
-          <dd className="truncate">{asset.templateName ?? "—"}</dd>
-          <dt className="text-white/45">模型</dt>
-          <dd className="truncate font-mono text-[11px]">{asset.model}</dd>
-          <dt className="text-white/45">尺寸</dt>
-          <dd className="tabular-nums">{asset.width && asset.height ? `${asset.width}×${asset.height}` : "—"}</dd>
-          {asset.type === "video" && (
-            <>
-              <dt className="text-white/45">时长</dt>
-              <dd className="tabular-nums">{formatDuration(asset.durationMs) || "—"}</dd>
-            </>
-          )}
-          <dt className="text-white/45">作者</dt>
-          <dd>{asset.mine ? "我" : asset.userName}</dd>
-          <dt className="text-white/45">时间</dt>
-          <dd>{new Date(asset.createdAt).toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" })}</dd>
-        </dl>
-
-        <div className="mt-5 flex flex-col gap-2">
-          {asset.type !== "video" && (
-            <button
-              type="button"
-              onClick={onExport}
-              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-full bg-white text-xs font-semibold text-black transition-opacity hover:opacity-90"
-            >
-              <Download className="size-3.5" strokeWidth={2} />
-              套排版 & 导出平台尺寸
-            </button>
-          )}
-          <div className="flex items-center gap-2">
-            <a
-              href={asset.url}
-              download={`${asset.sku ?? (asset.type === "video" ? "video" : "image")}-${assetTitle(asset)}.${ext}`}
-              className="inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-full bg-white/12 px-3 text-xs text-white transition-colors hover:bg-white/22"
-            >
-              <Download className="size-3.5" />
-              {asset.type === "video" ? "下载视频" : "原图"}
-            </a>
-            {asset.type !== "video" && (
-              <Link
-                href={`/edit?src=result:${asset.id}`}
-                className="inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-full bg-white/12 px-3 text-xs text-white transition-colors hover:bg-white/22"
-              >
-                <Wand2 className="size-3.5" />
-                去精修
-              </Link>
-            )}
-          </div>
-          {asset.type !== "video" && (
-            <Link
-              href={`/studio?mode=video&videoResultId=${encodeURIComponent(asset.id)}&videoUrl=${encodeURIComponent(asset.url)}&videoLabel=${encodeURIComponent(asset.sku ?? assetTitle(asset))}`}
-              className="inline-flex h-8.5 w-full items-center justify-center gap-1.5 rounded-full bg-white/10 px-3 text-xs text-white/90 transition-colors hover:bg-white/20"
-            >
-              <Video className="size-3.5" />
-              设为商品视频首帧
-            </Link>
-          )}
-          {asset.batchId && asset.mine && (
-            <Link
-              href={`/batch/${asset.batchId}`}
-              className="inline-flex h-8 w-full items-center justify-center rounded-full border border-white/15 text-xs text-white/80 transition-colors hover:bg-white/10"
-            >
-              查看所在批次
-            </Link>
-          )}
-        </div>
-
-        <p className="mt-4 text-center text-[11px] text-white/40 tabular-nums">
-          {position} · ← → 切换 · C 精选 · Esc 关闭
-        </p>
-      </aside>
-
-      <button
-        type="button"
-        onClick={() => onMove(1)}
-        aria-label="下一张"
-        className="grid size-10 shrink-0 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 max-lg:hidden"
-      >
-        <ChevronRight className="size-5" />
-      </button>
-
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="关闭"
-        className="absolute top-4 right-4 grid size-9 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
-      >
-        <X className="size-4" />
-      </button>
-    </div>
   );
 }

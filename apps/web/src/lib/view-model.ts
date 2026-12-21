@@ -34,6 +34,11 @@ export function toTaskView(t: TaskWithResults): TaskView {
     status: t.status,
     cost: t.cost,
     count: t.input.count,
+    audio: t.input.audio,
+    frames: t.input.frames,
+    frameUrls: t.input.frames ? t.input.referenceImageKeys?.map(key => fileUrl(key)!) : undefined,
+    canCancel: t.status === "queued" && !t.startedAt && !t.batchId && !t.canvasId && !t.apiTokenId,
+    needsFrames: !t.input.frames && (t.input.referenceImageKeys?.length ?? 0) > (t.input.productId ? 1 : 0),
     aspectRatio: t.input.aspectRatio,
     duration: t.tool === "video" ? (t.input.duration ?? 5) : null,
     videoMode: t.tool === "video" ? (t.input.videoMode ?? "first_frame") : null,
@@ -146,6 +151,12 @@ export function toAssetView(a: AssetRow, viewerId: string): AssetView {
     tool: a.tool,
     model: a.model,
     batchId: a.batchId,
+    provider: a.provider,
+    userPrompt: a.userPrompt,
+    aspectRatio: a.aspectRatio,
+    templateId: a.templateId,
+    productId: a.productId,
+    sourceResultId: a.sourceResultId,
     mine: a.userId === viewerId,
     userName: a.userName,
     sku: a.sku,
@@ -172,7 +183,8 @@ export function buildBatchView(
   for (const t of list) {
     const key = cellKeyOf(batch, t.input);
     if (!key || latest.get(key) === t) continue;
-    const kept = t.results.filter((r) => r.picked).flatMap(toResultView);
+    const kept = t.results.filter(r=>r.picked||t.input.batchSource).flatMap(toResultView)
+      .map(r=>({...r,batchSource:t.input.batchSource}));
     if (kept.length) (cells[key] ??= { task: null, kept: [] }).kept.push(...kept);
   }
 

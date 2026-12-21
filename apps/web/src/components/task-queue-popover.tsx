@@ -2,7 +2,7 @@
 
 import { EDIT_META } from "@feiai/core/edit-ops";
 import * as Popover from "@radix-ui/react-popover";
-import { ArrowUpRight, CheckCircle2, Clock, Loader2, RefreshCw, XCircle } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, Clock, ListTodo, Loader2, RefreshCw, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/client";
@@ -80,18 +80,20 @@ export function TaskQueuePopover() {
         <button
           type="button"
           aria-label="实时任务队列"
-          className={`inline-flex h-8 items-center gap-2 rounded-full border px-3 text-xs font-medium transition-colors max-sm:px-2.5 ${
+          title={activeCount ? `任务队列 · 生成中 ${activeCount}` : "任务队列 · 空闲"}
+          className={`relative inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors max-[900px]:w-8 max-[900px]:px-0 ${
             activeCount > 0
               ? "border-accent/35 bg-accent-soft text-fg"
               : "border-transparent bg-pill text-fg-2 hover:bg-hover hover:text-fg"
           }`}
         >
+          <ListTodo className="size-4 min-[900px]:hidden" aria-hidden />
           <span
-            className={`size-1.5 shrink-0 rounded-full ${
+            className={`size-1.5 shrink-0 rounded-full max-[900px]:absolute max-[900px]:top-1 max-[900px]:right-1 ${
               activeCount > 0 ? "animate-pulse bg-accent" : "bg-success"
             }`}
           />
-          <span className="max-sm:hidden">
+          <span className="max-[900px]:hidden">
             {activeCount > 0 ? `生成中 ${activeCount}` : "任务队列 · 空闲"}
           </span>
         </button>
@@ -102,9 +104,9 @@ export function TaskQueuePopover() {
           align="end"
           sideOffset={8}
           collisionPadding={12}
-          className="glass fade-in z-50 w-[340px] max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl text-xs text-fg outline-none"
+          className="fade-in z-50 flex max-h-[var(--radix-popover-content-available-height)] w-[380px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-border-strong bg-panel text-xs text-fg shadow-float outline-none"
         >
-          <div className="flex items-center justify-between border-b border-line px-4 py-3">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-3 whitespace-nowrap">
             <div className="flex items-center gap-2">
               <span className="font-semibold text-fg">实时任务进度</span>
               {activeCount > 0 && (
@@ -134,7 +136,7 @@ export function TaskQueuePopover() {
             </div>
           </div>
 
-          <div className="thin-scroll max-h-[340px] divide-y divide-line overflow-y-auto">
+          <div className="thin-scroll min-h-0 max-h-[366px] divide-y divide-line overflow-y-auto overscroll-contain">
             {!loaded ? (
               <div className="flex items-center justify-center gap-2 py-10 text-fg-3">
                 <Loader2 className="size-3.5 animate-spin" />
@@ -160,7 +162,7 @@ export function TaskQueuePopover() {
                     <div className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-xl border border-border bg-card">
                       {thumb ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={thumb} alt="" className="size-full object-cover" />
+                        <img src={thumb} alt="" className="absolute inset-0 size-full object-cover" />
                       ) : isRunning ? (
                         <Loader2 className="size-4 animate-spin text-accent" />
                       ) : isFailed ? (
@@ -171,17 +173,14 @@ export function TaskQueuePopover() {
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-medium text-fg">{taskLabel(t)}</span>
-                        <span className="shrink-0 text-[10.5px] text-fg-3">{relativeTime(t.createdAt)}</span>
-                      </div>
+                      <div className="truncate font-medium text-fg" title={taskLabel(t)}>{taskLabel(t)}</div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-fg-3">
-                        <span className="rounded bg-pill px-1.5 py-px text-[10px] text-fg-2">{taskSourceTag(t)}</span>
-                        <span className="truncate">{t.userPrompt || t.model}</span>
+                        <span className="shrink-0 rounded bg-pill px-1.5 py-px text-[10px] whitespace-nowrap text-fg-2">{taskSourceTag(t)}</span>
+                        <span className="min-w-0 truncate" title={t.userPrompt || t.model}>{t.userPrompt || t.model}</span>
                       </div>
                     </div>
 
-                    <div className="shrink-0 text-right">
+                    <div className="flex w-14 shrink-0 flex-col items-end gap-0.5 whitespace-nowrap">
                       {isRunning ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-medium text-accent-text">
                           生成中
@@ -191,6 +190,7 @@ export function TaskQueuePopover() {
                       ) : (
                         <span className="text-[11px] font-medium text-success-text">已完成</span>
                       )}
+                      <span className="text-[10.5px] text-fg-3 tabular-nums">{relativeTime(t.createdAt)}</span>
                     </div>
                   </Link>
                 );
