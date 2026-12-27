@@ -26,7 +26,7 @@ import { isGen, planRun, type GraphEdge, type GraphNode } from "./canvas/graph";
 import { CanvasRunError, compileJobs, enqueueAndRelease, graphLookups } from "./canvas/run";
 import { cleanValues, generateNames, instantiate, planWorkflow, type FieldValues, type WorkflowForm } from "./canvas/workflow";
 import { AppError, enqueueTasks, listTasksWhere, prepareTasks, type TaskWithResults } from "./tasks";
-import { batchColumns, cellKeyOf, latestPerCell } from "./shared";
+import { type BatchMedia, batchColumns, batchStats, cellKeyOf, latestPerCell } from "./shared";
 import { getWorkflow } from "./workflows";
 
 /** 批量任务排在单次生成之后执行。 */
@@ -56,7 +56,7 @@ export interface CreateBatchArgs {
 }
 
 /** 批量只能选没归档的商品（归档的商品不出现在选择器里，这里防止直接调接口）。 */
-async function assertActiveProducts(productIds: string[]): Promise<void> {
+async function assertActiveProducts(productIds: string[]) {
   const found = await getDb()
     .select({ id: products.id, sku: products.sku, archivedAt: products.archivedAt })
     .from(products)
@@ -64,6 +64,7 @@ async function assertActiveProducts(productIds: string[]): Promise<void> {
   if (found.length !== productIds.length) throw new AppError("not_found", "有商品不存在或已被删除");
   const archived = found.find((p) => p.archivedAt);
   if (archived) throw new AppError("invalid", `商品 ${archived.sku} 已归档，恢复后才能用于批量生产`);
+  return new Map(found.map(p=>[p.id,p.sku]));
 }
 
 export async function createBatch(args: CreateBatchArgs): Promise<Batch> {
@@ -138,12 +139,16 @@ export async function createWorkflowBatch(args: CreateWorkflowBatchArgs): Promis
     throw new AppError("invalid", (err as Error).message);
   }
 
-  await assertActiveProducts(productIds);
+  const skus=await assertActiveProducts(productIds);
 
   const graph = graphOf(wf);
-  const lk = await graphLookups([instantiate(graph, form, productIds[0]!, values)]);
+  const lk = await graphLookups(productIds.map(id=>instantiate(graph, form, id, values)));
   const plan = planWorkflow(graph, form, values, lk);
   if (plan.problems[0]) throw new AppError("invalid", plan.problems[0].message);
+  for(const pid of productIds){
+    const problem=planWorkflow(graph,form,values,lk,pid).problems[0];
+    if(problem)throw new AppError("invalid", (skus.get(pid) ?? pid)+" · "+problem.message);
+  }
   const images = (plan.images + plan.videos) * productIds.length;
   if (images > MAX_BATCH_IMAGES) {
     throw new AppError("invalid", `单个批次最多 ${MAX_BATCH_IMAGES} 个结果（含中间步骤），当前选择会生成 ${images} 个`);
@@ -175,14 +180,10 @@ export async function createWorkflowBatch(args: CreateWorkflowBatchArgs): Promis
 
 // ---------- 列表与详情 ----------
 
-export interface BatchSummary extends Batch {
+export interface BatchSummary extends Batch, ReturnType<typeof batchStats> {
   /** 矩阵格数（商品 × 列） */
   cells: number;
-  succeeded: number;
-  failed: number;
-  active: number;
   credits: number;
-  picked: number;
 }
 
 export async function listBatches(userId: string): Promise<BatchSummary[]> {
@@ -199,50 +200,32 @@ export async function listBatches(userId: string): Promise<BatchSummary[]> {
     .orderBy(desc(batches.createdAt))
     .limit(50);
   if (rows.length === 0) return [];
-  const ids = sql.join(
-    rows.map((r) => sql`${r.batch.id}::uuid`),
-    sql`, `,
-  );
-
-  // 每格只看最新的任务；工作流的中间步骤不算格
-  const latest = await db.execute<{ batch_id: string; succeeded: number; failed: number; active: number }>(sql`
-    select batch_id,
-      count(*) filter (where status = 'succeeded')::int as succeeded,
-      count(*) filter (where status = 'failed')::int as failed,
-      count(*) filter (where status in ('blocked', 'queued', 'running'))::int as active
-    from (
-      select distinct on (t.batch_id, t.input->>'productId', c.col) t.batch_id, t.status
-      from tasks t
-      join batches b on b.id = t.batch_id
-      cross join lateral (
-        select case when b.kind = 'workflow' then t.input->>'nodeId' else t.input->>'templateId' end as col
-      ) c
-      where t.batch_id in (${ids})
-        and (b.kind <> 'workflow' or b.workflow->'form'->'outputs' @> jsonb_build_array(jsonb_build_object('node', c.col)))
-      order by t.batch_id, t.input->>'productId', c.col, t.created_at desc
-    ) x
-    group by batch_id
-  `);
-  const stats = new Map(latest.map((r) => [r.batch_id, r]));
-
-  const picked = await db
-    .select({ batchId: tasks.batchId, n: sql<number>`count(*)`.mapWith(Number) })
-    .from(results)
-    .innerJoin(tasks, eq(tasks.id, results.taskId))
-    .where(and(eq(results.picked, true), inArray(tasks.batchId, rows.map((r) => r.batch.id))))
-    .groupBy(tasks.batchId);
-  const pickedBy = new Map(picked.map((p) => [p.batchId, p.n]));
+  // 只读取定位矩阵格所需的字段，避免列表传输完整提示词和工作流输入。
+  const items = await db.select({
+    batchId: tasks.batchId, createdAt: tasks.createdAt, status: tasks.status,
+    input: sql<TaskInput>`jsonb_build_object('productId', ${tasks.input}->>'productId',
+      'nodeId', ${tasks.input}->>'nodeId', 'templateId', ${tasks.input}->>'templateId',
+      'batchSource', ${tasks.input}->>'batchSource')`,
+    results: sql<BatchMedia[]>`coalesce(jsonb_agg(
+      jsonb_build_object('type', ${results.type}, 'storageKey', ${results.storageKey},
+        'posterKey', ${results.posterKey}, 'picked', ${results.picked}) order by ${results.index}
+      ) filter (where ${results.storageKey} is not null), '[]'::jsonb)`,
+  }).from(tasks).leftJoin(results, eq(results.taskId, tasks.id))
+    .where(inArray(tasks.batchId, rows.map(r => r.batch.id)))
+    .groupBy(tasks.id).orderBy(desc(tasks.createdAt));
+  const byBatch = new Map<string, typeof items>();
+  for (const item of items) {
+    const id = item.batchId!;
+    if (!byBatch.has(id)) byBatch.set(id, []);
+    byBatch.get(id)!.push(item);
+  }
 
   return rows.map(({ batch, credits }) => {
-    const s = stats.get(batch.id);
     return {
       ...batch,
       cells: batch.productIds.length * batchColumns(batch).length,
-      succeeded: s?.succeeded ?? 0,
-      failed: s?.failed ?? 0,
-      active: s?.active ?? 0,
+      ...batchStats(batch, byBatch.get(batch.id) ?? []),
       credits,
-      picked: pickedBy.get(batch.id) ?? 0,
     };
   });
 }
@@ -266,6 +249,7 @@ export async function getBatch(userId: string, batchId: string): Promise<{ batch
 /** 重跑一格。优先级和单次生成相同，方便审核时快速看到结果。 */
 export async function rerunCell(userId: string, batchId: string, productId: string, column: string) {
   const batch = await ownBatch(userId, batchId);
+  if(batch.tool==="edit")throw new AppError("invalid","请在精修中重新应用工作流");
   if (!batch.productIds.includes(productId) || !batchColumns(batch).includes(column)) {
     throw new AppError("invalid", "这一格不属于该批次");
   }
@@ -315,6 +299,7 @@ async function rerunWorkflowCell(userId: string, batch: Batch, productId: string
   const lk = await graphLookups([{ nodes }], [...latest.values()]);
 
   const { run: plan } = planRun(nodes, g.edges, lk, "nodes", [nodeId]);
+  if(!plan.includes(nodeId))throw new AppError("invalid","当前输出缺少输入，请检查商品参考图和上游素材");
   let compiled;
   try {
     compiled = await compileJobs(userId, [{ nodes, edges: g.edges, lk, plan, names: generateNames(graph, form), rowProductId: productId }], {
@@ -384,12 +369,13 @@ export async function pickedFiles(userId: string, batchId: string): Promise<{ ba
   const columns = batchColumns(batch);
   const names = new Map<string, string>();
   if (batch.kind === "workflow") for (const o of batch.workflow?.form.outputs ?? []) names.set(o.node, o.label);
+  else if(batch.tool==="edit")names.set("retouch","精修");
   else if (columns.length) {
     for (const t of await db.select({ id: templates.id, name: templates.name }).from(templates).where(inArray(templates.id, columns))) names.set(t.id, t.name);
   }
 
   const files = rows.flatMap((r) => {
-    const col = batch.kind === "workflow" ? r.input.nodeId : r.input.templateId;
+    const col = batch.tool==="edit"?"retouch":batch.kind === "workflow" ? r.input.nodeId : r.input.templateId;
     if (!r.storageKey || !r.input.productId || !col) return [];
     return [{ ...r, sku: sku.get(r.input.productId) ?? "未知商品", col, columnName: names.get(col) ?? "图片", storageKey: r.storageKey }];
   });

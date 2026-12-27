@@ -13,7 +13,7 @@ const SAFE_KEY = /^[A-Za-z0-9._\-/]+$/;
  * 所以除了状态码还要看类型：返回的是网页就当作不存在。
  */
 export async function fetchStatic(path: string, init?: RequestInit): Promise<Response | null> {
-  const res = await fetch(path, init);
+  const res = await fetch(path.replace(/^\/demo\/files\/batch-samples\//, "/batch-samples/"), init);
   if (!res.ok || res.headers.get("content-type")?.startsWith("text/html")) return null;
   return res;
 }

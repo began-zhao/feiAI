@@ -1,4 +1,5 @@
-import { Fragment } from "react";
+import { TaskPlayground, type PlaygroundData } from "./task-playground";
+import { Fragment, useEffect, useRef } from "react";
 import { C, CodeBlock, CopyButton } from "./code";
 
 /**
@@ -192,7 +193,7 @@ function Operation({ spec, base, op }: { spec: Json; base: string; op: Op }) {
   const bodySchema = bodyJson ? deref(spec, bodyJson.schema) : null;
 
   return (
-    <section id={op.operationId} className="scroll-mt-20 border-t border-line pt-7 pb-2">
+    <section id={op.operationId} className="scroll-mt-44 border-t border-line pt-7 pb-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className={`inline-flex h-6 items-center rounded-md px-2 font-mono text-[11.5px] font-semibold uppercase ${METHOD_CLS[op.method]}`}>
           {op.method}
@@ -286,8 +287,26 @@ const ERRORS: [string, number, string][] = [
   ["internal", 500, "服务器出错，稍后重试"],
 ];
 
-export function ApiDocs({ spec, origin }: { spec: Json; origin: string }) {
+export function ApiDocs({ spec, origin, playground }: { spec: Json; origin: string; playground?: PlaygroundData }) {
   const base: string = spec.servers?.[0]?.url ?? `${origin}/api/v1`;
+  const directory = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const links = Array.from(directory.current!.querySelectorAll("a"));
+    const sections = links.map((link) => document.getElementById(link.hash.slice(1)));
+    let active: HTMLAnchorElement | undefined;
+    const update = () => {
+      const bottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
+      const index = bottom ? links.length - 1 : sections.findLastIndex((s) => s && s.getBoundingClientRect().top <= 185);
+      const next = links[Math.max(0, index)];
+      if (active === next) return;
+      active?.removeAttribute("aria-current");
+      next?.setAttribute("aria-current", "location");
+      active = next;
+    };
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    return () => window.removeEventListener("scroll", update);
+  }, [spec, playground]);
   const ops = operations(spec);
   const tags: { name: string; description?: string }[] = spec.tags ?? [];
 
@@ -316,7 +335,8 @@ export function ApiDocs({ spec, origin }: { spec: Json; origin: string }) {
 
   return (
     <div className="flex gap-8">
-      <nav aria-label="接口目录" className="sticky top-4 hidden max-h-[calc(100dvh-120px)] w-48 shrink-0 self-start overflow-y-auto lg:block">
+      <nav ref={directory} aria-label="接口目录" className="[&_a[aria-current]]:bg-pill [&_a[aria-current]]:text-fg thin-scroll sticky top-44 hidden max-h-[calc(100dvh-190px)] w-48 shrink-0 self-start overflow-y-auto lg:block">
+        {playground && <a href="#playground" className="mb-1 block rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-fg-2 hover:bg-hover">生成请求预览</a>}
         <a href="#overview" className="block rounded-md px-2 py-1 text-[12.5px] text-fg-2 hover:bg-hover hover:text-fg">
           概览
         </a>
@@ -356,7 +376,8 @@ export function ApiDocs({ spec, origin }: { spec: Json; origin: string }) {
       </nav>
 
       <div className="min-w-0 flex-1">
-        <section id="overview" className="scroll-mt-20">
+        {playground && <TaskPlayground base={base} data={playground} />}
+        <section id="overview" className="scroll-mt-44">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[15px] font-semibold">{spec.info.title}</h2>
             <span className="inline-flex h-5 items-center rounded bg-chip px-1.5 font-mono text-[11px] text-fg-2">v{spec.info.version}</span>
@@ -380,7 +401,7 @@ export function ApiDocs({ spec, origin }: { spec: Json; origin: string }) {
           </p>
         </section>
 
-        <section id="quickstart" className="mt-8 scroll-mt-20">
+        <section id="quickstart" className="mt-8 scroll-mt-44">
           <h2 className="mb-3 text-[15px] font-semibold">快速开始</h2>
           <CodeBlock label="命令行" code={quick} />
         </section>
@@ -397,7 +418,7 @@ export function ApiDocs({ spec, origin }: { spec: Json; origin: string }) {
           </div>
         ))}
 
-        <section id="errors" className="mt-10 scroll-mt-20 border-t border-line pt-7">
+        <section id="errors" className="mt-10 scroll-mt-44 border-t border-line pt-7">
           <h2 className="text-[15px] font-semibold">错误码</h2>
           <p className="mt-1 mb-3 text-[12.5px] text-fg-3">
             出错时返回 <C>{`{ "error": { "code": "…", "message": "…" } }`}</C>。按 code 判断类型，message 是给人看的中文说明。

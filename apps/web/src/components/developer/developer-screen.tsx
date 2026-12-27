@@ -4,6 +4,7 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import type { ApiTokenView } from "@/lib/types";
 import { ConsoleHeader } from "../admin/console-header";
+import type { PlaygroundData } from "./task-playground";
 import { ApiDocs } from "./api-docs";
 import { McpGuide } from "./mcp-guide";
 import { TokenList } from "./token-list";
@@ -22,10 +23,12 @@ export interface DeveloperData {
   spec: Record<string, any> | null;
   /** 演示站：没有真实的开放接口 */
   demo?: boolean;
+  playground?: PlaygroundData;
+  adminSubtitle?: string;
 }
 
 /** 开发者接入（个人 Token / 开放接口文档 / MCP），与管理后台共享统一双行顶栏 */
-export function DeveloperScreen({ tab, isAdmin = false, counts, origin, tokens, spec, demo }: DeveloperData) {
+export function DeveloperScreen({ tab, isAdmin = false, counts, origin, tokens, spec, demo, playground, adminSubtitle }: DeveloperData) {
   const [createOpen, setCreateOpen] = useState(false);
 
   const primaryAction =
@@ -46,20 +49,20 @@ export function DeveloperScreen({ tab, isAdmin = false, counts, origin, tokens, 
         activeTab={tab}
         isAdmin={isAdmin}
         counts={counts}
-        subtitle="通过个人 Token 在脚本、自动化工作流与 AI 助手（MCP）中程序化调用 feiAI"
+        subtitle={adminSubtitle ?? "通过个人 Token 在脚本、自动化工作流与 AI 助手（MCP）中调用 feiAI"}
         primaryAction={primaryAction}
       />
 
-      <div className="flex-1 px-6 pt-5 md:px-10">
+      <div className="min-w-0 flex-1 px-4 pt-5 md:px-10">
         {demo && (
-          <p className="mb-5 rounded-2xl border border-border bg-panel px-4 py-3 text-xs text-fg-2">
-            演示环境支持体验 Token 创建与吊销流程，暂不对外暴露真实开放接口；私有部署后即可直接接入调用。
+          <p className="mb-4 text-xs text-fg-3">
+            演示模式仅供预览，API 和 MCP 需在私有部署后接入。
           </p>
         )}
         {tab === "docs" && spec ? (
-          <ApiDocs spec={spec} origin={origin} />
+          <ApiDocs spec={spec} origin={origin} playground={playground} />
         ) : tab === "mcp" ? (
-          <McpGuide origin={origin} />
+          <McpGuide origin={origin} isAdmin={isAdmin} />
         ) : (
           <TokenList
             tokens={tokens}

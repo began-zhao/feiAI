@@ -7,3 +7,5 @@ allowBuilds:
   sharp: false
   # 只用 CPU 推理；安装脚本是给 GPU 版下载 CUDA 组件的
   onnxruntime-node: false
+  # 安装脚本仅显示赞助提示，OCR 资源由 apps/web/scripts/ocr.mjs 复制
+  tesseract.js: false

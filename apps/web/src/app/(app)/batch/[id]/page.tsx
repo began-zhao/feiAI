@@ -11,7 +11,7 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
   const { id } = await params;
   if (!UUID.test(id)) notFound();
   try {
-    return <BatchReview initial={await loadBatchView(user.id, id)} presets={EXPORT_PRESETS} />;
+    return <BatchReview key={id} initial={await loadBatchView(user.id, id)} presets={EXPORT_PRESETS} />;
   } catch (err) {
     if (err instanceof AppError && err.code === "not_found") notFound();
     throw err;

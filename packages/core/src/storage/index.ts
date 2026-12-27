@@ -32,6 +32,7 @@ const MIME_BY_EXT: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".mp4": "video/mp4",
   ".webm": "video/webm",
+  ".weba": "audio/webm",
 };
 
 const EXT_BY_MIME: Record<string, string> = {
@@ -42,6 +43,7 @@ const EXT_BY_MIME: Record<string, string> = {
   "image/svg+xml": "svg",
   "video/mp4": "mp4",
   "video/webm": "webm",
+  "audio/webm": "weba",
 };
 
 export function extForMime(mime: string): string {

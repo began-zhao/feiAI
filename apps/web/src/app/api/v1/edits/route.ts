@@ -5,7 +5,7 @@ import { V1Error, v1 } from "@/lib/api-v1";
 import { toV1Task } from "@/lib/v1-views";
 
 /** JSON 方式提交时，蒙版是 base64 编码的 PNG（可以带 data:image/png;base64, 前缀）。 */
-const jsonBody = createEditSchema.extend({ mask: z.string().max(Math.ceil((MAX_MASK_BYTES * 4) / 3) + 64, "蒙版文件太大").optional() });
+const jsonBody = createEditSchema.safeExtend({ mask: z.string().max(Math.ceil((MAX_MASK_BYTES * 4) / 3) + 64, "蒙版文件太大").optional() });
 
 function decodeMask(b64: string): Buffer {
   const data = Buffer.from(b64.replace(/^data:image\/png;base64,/, ""), "base64");

@@ -26,8 +26,10 @@ import type {
 } from "./types";
 
 export function toTaskView(t: TaskWithResults): TaskView {
+  const ref = t.canvasId && t.input.refPlan?.length === 1 ? t.input.refPlan[0] : undefined;
   return {
     id: t.id,
+    referenceResultId: ref && "resultId" in ref ? ref.resultId : undefined,
     tool: t.tool,
     provider: t.provider,
     model: t.model,
@@ -40,7 +42,7 @@ export function toTaskView(t: TaskWithResults): TaskView {
     canCancel: t.status === "queued" && !t.startedAt && !t.batchId && !t.canvasId && !t.apiTokenId,
     needsFrames: !t.input.frames && (t.input.referenceImageKeys?.length ?? 0) > (t.input.productId ? 1 : 0),
     aspectRatio: t.input.aspectRatio,
-    duration: t.tool === "video" ? (t.input.duration ?? 5) : null,
+    duration: t.input.mediaEdit ? (t.input.mediaEdit.to-t.input.mediaEdit.from) : t.tool === "video" ? (t.input.duration ?? 5) : null,
     videoMode: t.tool === "video" ? (t.input.videoMode ?? "first_frame") : null,
     userPrompt: t.input.userPrompt ?? null,
     productId: t.input.productId ?? null,
@@ -51,7 +53,7 @@ export function toTaskView(t: TaskWithResults): TaskView {
     canvasId: t.canvasId,
     sig: savedTaskSignature(t) ?? null,
     edit: t.input.edit
-      ? { op: t.input.edit.op, sourceResultId: t.sourceResultId, scale: t.input.edit.scale ?? null, expand: t.input.edit.expand ?? null }
+      ? { op: t.input.edit.op, studio: t.input.edit.studio as import("@feiai/core/validation").StudioStep | undefined, sourceResultId: t.sourceResultId, scale: t.input.edit.scale ?? null, expand: t.input.edit.expand ?? null }
       : null,
     createdAt: t.createdAt.toISOString(),
     results: t.results.flatMap(toResultView),
@@ -65,9 +67,9 @@ export function toResultView(r: Result): ResultView[] {
     {
       id: r.id,
       url: fileUrl(r.storageKey)!,
-      type: video ? "video" : "image",
+      type: video ? "video" : r.type==="audio"?"audio":"image",
       posterUrl: video ? fileUrl(r.posterKey) : null,
-      durationMs: video ? r.durationMs : null,
+      durationMs: video || r.type==="audio" ? r.durationMs : null,
       width: r.width,
       height: r.height,
       picked: r.picked,
@@ -81,7 +83,7 @@ export function toBatchSummaryView(b: BatchSummary): BatchSummaryView {
   const summary =
     b.kind === "workflow"
       ? `工作流「${b.workflow?.name ?? "已删除"}」v${b.workflow?.version ?? 1} · ${b.productIds.length} 个商品 × ${b.workflow?.form.outputs.length ?? 0} 个输出`
-      : `${TOOL_LABEL[b.tool ?? ""] ?? b.tool} · ${b.productIds.length} 个商品 × ${b.templateIds.length} 个模板 × ${b.countPerItem} 张 · ${b.aspectRatio}`;
+      : b.tool==="edit"? "图片精修 · "+b.productIds.length+" 个商品" : `${TOOL_LABEL[b.tool ?? ""] ?? b.tool} · ${b.productIds.length} 个商品 × ${b.templateIds.length} 个模板 × ${b.countPerItem} 张 · ${b.aspectRatio}`;
   return {
     id: b.id,
     name: b.name,
@@ -89,6 +91,13 @@ export function toBatchSummaryView(b: BatchSummary): BatchSummaryView {
     summary,
     products: b.productIds.length,
     cells: b.cells,
+    pending: b.pending,
+    works: b.works,
+    covers: b.covers.map((r) => ({
+      url: fileUrl(r.type === "video" ? r.posterKey : r.storageKey),
+      video: r.type === "video",
+      videoUrl: r.type === "video" ? fileUrl(r.storageKey) : null,
+    })),
     succeeded: b.succeeded,
     failed: b.failed,
     active: b.active,
@@ -143,7 +152,7 @@ export function toAssetView(a: AssetRow, viewerId: string): AssetView {
     url: fileUrl(a.storageKey)!,
     type: a.type,
     posterUrl: a.type === "video" ? fileUrl(a.posterKey) : null,
-    durationMs: a.type === "video" ? a.durationMs : null,
+    durationMs: a.type !== "image" ? a.durationMs : null,
     width: a.width,
     height: a.height,
     picked: a.picked,
@@ -218,7 +227,7 @@ export function buildBatchView(
     workflow = { id: batch.workflowId, name: wf.name, version: wf.version, params: form.fields.map((f) => ({ label: f.label, value: show(f) })) };
     summary = `工作流「${wf.name}」v${wf.version} · ${columns.length} 个输出`;
   } else {
-    columns = batch.templateIds.flatMap((id) => {
+    columns = batch.tool==="edit"?[{id:"retouch",name:"精修成图",swatch:null,ratio:"1:1",count:batch.countPerItem??1,duration:null}]:batch.templateIds.flatMap((id) => {
       const t = templateById.get(id);
       return t ? [{ id, name: t.name, swatch: swatchOf(t), ratio: batch.aspectRatio ?? "1:1", count: batch.countPerItem ?? 1, duration: null }] : [];
     });
@@ -228,6 +237,7 @@ export function buildBatchView(
   }
 
   return {
+    credits: list.reduce((sum,t)=>sum+(t.status==="failed"?0:t.cost),0),
     id: batch.id,
     name: batch.name,
     kind: batch.kind,

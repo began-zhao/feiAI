@@ -27,12 +27,12 @@ import {
   generateNames,
   instantiate,
   planWorkflow,
-  stripRuns,
+  workflowScope, stripRuns,
   type FieldValues,
   type WorkflowForm,
 } from "@feiai/core/canvas-workflow";
 import { defaultLayoutDoc, type LayoutDoc } from "@feiai/core/layout";
-import { batchColumns, cellKeyOf, fileUrl, latestPerCell } from "@feiai/core/shared";
+import { batchColumns, batchStats, cellKeyOf, fileUrl, latestPerCell } from "@feiai/core/shared";
 import { AppError, MAX_REFERENCES, buildEditSpec, buildSpec, type Lookup, type ReferenceRef, type TaskSpec, type TaskSpecArgs, type VideoFrameRef } from "@feiai/core/task-spec";
 import type { Batch, BatchWorkflow, Canvas, CanvasGraph, Layout, LayoutSample, Task, TaskInput, TaskRefSlot, Workflow } from "@feiai/db";
 import { NodeError } from "./http";
@@ -64,7 +64,7 @@ export function resolveReferences(s: DemoState, refs: VideoFrameRef[], trusted =
   for (const r of refs) {
     let key: string | null | undefined;
     if (r.kind === "result") {
-      key = s.data.results.find((x) => x.id === r.id)?.storageKey;
+      key = s.data.results.find((x) => x.id === r.id && x.type === "image")?.storageKey;
     } else if (r.kind === "upload") {
       key = s.data.uploads.find((u) => u.id === r.id && (trusted || u.userId === meId))?.storageKey;
     } else {
@@ -118,6 +118,7 @@ const toTaskLike = (t: TaskWithResults): TaskLike => ({
 
 export function graphLookups(s: DemoState, known: TaskWithResults[] = []): Lookups {
   return {
+    references:new Map(Object.entries(s.productRefs ?? {}).map(([id,rows])=>[id,rows.map(r=>({...r,key:r.url.slice("/api/files/".length)}))])),
     products: new Map(s.data.products.map((p) => [p.id, canvasProduct(p)])),
     templates: new Map(s.data.templates.map((t) => [t.id, t])),
     models: s.data.models,
@@ -159,6 +160,7 @@ export function compileJobs(s: DemoState, jobs: CompileJob[], trustedRefs = fals
       const linked = inp.refs.map((r): TaskRefSlot => {
         if ("node" in r) return { task: ids.get(r.node)! };
         if ("task" in r) return { task: r.task };
+        if ("reference" in r) return {key:r.key!,referenceId:r.id};
         return r.kind === "result" ? { key: keys.get(r.id)!, resultId: r.id } : { key: keys.get(r.id)!, uploadId: r.id };
       });
       if (node?.type === "edit") return editSpec(node.data, nodeId, inp, linked);
@@ -245,7 +247,7 @@ function enqueueAndRelease(s: DemoState, specs: TaskSpec[], opts: { canvasId?: s
   return tasksWhere(s, (t) => ids.has(t.id));
 }
 
-export function runCanvas(s: DemoState, canvasId: string, graph: Graph, mode: RunMode, nodeIds: string[]) {
+export function runCanvas(s: DemoState, canvasId: string, graph: Graph, mode: RunMode, nodeIds: string[], expected?: { ids: string[]; cost: number }) {
   ownCanvas(s, canvasId);
   const { nodes, edges } = graph;
   const meId = s.data.meId;
@@ -262,6 +264,8 @@ export function runCanvas(s: DemoState, canvasId: string, graph: Graph, mode: Ru
     throw new AppError("invalid", mode === "changed" ? "所有生成节点都是最新的" : "没有可以运行的生成节点");
   }
   const [{ specs, ids }] = compileJobs(s, [{ nodes, edges, lk, plan }]) as [{ specs: TaskSpec[]; ids: Map<string, string> }];
+  if (expected && (JSON.stringify(plan) !== JSON.stringify(expected.ids) || specs.reduce((sum, spec) => sum + spec.cost, 0) !== expected.cost))
+    throw new AppError("invalid", "运行范围或费用已变化，请刷新后重新确认");
   const rows = enqueueAndRelease(s, specs, { canvasId });
   return { runs: plan.map((nodeId) => ({ nodeId, taskId: ids.get(nodeId)! })), skipped, tasks: rows };
 }
@@ -276,6 +280,20 @@ export function ownCanvas(s: DemoState, id: string): Canvas {
 
 export function listCanvases(s: DemoState) {
   const meId = s.data.meId;
+  const covers = new Map<string, string>();
+  const taskCovers = new Map<string, string>();
+  const tasks = new Map(s.data.tasks.filter(t => t.userId === meId).map(t => [t.id, t.canvasId]));
+  const results = [...s.data.results].sort((a, b) =>
+    Number(b.picked) - Number(a.picked) || b.createdAt.getTime() - a.createdAt.getTime() || a.index - b.index
+  );
+  for (const r of results) {
+    if (!tasks.has(r.taskId)) continue;
+    const canvasId = tasks.get(r.taskId);
+    const url = fileUrl(r.type === "video" ? r.posterKey : r.storageKey);
+    if (!url) continue;
+    if (!taskCovers.has(r.taskId)) taskCovers.set(r.taskId, url);
+    if (canvasId && !covers.has(canvasId)) covers.set(canvasId, url);
+  }
   return s.data.canvases
     .filter((c) => c.userId === meId)
     .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
@@ -284,8 +302,11 @@ export function listCanvases(s: DemoState) {
       id: c.id,
       name: c.name,
       nodes: c.graph.nodes.length,
+      cover: covers.get(c.id) ?? c.graph.nodes.flatMap(n => Array.isArray(n.data.taskIds) ? n.data.taskIds : [])
+        .reverse().map(id => taskCovers.get(id)).find(Boolean) ?? null,
+      outline: c.graph.nodes.map(n=>n.position),
       tasks: s.data.tasks.filter((t) => t.canvasId === c.id).length,
-      workflowVersion: s.data.workflows.find((w) => w.canvasId === c.id)?.version ?? null,
+      workflowVersion: Math.max(0, ...s.data.workflows.filter(w => w.canvasId === c.id).map(w => w.version)) || null,
       updatedAt: c.updatedAt,
     }));
 }
@@ -343,6 +364,7 @@ export function listWorkflows(s: DemoState) {
       const mine = w.userId === meId;
       return {
         id: w.id,
+        scope: w.scope ? "group" as const : "canvas" as const,
         name: w.name,
         description: w.description,
         version: w.version,
@@ -356,11 +378,12 @@ export function listWorkflows(s: DemoState) {
     });
 }
 
-export function publishWorkflow(s: DemoState, canvasId: string, args: { name: string; description: string; graph: Graph; form: WorkflowForm }): Workflow {
+export function publishWorkflow(s: DemoState, canvasId: string, args: { groupId?: string; name: string; description: string; graph: Graph; form: WorkflowForm }): Workflow {
   ownCanvas(s, canvasId);
-  const nodes = stripRuns(args.graph.nodes);
+  const scoped = workflowScope(args.graph, args.groupId);
+  const nodes = stripRuns(scoped.nodes);
   const ids = new Set(nodes.map((n) => n.id));
-  const edges = args.graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
+  const edges = scoped.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
   const form: WorkflowForm = {
     outputs: args.form.outputs.map((o) => ({ node: o.node, label: o.label.trim() })),
     fields: args.form.fields.map((f) => ({ node: f.node, key: f.key, label: f.label.trim() })),
@@ -378,12 +401,13 @@ export function publishWorkflow(s: DemoState, canvasId: string, args: { name: st
   }
 
   const graph: CanvasGraph = { nodes, edges };
-  const existing = s.data.workflows.find((w) => w.canvasId === canvasId);
+  const existing = s.data.workflows.find((w) => w.canvasId === canvasId && (w.scope ?? "") === (args.groupId ?? ""));
   if (existing) {
     Object.assign(existing, { name: args.name.trim(), description: args.description.trim(), graph, form, version: existing.version + 1, updatedAt: now() });
     return existing;
   }
   const row: Workflow = {
+    scope: args.groupId ?? "",
     id: uuid(),
     userId: s.data.meId,
     canvasId,
@@ -519,6 +543,10 @@ export function createWorkflowBatch(s: DemoState, args: { name: string; workflow
   const lk = graphLookups(s);
   const plan = planWorkflow(graph, form, values, lk);
   if (plan.problems[0]) throw new AppError("invalid", plan.problems[0].message);
+  for(const pid of productIds){
+    const problem=planWorkflow(graph,form,values,lk,pid).problems[0];
+    if(problem)throw new AppError("invalid", (s.data.products.find(p=>p.id===pid)?.sku ?? pid)+" · "+problem.message);
+  }
   const images = (plan.images + plan.videos) * productIds.length;
   if (images > MAX_BATCH_IMAGES) {
     throw new AppError("invalid", `单个批次最多 ${MAX_BATCH_IMAGES} 个结果（含中间步骤），当前选择会生成 ${images} 个`);
@@ -569,23 +597,19 @@ export function listBatches(s: DemoState) {
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
     .slice(0, 50)
     .map((b) => {
-      const list = s.data.tasks.filter((t) => t.batchId === b.id);
-      const cells = [...latestPerCell(b, list).values()];
-      const ids = new Set(list.map((t) => t.id));
+      const list = tasksWhere(s, (t) => t.batchId === b.id);
       return {
         ...b,
         cells: b.productIds.length * batchColumns(b).length,
-        succeeded: cells.filter((t) => t.status === "succeeded").length,
-        failed: cells.filter((t) => t.status === "failed").length,
-        active: cells.filter((t) => t.status === "blocked" || t.status === "queued" || t.status === "running").length,
+        ...batchStats(b, list),
         credits: list.filter((t) => t.status !== "failed").reduce((n, t) => n + t.cost, 0),
-        picked: s.data.results.filter((r) => r.picked && ids.has(r.taskId)).length,
       };
     });
 }
 
 export function rerunCell(s: DemoState, batchId: string, productId: string, column: string): Task {
   const batch = ownBatch(s, batchId);
+  if(batch.tool==="edit")throw new AppError("invalid","请在精修中重新应用工作流");
   if (!batch.productIds.includes(productId) || !batchColumns(batch).includes(column)) throw new AppError("invalid", "这一格不属于该批次");
   if (batch.kind !== "workflow") {
     const spec = buildSpec(
@@ -621,6 +645,7 @@ export function rerunCell(s: DemoState, batchId: string, productId: string, colu
   });
   const lk = graphLookups(s, [...latest.values()]);
   const { run: plan } = planRun(nodes, g.edges, lk, "nodes", [column]);
+  if(!plan.includes(column))throw new AppError("invalid","当前输出缺少输入，请检查商品参考图和上游素材");
   let compiled;
   try {
     compiled = compileJobs(s, [{ nodes, edges: g.edges, lk, plan, names: generateNames(graph, form), rowProductId: productId }], true);
@@ -675,7 +700,7 @@ export function pickedFiles(s: DemoState, batchId: string): { batch: Batch; file
   const files = s.data.results.flatMap((r) => {
     const t = tasks.get(r.taskId);
     if (!t || !r.picked || !r.storageKey || !t.input.productId) return [];
-    const col = batch.kind === "workflow" ? t.input.nodeId : t.input.templateId;
+    const col = batch.tool==="edit"?"retouch":batch.kind === "workflow" ? t.input.nodeId : t.input.templateId;
     if (!col) return [];
     return [{ r, t, col, sku: sku.get(t.input.productId) ?? "未知商品" }];
   });
@@ -710,7 +735,7 @@ function assetRows(s: DemoState): AssetRow[] {
   return s.data.results.flatMap((r) => {
     const t = tasks.get(r.taskId);
     const u = t && users.get(t.userId);
-    if (!t || !u || !r.storageKey || (r.type !== "image" && r.type !== "video")) return [];
+    if (!t || !u || !r.storageKey || (r.type !== "image" && r.type !== "video" && r.type !== "audio")) return [];
     const p = t.input.productId ? products.get(t.input.productId) : undefined;
     const tpl = t.input.templateId ? templates.get(t.input.templateId) : undefined;
     return [
@@ -749,7 +774,7 @@ const desc = (a: AssetRow, b: AssetRow) => b.createdAt.getTime() - a.createdAt.g
 
 export function listAssets(
   s: DemoState,
-  q: { userId?: string; tool?: string; media?: "image" | "video" | "all"; q?: string; pickedOnly?: boolean; cursor?: string; limit?: number },
+  q: { userId?: string; tool?: string; media?: "image" | "video" | "audio" | "all"; q?: string; pickedOnly?: boolean; cursor?: string; limit?: number },
 ): { items: AssetRow[]; next: string | null } {
   const limit = Math.min(Math.max(q.limit ?? 60, 1), 200);
   const text = q.q?.trim().toLowerCase();

@@ -1,4 +1,4 @@
-import { EDIT_META } from "@feiai/core/edit-ops";
+import {taskLabel} from "@/components/edit/process";
 import Link from "next/link";
 import type { TaskView } from "@/lib/types";
 
@@ -43,7 +43,7 @@ export function TasksScreen({ tasks }: { tasks: TaskView[] }) {
                 <tr key={t.id} className="transition-colors hover:bg-hover">
                   <td className="px-4 py-3 whitespace-nowrap text-fg-3 tabular-nums">{new Date(t.createdAt).toLocaleString("zh-CN")}</td>
                   <td className="px-4 py-3 whitespace-nowrap font-medium text-fg">
-                    {t.edit ? `${TOOL_LABEL.edit} · ${EDIT_META[t.edit.op].label}` : (TOOL_LABEL[t.tool] ?? t.tool)}
+                    {t.edit ? `${TOOL_LABEL.edit} · ${taskLabel(t)}` : (TOOL_LABEL[t.tool] ?? t.tool)}
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">
                     {t.batchId ? (

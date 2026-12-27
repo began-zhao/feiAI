@@ -16,6 +16,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   if (text.length > MAX_BYTES) throw new HttpError(413, "画布内容太大，请拆分成多个画布");
   const body = publishWorkflowSchema.parse(JSON.parse(text));
   const wf = await publishWorkflow(user.id, id, {
+    groupId: body.groupId,
     name: body.name,
     description: body.description,
     graph: body.graph as { nodes: GraphNode[]; edges: GraphEdge[] },

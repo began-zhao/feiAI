@@ -129,6 +129,27 @@ export function createFeiaiServer(opts: ServerOptions): McpServer {
     return taskReply(await client.waitTask(task.id, wait, signal), true);
   }
 
+  server.registerTool("list_product_references",{title:"商品参考图",annotations:ro,inputSchema:{productId:z.uuid()}},
+    tool(async({productId}:{productId:string})=>json(await client.request("GET","/products/"+productId+"/references"))));
+  server.registerTool("confirm_product_reference",{title:"收录已核对的商品参考图",description:"仅在用户已明确核对商品外观和包装后使用。",inputSchema:{productId:z.uuid(),angle:z.enum(["正面","侧面","45°","俯视","特写"]),result:z.uuid(),confirmed:z.literal(true)}},
+    tool(async({productId,angle,result}:{productId:string;angle:string;result:string;confirmed:true})=>{
+      const form=new FormData();form.set("angle",angle);form.set("result",result);form.set("confirmed","yes");
+      return json(await client.request("POST","/products/"+productId+"/references",{form}));
+    }));
+  server.registerTool("remove_product_reference",{title:"移除商品参考图",annotations:{destructiveHint:true},inputSchema:{productId:z.uuid(),ref:z.uuid()}},
+    tool(async({productId,ref}:{productId:string;ref:string})=>json(await client.request("DELETE","/products/"+productId+"/references",{query:{ref}}))));
+  server.registerTool("group_retouch_results",{title:"精修结果归入批次",inputSchema:{name:z.string().min(1).max(80),ids:z.array(z.uuid()).min(1).max(100)}},
+    tool(async(a:{name:string;ids:string[]})=>json(await client.request("POST","/batches/retouch",{json:a}))));
+  if(localFiles){
+    server.registerTool("save_local_edit",{title:"保存本地处理版本",description:"仅保存已处理的图片、视频或原声。body 按 edits/local 或 media/local 传入 JSON 字符串。",inputSchema:{kind:z.enum(["image","video","audio"]),path:z.string(),body:z.string()}},
+      tool(async({kind,path,body}:{kind:string;path:string;body:string})=>{
+        const f=await localFiles.read(path);
+        const form=new FormData();
+        form.set("body",body);
+        form.set("file",new Blob([f.data as BlobPart],{type:kind==="image"?"application/octet-stream":kind+"/webm"}),f.name);
+        return json(await client.request("POST",kind==="image"?"/edits/local":"/media/local",{form}));
+      }));
+  }
   server.registerTool(
     "get_account",
     { title: "账号与额度", description: "Token 主人的姓名、角色和剩余额度（点）。", annotations: ro },
@@ -181,7 +202,7 @@ export function createFeiaiServer(opts: ServerOptions): McpServer {
     "list_workflows",
     {
       title: "工作流",
-      description: "团队在画布里发布的工作流（多步骤的作图流程），可以用 create_batch 对一批商品运行。",
+      description: "列出团队发布的整画布和分组工作流。各自独立维护版本，可用 create_batch 按工作流 id 批量运行。",
       annotations: ro,
     },
     tool0(async () => json((await client.workflows()).workflows)),

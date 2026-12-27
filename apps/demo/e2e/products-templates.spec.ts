@@ -1,23 +1,36 @@
 import { strToU8, zipSync } from "fflate";
 import { expect, pngBytes, test } from "./fixtures";
 
+async function productFixtures(demo: import("./fixtures").Demo) {
+  await demo.open("/products");
+  const products=(await demo.pageData("studio")).products;
+  if(products.some((p:any)=>p.sku==="DEMO-3001"))return products.length;
+  for(const [sku,name] of [["DEMO-3001","陶瓷马克杯"],["DEMO-1023","保温杯"],["DEMO-1024","随行杯"],["DEMO-0901","旧款"]] as const){
+    const {body,status}=await demo.postPng("/api/products",{sku,name,category:"杯壶"},"image");
+    expect(status).toBe(201);
+    if(sku==="DEMO-0901")expect((await demo.api("/api/products/"+body.product.id,{method:"PATCH",body:{archived:true}})).status).toBe(200);
+  }
+  expect((await demo.api("/api/products",{form:{sku:"DEMO-5001",name:"待拍摄"}})).status).toBe(201);
+  await demo.open("/products");
+  return products.length+4;
+}
 const card = (page: import("@playwright/test").Page, sku: string) => page.getByRole("button", { name: new RegExp(`^查看并编辑 ${sku} `) });
 
 test("商品库：搜索筛选、编辑、归档后从选择器里消失、恢复", async ({ demo, page }) => {
-  await demo.open("/products");
+  const total=await productFixtures(demo);
   await expect(page.getByRole("heading", { name: "商品库" })).toBeVisible();
   await expect(page.getByRole("button", { name: /已归档\s*1/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /缺商品图\s*1/ })).toBeVisible();
 
   // 搜索
   await page.getByRole("button", { name: "搜索商品" }).click();
-  await page.getByRole("textbox", { name: "搜索商品" }).fill("马克杯");
+  await page.getByRole("textbox", { name: "搜索商品" }).fill("DEMO-3001");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/q=/);
   await expect(card(page, "DEMO-3001")).toBeVisible();
   await expect(page.locator("main ul > li")).toHaveCount(1);
   await page.getByRole("button", { name: "重置", exact: true }).click();
-  await expect(page.locator("main ul > li")).toHaveCount(6);
+  await expect(page.locator("main ul > li")).toHaveCount(total);
 
   // 编辑名称和卖点
   await card(page, "DEMO-3001").click();
@@ -54,7 +67,7 @@ test("商品库：搜索筛选、编辑、归档后从选择器里消失、恢�
 });
 
 test("商品图：换原图、手动上传透明图（要有透明通道）、改用原图", async ({ demo, page }) => {
-  await demo.open("/products");
+  await productFixtures(demo);
   await card(page, "DEMO-5001").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("还没有上传商品图")).toBeVisible();
@@ -80,7 +93,7 @@ test("商品图：换原图、手动上传透明图（要有透明通道）、�
 });
 
 test("批量导入：表格 + zip 按 SKU 配图，预览后分批导入", async ({ demo, page }) => {
-  await demo.open("/products");
+  await productFixtures(demo);
   const csv =
     "﻿货号,品名,分类,卖点1,卖点2\r\n" +
     "NEW-101,竹纤维餐垫,餐厨,防滑,可机洗\r\n" +
@@ -126,7 +139,7 @@ test("批量导入：表格 + zip 按 SKU 配图，预览后分批导入", async
 });
 
 test("只传图片：按文件名给已有商品补图", async ({ demo, page }) => {
-  await demo.open("/products");
+  await productFixtures(demo);
   await page.getByRole("button", { name: "批量导入" }).click();
   const dialog = page.getByRole("dialog", { name: "批量导入商品" });
   await dialog.getByLabel("商品图片").setInputFiles([
@@ -142,11 +155,46 @@ test("只传图片：按文件名给已有商品补图", async ({ demo, page }) 
   await expect(page.getByRole("button", { name: /缺商品图/ })).toHaveCount(0);
 });
 
+test("模板：主辅色独立于封面预览，保存后保留配色", async ({ demo, page }) => {
+  await demo.open("/templates");
+  const color = expect.stringMatching(/^#[0-9a-f]{6}$/i);
+  for (const t of (await demo.pageData("templates")).templates) {
+    expect(t.swatch, t.name).toEqual([color, color]);
+  }
+
+  await page.getByRole("button", { name: "新建风格模板" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("模板名称").fill("色板测试");
+  await dialog.getByLabel(/提示词/).fill("原木桌面");
+  await dialog.getByRole("button", { name: "夏日水韵" }).click();
+  await expect(dialog.getByText("#7CC2D8")).toBeVisible();
+  await dialog.getByLabel("上传封面").setInputFiles({ name: "cover.png", mimeType: "image/png", buffer: pngBytes() });
+  await expect(dialog.locator("img")).toBeVisible();
+  const cover = await dialog.locator("img").getAttribute("src");
+  await dialog.getByRole("button", { name: "极简洞石" }).click();
+  await expect(dialog.getByText("#E5E3DE")).toBeVisible();
+  await expect(dialog.getByText("#9C988F")).toBeVisible();
+  await expect(dialog.locator("img")).toHaveAttribute("src", cover!);
+  await expect(dialog.getByLabel(/提示词/)).toHaveValue("原木桌面");
+  await dialog.getByRole("button", { name: "保存模板" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByText("色板测试", { exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "极简洞石", pressed: true })).toBeVisible();
+  await expect(dialog.getByLabel("主色")).toHaveValue("#e5e3de");
+  await expect(dialog.getByLabel("辅色")).toHaveValue("#9c988f");
+  await dialog.getByRole("button", { name: "移除封面" }).click();
+  await expect(dialog.locator("img")).toHaveCount(0);
+  await expect(dialog.getByText("#E5E3DE")).toBeVisible();
+});
+
 test("模板：新建、编辑、复制、调整顺序、上传封面、归档", async ({ demo, page }) => {
   await demo.open("/templates");
   await expect(page.getByRole("link", { name: /风格模板/ })).toBeVisible();
   // 成员自己建的模板显示作者
-  await expect(page.getByText(/周舟（演示）/)).toBeVisible();
+  const seed = await page.request.get("/demo/data.json").then(r=>r.json());
+  const memberTemplate=seed.templates.find((t:any)=>t.createdBy&&!t.archivedAt);
+  if(memberTemplate) await expect(page.getByText(seed.users.find((u:any)=>u.id===memberTemplate.createdBy).name,{exact:false}).first()).toBeVisible();
 
   await page.getByRole("button", { name: "新建风格模板" }).click();
   let dialog = page.getByRole("dialog", { name: "新建风格模板" });
@@ -157,6 +205,7 @@ test("模板：新建、编辑、复制、调整顺序、上传封面、归档",
   await expect(dialog).toBeHidden();
   const item = page.locator("main ul > li", { hasText: "测试场景" }).first();
   await expect(item.locator("img")).toHaveCount(1);
+  await expect(item).toContainText(seed.users.find((u:any)=>u.id===seed.meId).name);
 
   const names = async () => (await demo.pageData("studio")).templates.filter((t: any) => t.tool === "scene").map((t: any) => t.name);
   expect((await names()).at(-1)).toBe("测试场景");

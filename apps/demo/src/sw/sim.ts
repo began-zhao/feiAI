@@ -127,7 +127,14 @@ const mediaOf = (tool: string) => (tool === "video" ? "video" : "image");
  */
 function pickResults(s: DemoState, t: Task): PoolItem[] {
   const media = mediaOf(t.tool);
-  const { productId = null, templateId = null, aspectRatio } = t.input;
+  const { templateId = null, aspectRatio } = t.input;
+  let productId = t.input.productId ?? null;
+  // 跨组图生图只连接上游作品时，按来源商品匹配预置图，不改变正式任务的输入或签名。
+  const ref = t.input.refPlan?.length === 1 ? t.input.refPlan[0] : undefined;
+  if (!productId && t.canvasId && t.tool === "free" && ref && "resultId" in ref && ref.resultId) {
+    const source = s.data.results.find((r) => r.id === ref.resultId);
+    productId = s.data.tasks.find((task) => task.id === source?.taskId)?.input.productId ?? null;
+  }
   const same = (p: PoolItem) => p.type === media && p.productId === productId;
   const tiers: [string, (p: PoolItem) => boolean][] = productId
     ? [
@@ -148,7 +155,7 @@ function pickResults(s: DemoState, t: Task): PoolItem[] {
   const out: PoolItem[] = [];
   const used = new Set<string>();
   for (const [name, match] of tiers) {
-    const cands = s.pool.filter((p) => match(p) && !used.has(p.storageKey));
+    const cands = [...new Map(s.pool.filter((p) => match(p) && !used.has(p.storageKey)).map((p) => [p.storageKey, p])).values()];
     if (cands.length === 0) continue;
     const key = `${name}|${t.tool}|${productId}|${templateId}|${aspectRatio}`;
     let c = s.counters[key] ?? 0;
@@ -195,7 +202,7 @@ function completeEdit(s: DemoState, t: Task, at: number) {
       taskId: t.id,
       index: i,
       type: "image",
-      storageKey: `edits/out/${t.id}-${i}.jpg`,
+      storageKey: `edits/out/${t.id}-${i}.${e.op==="cutout"?"png":"jpg"}`,
       mime: "image/jpeg",
       width,
       height,

@@ -4,7 +4,9 @@ import { Menu, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { ConsoleProvider } from "./admin/console-state";
 import { BrandLogo } from "./brand-logo";
+import { ReviewInbox } from "./library/review-inbox";
 import { LibraryProvider } from "./library/context";
 import { Rail } from "./rail";
 import { TaskQueuePopover } from "./task-queue-popover";
@@ -24,7 +26,7 @@ export interface ShellUser {
  * 进入具体画布或排版编辑器时自动切换为全屏沉浸模式，把空间还给画布。
  */
 export function AppShell({ user, notice, children }: { user: ShellUser; notice?: React.ReactNode; children: React.ReactNode }) {
-  return <LibraryProvider key={user.email}><Shell user={user} notice={notice}>{children}</Shell></LibraryProvider>;
+  return <LibraryProvider key={user.email}><ConsoleProvider><Shell user={user} notice={notice}>{children}</Shell></ConsoleProvider></LibraryProvider>;
 }
 
 function Shell({ user, notice, children }: { user: ShellUser; notice?: React.ReactNode; children: React.ReactNode }) {
@@ -53,7 +55,7 @@ function Shell({ user, notice, children }: { user: ShellUser; notice?: React.Rea
 
   const creditsPill = (
     <span
-      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-pill px-3 text-xs font-semibold tabular-nums text-fg transition-colors hover:bg-hover"
+      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-pill px-2 sm:px-3 text-xs font-semibold tabular-nums text-fg transition-colors hover:bg-hover"
       title="当前可用额度"
     >
       <Sparkles className="size-3.5 shrink-0 text-accent" strokeWidth={2} />
@@ -88,7 +90,7 @@ function Shell({ user, notice, children }: { user: ShellUser; notice?: React.Rea
                 </button>
                 <Link href="/studio" className="flex items-center gap-2">
                   <BrandLogo size={24} />
-                  <span className="text-sm font-semibold">feiAI</span>
+                  <span className="text-sm font-semibold max-[420px]:hidden">feiAI</span>
                 </Link>
               </div>
               {pathname!=="/studio"&&<nav className="hidden gap-1 rounded-full bg-pill p-1 md:flex">
@@ -98,8 +100,9 @@ function Shell({ user, notice, children }: { user: ShellUser; notice?: React.Rea
               <div id="shell-topbar-left" className="flex min-w-0 items-center" />
             </div>
 
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
               <TaskQueuePopover />
+              <ReviewInbox />
 
               {user.role === "admin" ? (
                 <Link href="/admin" title="查看团队用量与额度">

@@ -63,6 +63,10 @@ services:
     restart: unless-stopped
     environment:
       <<: *app-env
+      VISION_CHAT_URL: ${VISION_CHAT_URL:-}
+      VISION_MODEL: ${VISION_MODEL:-}
+      VISION_API_KEY: ${VISION_API_KEY:-}
+      VISION_PRICE: ${VISION_PRICE:-}
     ports:
       - "${FEIAI_BIND:-127.0.0.1}:${FEIAI_PORT:-3000}:3000"
     volumes:

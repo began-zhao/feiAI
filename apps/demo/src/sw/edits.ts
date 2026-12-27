@@ -5,7 +5,7 @@
  * 右下角有「演示」角标），和正式版 Mock 模型的效果一致。模拟 worker 完成编辑任务时只登记要画的图，
  * 每个请求处理完之前统一画好（renderPending），所以页面看到任务完成时图已经在了。
  */
-import { EDIT_META, MAX_EDIT_SIDE, MIN_EDIT_SIDE, expandedSize, type EditOp } from "@feiai/core/edit-ops";
+import { centerCrop, EDIT_META, MAX_EDIT_SIDE, MIN_EDIT_SIDE, expandedSize, type EditOp } from "@feiai/core/edit-ops";
 import { fileUrl } from "@feiai/core/shared";
 import { AppError, buildEditSpec } from "@feiai/core/task-spec";
 import type { CreateEditBody } from "@feiai/core/validation";
@@ -43,7 +43,7 @@ async function sizeOf(key: string, known?: { width: number | null; height: numbe
 }
 
 /** 找到原图并读出尺寸。作品库的结果都能编辑；上传的图只能用自己的。 */
-export async function resolveEditSource(s: DemoState, source: CreateEditBody["source"]): Promise<EditSource> {
+export async function resolveEditSource(s: DemoState, source: CreateEditBody["source"], local = false): Promise<EditSource> {
   let key: string | null | undefined;
   let resultId: string | undefined;
   let productId: string | undefined;
@@ -69,7 +69,7 @@ export async function resolveEditSource(s: DemoState, source: CreateEditBody["so
   }
   if (!key) throw new AppError("not_found", "图片不存在或无权使用");
   const size = await sizeOf(key, known);
-  if (Math.min(size.width, size.height) < MIN_EDIT_SIDE) throw new AppError("invalid", `图片太小了，边长至少 ${MIN_EDIT_SIDE} 像素`);
+  if (!local && Math.min(size.width, size.height) < MIN_EDIT_SIDE) throw new AppError("invalid", `图片太小了，边长至少 ${MIN_EDIT_SIDE} 像素`);
   if (Math.max(size.width, size.height) > MAX_EDIT_SIDE) throw new AppError("invalid", `图片太大了，边长不能超过 ${MAX_EDIT_SIDE} 像素`);
   return { key, resultId, productId, ...size };
 }
@@ -93,6 +93,7 @@ export async function createEditTask(s: DemoState, body: CreateEditBody, mask?: 
     expand: body.expand,
     scale: body.scale,
     userPrompt: body.prompt,
+    protect: body.studio?.protect,
     count: body.count,
     width: source.width,
     height: source.height,
@@ -104,7 +105,9 @@ export async function createEditTask(s: DemoState, body: CreateEditBody, mask?: 
     maskKey = `edits/${s.data.meId}/${crypto.randomUUID()}.png`;
     await files.put(maskKey, { data: new Blob([mask!], { type: "image/png" }), mime: "image/png" });
   }
-  return enqueueTasks(s, [buildEditSpec({ ...args, maskKey }, s.data.models)])[0]!;
+  const spec = buildEditSpec({ ...args, maskKey }, s.data.models);
+  if (body.studio) spec.input.edit!.studio = body.studio;
+  return enqueueTasks(s, [spec])[0]!;
 }
 
 /** 一张图的编辑记录：往上找到最初那张图，再往下列出所有编辑任务。 */
@@ -148,7 +151,7 @@ export function editHistory(s: DemoState, resultId: string, limit = 60): { rootR
 /** 编辑页的原图（地址、尺寸、说明）。没有权限或不存在时返回 null。 */
 export async function loadEditSource(s: DemoState, source: CreateEditBody["source"]): Promise<EditImageView | null> {
   try {
-    const src = await resolveEditSource(s, source);
+    const src = await resolveEditSource(s, source,true);
     let label = "上传的图片";
     if (source.kind === "product") {
       const p = s.data.products.find((x) => x.id === source.id);
@@ -167,12 +170,12 @@ export function loadEditHistory(s: DemoState, resultId: string): EditHistoryView
   let root: EditImageView | null = null;
   if (h.rootResultId) {
     const r = s.data.results.find((x) => x.id === h.rootResultId);
-    if (r?.storageKey) root = { kind: "result", id: r.id, url: fileUrl(r.storageKey)!, width: r.width ?? 0, height: r.height ?? 0, label: "原图" };
+    if (r?.storageKey) root = { kind: "result", id: r.id, url: fileUrl(r.storageKey)!, width: r.width ?? 0, height: r.height ?? 0, label: "原图",picked:r.picked };
   } else if (h.versions[0]) {
     const t = h.versions[0];
     const key = t.input.referenceImageKeys?.[0];
     const o = t.input.edit?.origin;
-    if (key && o)
+    if (key && o && (o.kind!=="upload"||t.userId===s.data.meId))
       root = {
         kind: o.kind,
         id: o.id,
@@ -200,10 +203,10 @@ export async function renderPending(s: DemoState): Promise<void> {
     if (!r || !t) continue;
     try {
       const out = await renderEdit(t, job.index);
-      await files.put(r.storageKey!, { data: out.blob, mime: "image/jpeg" });
+      await files.put(r.storageKey!, { data: out.blob, mime: out.blob.type });
       r.width = out.width;
       r.height = out.height;
-      r.mime = "image/jpeg";
+      r.mime = out.blob.type;
     } catch (err) {
       console.warn("[demo] 编辑结果渲染失败", err);
       const key = t.input.referenceImageKeys?.[0];
@@ -267,7 +270,26 @@ async function renderEdit(t: Task, index: number): Promise<{ blob: Blob; width: 
   const tint = TINTS[index % TINTS.length]!;
   let out: OffscreenCanvas;
 
-  if (edit.op === "outpaint" && edit.expand) {
+  if(edit.op==="cutout"){
+    const [c,ctx]=canvas(sw,sh);
+    ctx.drawImage(src,0,0);
+    const image=ctx.getImageData(0,0,sw,sh);
+    const p=image.data;
+    const visit=(i:number)=>{
+      if(i<0||i>=p.length||!p[i+3]||Math.hypot(p[i]!-p[0]!,p[i+1]!-p[1]!,p[i+2]!-p[2]!)>46)return;
+      p[i+3]=0;queue.push(i);
+    };
+    const queue:number[]=[];
+    for(let x=0;x<sw;x++){visit(x*4);visit(((sh-1)*sw+x)*4)}
+    for(let y=0;y<sh;y++){visit(y*sw*4);visit(((y+1)*sw-1)*4)}
+    while(queue.length){
+      const i=queue.pop()!;
+      visit(i-4*sw);visit(i+4*sw);
+      if(i%(4*sw)>0)visit(i-4);
+      if(i%(4*sw)<4*sw-4)visit(i+4);
+    }
+    ctx.putImageData(image,0,0);out=c;
+  } else if (edit.op === "outpaint" && edit.expand) {
     const e = expandedSize(sw, sh, edit.expand);
     const k = Math.min(1, DEMO_MAX_SIDE / Math.max(e.width, e.height));
     const [c, ctx] = canvas(Math.round(e.width * k), Math.round(e.height * k));
@@ -307,10 +329,25 @@ async function renderEdit(t: Task, index: number): Promise<{ blob: Blob; width: 
     out = c;
   }
   src.close();
+  if(edit.studio?.tool==="light"){
+    const {ratio,soft,strength,direction}=edit.studio;
+    const angle=Number(direction??0)*Math.PI/180;
+    const x=Math.cos(angle)*out.width/2,y=Math.sin(angle)*out.height/2;
+    const light=out.getContext("2d")!;
+    const g=light.createLinearGradient(out.width/2+x,out.height/2+y,out.width/2-x,out.height/2-y);
+    g.addColorStop(0,"white");g.addColorStop(1,"black");
+    light.globalCompositeOperation="soft-light";light.globalAlpha=Number(strength??60)/100*(1-Number(soft??0)/200);
+    light.fillStyle=g;light.fillRect(0,0,out.width,out.height);light.globalAlpha=1;light.globalCompositeOperation="source-over";
+    if(typeof ratio==="string"&&ratio!=="原图"){
+      const r=centerCrop(out.width,out.height,ratio);
+      const [cropped,context]=canvas(r.width,r.height);
+      context.drawImage(out,-r.left,-r.top);out=cropped;
+    }
+  }
 
   // 右下角角标
   const meta = EDIT_META[edit.op];
-  const label = `演示 · ${meta.label}${meta.multi && t.input.count > 1 ? ` ${index + 1}/${t.input.count}` : ""}`;
+  const label = `演示 · ${edit.studio?.tool==="light"?"智能打光":meta.label}${meta.multi && t.input.count > 1 ? ` ${index + 1}/${t.input.count}` : ""}`;
   const ctx = out.getContext("2d")!;
   const fs = Math.max(14, Math.round(Math.min(out.width, out.height) / 36));
   ctx.font = `600 ${fs}px Inter, "Noto Sans SC", "PingFang SC", sans-serif`;
@@ -323,5 +360,5 @@ async function renderEdit(t: Task, index: number): Promise<{ blob: Blob; width: 
   ctx.textBaseline = "middle";
   ctx.fillText(label, out.width - tw - fs * 1.1, out.height - fs * 1.55);
 
-  return { blob: await out.convertToBlob({ type: "image/jpeg", quality: 0.9 }), width: out.width, height: out.height };
+  return { blob: await out.convertToBlob({ type: edit.op==="cutout"?"image/png":"image/jpeg", quality: 0.9 }), width: out.width, height: out.height };
 }

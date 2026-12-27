@@ -80,7 +80,7 @@ const loaders: { [N in PageName]: Loader<N> } = {
       products: activeProducts(s),
       templates: activeTemplates(s),
       models: modelViews(s, ALL_TOOLS),
-      initialTasks: tasksWhere(s, (t) => t.userId === meId && !t.batchId && !t.canvasId, 30).map(taskView),
+      initialTasks: tasksWhere(s, (t) => t.userId === meId && !t.batchId && !t.canvasId && !t.input.mediaEdit, 30).map(taskView),
     };
   },
 
@@ -170,13 +170,15 @@ const loaders: { [N in PageName]: Loader<N> } = {
       if (missing.length === 0) return n;
       return { ...n, data: { ...n.data, taskIds: [...own, ...missing].slice(-MAX_HISTORY), cursor: undefined } };
     });
-    const wf = s.data.workflows.find((w) => w.canvasId === canvas.id && w.userId === s.data.meId);
+    const flows = s.data.workflows.filter(w => w.canvasId === canvas.id && w.userId === s.data.meId);
+    const wf = flows.find(w => !w.scope);
     return {
       canvas: { id: canvas.id, name: canvas.name, graph: { ...canvas.graph, nodes } },
       products: products(s),
       templates: C.allTemplates(s).map((t) => ({ ...toTemplateView(t), prompt: t.prompt })),
       models: modelViews(s, ALL_TOOLS),
       presets: EXPORT_PRESETS,
+      groupWorkflows: flows.filter(w => w.scope),
       workflow: wf
         ? { id: wf.id, name: wf.name, description: wf.description, version: wf.version, form: wf.form as WorkflowForm, graph: wf.graph }
         : null,
@@ -262,6 +264,12 @@ const loaders: { [N in PageName]: Loader<N> } = {
     return {
       tab,
       isAdmin,
+      adminSubtitle: isAdmin ? `${listMembers(s).filter(m => !m.disabled).length} 位活跃成员 · ${s.data.admin.channels.filter(c => c.enabled).length} 条渠道 · ${s.data.admin.channels.reduce((n,c) => n + (c.enabled ? c.models.filter(m => m.enabled).length : 0), 0)} 个在线模型` : undefined,
+      playground: tab === "docs" ? {
+        products: activeProducts(s).map(({ id, sku, name, imageUrl }) => ({ id, sku, name, imageUrl })),
+        templates: activeTemplates(s).map(({ id, name, tool }) => ({ id, name, tool })),
+        models: modelViews(s, ["scene", "white_bg", "video"]),
+      } : undefined,
       counts: isAdmin ? { channels: s.data.admin.channels.length, members: s.data.users.length } : undefined,
       origin,
       tokens: tab === "tokens" ? myTokens(s) : [],

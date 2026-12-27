@@ -1,4 +1,4 @@
-import { AppError, EXPORT_PRESETS, canvasTaskIds, getCanvas, workflowForCanvas } from "@feiai/core";
+import { AppError, EXPORT_PRESETS, canvasTaskIds, getCanvas, workflowsForCanvas } from "@feiai/core";
 import { MAX_HISTORY, isGenKind } from "@feiai/core/canvas-graph";
 import { asc, desc, getDb, products, templates } from "@feiai/db";
 import { notFound } from "next/navigation";
@@ -22,12 +22,12 @@ export default async function CanvasPage({ params }: { params: Promise<{ id: str
   }
 
   const db = getDb();
-  const [productRows, templateRows, history, workflow] = await Promise.all([
+  const [productRows, templateRows, history, flows] = await Promise.all([
     db.select().from(products).orderBy(desc(products.createdAt)),
     // 包括已归档的商品和模板：节点可能引用着，选择器里只列没归档的
     db.select().from(templates).orderBy(asc(templates.sortOrder), asc(templates.createdAt)),
     canvasTaskIds(user.id, id),
-    workflowForCanvas(user.id, id),
+    workflowsForCanvas(user.id, id),
   ]);
 
   // 运行后没来得及保存就关掉页面时，节点会漏掉最近的任务；以任务表为准补回来
@@ -40,8 +40,10 @@ export default async function CanvasPage({ params }: { params: Promise<{ id: str
     return { ...n, data: { ...n.data, taskIds: [...own, ...missing].slice(-MAX_HISTORY), cursor: undefined } };
   });
 
+  const workflow = flows.find(w => !w.scope) ?? null;
   return (
     <CanvasEditor
+      groupWorkflows={flows.filter(w => w.scope).map(({scope, id, name, description, version, form, graph}) => ({scope, id, name, description, version, form, graph}))}
       canvas={{ id: canvas.id, name: canvas.name, graph: { ...canvas.graph, nodes } }}
       products={productRows.map(toProductView)}
       templates={templateRows.map((t) => ({ ...toTemplateView(t), prompt: t.prompt }))}

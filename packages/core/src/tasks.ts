@@ -138,7 +138,7 @@ export async function resolveReferences(
   const productIds = [...new Set(refs.filter((r) => r.kind === "product").map((r) => r.id))];
   const [rs, us, ps] = await Promise.all([
     resultIds.length
-      ? db.select({ id: results.id, key: results.storageKey }).from(results).where(inArray(results.id, resultIds))
+      ? db.select({ id: results.id, key: results.storageKey }).from(results).where(and(inArray(results.id, resultIds), eq(results.type, "image")))
       : [],
     uploadIds.length
       ? db
@@ -437,7 +437,7 @@ export function listTasks(userId: string, limit = 30, opts: { includeAll?: boole
   return listTasksWhere(
     opts.includeAll
       ? eq(tasks.userId, userId)
-      : and(eq(tasks.userId, userId), isNull(tasks.batchId), isNull(tasks.canvasId)),
+      : and(eq(tasks.userId, userId), isNull(tasks.batchId), isNull(tasks.canvasId), sql`${tasks.input}->'mediaEdit' IS NULL`),
     limit,
   );
 }

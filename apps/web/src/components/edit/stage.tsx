@@ -1,7 +1,7 @@
 "use client";
 
 import { expandedSize, type Expand } from "@feiai/core/edit-ops";
-import { MoveHorizontal } from "lucide-react";
+import { Maximize, Minus, MoveHorizontal, Plus } from "lucide-react";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 
 export interface StageImage {
@@ -36,6 +36,9 @@ interface Stroke {
 export function Stage({
   image,
   compareImage,
+  peekImage,
+  compareLabel,
+  showHint,
   mode,
   expand,
   tool = "brush",
@@ -47,6 +50,9 @@ export function Stage({
   image: StageImage;
   /** 分屏对比模式下的原图（有值时启用跟手拉杆分屏对比） */
   compareImage?: StageImage | null;
+  peekImage?: StageImage | null;
+  compareLabel: string;
+  showHint: boolean;
   mode: "view" | "mask" | "outpaint";
   expand?: Expand;
   tool?: BrushTool;
@@ -56,7 +62,6 @@ export function Stage({
   busy?: boolean;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const frameRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const strokes = useRef<Stroke[]>([]);
   const drawing = useRef<Stroke | null>(null);
@@ -79,8 +84,53 @@ export function Stage({
   const W = natural?.w ?? 0;
   const H = natural?.h ?? 0;
   const ex = mode === "outpaint" && expand && W ? expandedSize(W, H, expand) : { width: W, height: H, left: 0, top: 0 };
-  const pad = 28;
-  const scale = W && box.w ? Math.min((box.w - pad * 2) / ex.width, (box.h - pad * 2) / ex.height, 4) : 0;
+  const fit = W && box.w ? Math.max(0, Math.min((box.w - 24) / ex.width, (box.h - 24) / ex.height, 4)) : 0;
+  const [view, setView] = useState({ scale: 0, x: 0, y: 0 });
+  const pan = useRef<{ left: number; top: number } | null>(null);
+  const scale = view.scale || fit;
+  const limitX = Math.max(0, (ex.width * scale + box.w) / 2 - 48);
+  const limitY = Math.max(0, (ex.height * scale + box.h) / 2 - 48);
+  const x = Math.max(-limitX, Math.min(limitX, view.x));
+  const y = Math.max(-limitY, Math.min(limitY, view.y));
+
+  function reset() {
+    setView({ scale: 0, x: 0, y: 0 });
+    setSplit(50);
+    setCursor(null);
+  }
+
+  function zoom(next: number, px = 0, py = 0) {
+    if (!scale || drawing.current) return;
+    const size = Math.min(8, Math.max(Math.min(fit, 0.05), next));
+    setView({ scale: size, x: px + (x - px) * size / scale, y: py + (y - py) * size / scale });
+    setCursor(null);
+  }
+
+  useLayoutEffect(() => {
+    const el = boxRef.current!;
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || !event.deltaY) return;
+      event.preventDefault();
+      const r = el.getBoundingClientRect();
+      zoom(scale * Math.exp(-Math.sign(event.deltaY) * Math.min(Math.abs(event.deltaY) * (event.deltaMode ? 0.04 : 0.0016), 0.35)),
+        event.clientX - r.left - r.width / 2, event.clientY - r.top - r.height / 2);
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [scale, fit, x, y]);
+  // 以可见范围计算拉杆位置，放大后仍能拖动分界线。
+  const frameW = ex.width * scale;
+  const frameH = ex.height * scale;
+  const left = Math.max(0, (frameW - box.w) / 2 - x);
+  const top = Math.max(0, (frameH - box.h) / 2 - y);
+  const right = Math.max(0, (frameW - box.w) / 2 + x);
+  const bottom = Math.max(0, (frameH - box.h) / 2 + y);
+  const splitX = left + (frameW - left - right) * split / 100;
+  function moveSplit(e: React.PointerEvent<HTMLDivElement>) {
+    const r = e.currentTarget.getBoundingClientRect();
+    setSplit(Math.max(4, Math.min(96, (e.clientX - r.left - left) * 100 / (r.width - left - right))));
+  }
+
   const ms = Math.min(1, MASK_MAX / Math.max(W || 1, H || 1));
   const mw = Math.max(1, Math.round(W * ms));
   const mh = Math.max(1, Math.round(H * ms));
@@ -164,7 +214,30 @@ export function Stage({
   const imgStyle = { left: ex.left * scale, top: ex.top * scale, width: W * scale, height: H * scale };
 
   return (
-    <div ref={boxRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden select-none">
+    <div ref={boxRef} className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden select-none"
+      onPointerDownCapture={(e) => {
+        if (e.button !== 1 || !scale) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        pan.current = { left: e.clientX - x, top: e.clientY - y };
+        setCursor(null);
+      }}
+      onPointerMove={(e) => {
+        if (pan.current) setView({ scale, x: e.clientX - pan.current.left, y: e.clientY - pan.current.top });
+      }}
+      onLostPointerCapture={() => { pan.current = null; }}
+      onDoubleClick={(e) => {
+        if ((e.target as Element).closest("button")) return;
+        // 双击画布还原视图时，排除两次点击留下的孤立笔点。
+        const dots = strokes.current.slice(-2);
+        if (e.target === canvasRef.current && dots.length === 2 && dots.every(s => s.pts.length === 1)) {
+          strokes.current.splice(-2);
+          redraw();
+          onStrokes?.(strokes.current.length);
+        }
+        reset();
+      }}>
       {!natural && (
         // 结果没有记录尺寸时，先读出图片的实际尺寸
         // eslint-disable-next-line @next/next/no-img-element
@@ -172,16 +245,15 @@ export function Stage({
       )}
       {scale > 0 && (
         <div
-          ref={frameRef}
-          className="relative overflow-hidden rounded-2xl border border-border-strong shadow-float"
-          style={{ width: ex.width * scale, height: ex.height * scale }}
+          className="relative shrink-0 overflow-hidden shadow-float"
+          style={{ width: frameW, height: frameH, transform: `translate(${x}px,${y}px)`, borderRadius: view.scale ? 0 : 12 }}
         >
           {mode === "outpaint" && (
             <div className="absolute inset-0 rounded-2xl border-2 border-dashed border-cta-bg/75 bg-cta-bg/5" aria-hidden="true" />
           )}
           <div className="checker absolute overflow-hidden" style={imgStyle}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={image.url} alt="要编辑的图片" draggable={false} className="size-full max-w-none object-contain" />
+            <img src={peekImage?.url ?? image.url} alt="要编辑的图片" draggable={false} className="size-full max-w-none object-contain" />
           </div>
           {compareImage && (
             <div
@@ -189,32 +261,30 @@ export function Stage({
                 if (e.button !== 0) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
                 setDraggingSplit(true);
-                const r = e.currentTarget.getBoundingClientRect();
-                setSplit(Math.max(4, Math.min(96, ((e.clientX - r.left) / r.width) * 100)));
+                moveSplit(e);
               }}
               onPointerMove={(e) => {
                 if (!draggingSplit) return;
-                const r = e.currentTarget.getBoundingClientRect();
-                setSplit(Math.max(4, Math.min(96, ((e.clientX - r.left) / r.width) * 100)));
+                moveSplit(e);
               }}
               onPointerUp={() => setDraggingSplit(false)}
               onPointerCancel={() => setDraggingSplit(false)}
               aria-label="左右拖动对比精修前后效果"
               className="group/cmp absolute inset-0 z-10 cursor-ew-resize touch-none"
             >
-              <div className="checker absolute inset-0 overflow-hidden" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
+              <div className="checker absolute inset-0 overflow-hidden" style={{ clipPath: `inset(0 ${frameW - splitX}px 0 0)` }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={compareImage.url} alt="精修前原图" draggable={false} className="size-full object-contain" />
               </div>
-              <span className="pointer-events-none absolute top-3 left-3 rounded-full bg-black/62 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
-                原图
+              <span style={{ top: top + 12, left: left + 12 }} className="pointer-events-none absolute rounded-full bg-black/62 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
+                {compareLabel}
               </span>
-              <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-[#f5f6f8] px-2.5 py-0.5 text-[11px] font-semibold text-[#0b0c0e] shadow-xs">
+              <span style={{ top: top + 12, right: right + 12 }} className="pointer-events-none absolute rounded-full bg-[#f5f6f8] px-2.5 py-0.5 text-[11px] font-semibold text-[#0b0c0e] shadow-xs">
                 精修后
               </span>
               <div
                 className="pointer-events-none absolute inset-y-0 w-0.5 bg-white/90 shadow-[0_0_12px_rgba(0,0,0,0.65)]"
-                style={{ left: `${split}%` }}
+                style={{ left: splitX, top, bottom }}
               >
                 <span
                   className={`absolute top-1/2 left-1/2 grid size-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-black/15 bg-white text-black shadow-xl transition-transform ${
@@ -257,6 +327,11 @@ export function Stage({
                 drawing.current = null;
                 onStrokes?.(strokes.current.length);
               }}
+              onLostPointerCapture={() => {
+                if (!drawing.current) return;
+                drawing.current = null;
+                onStrokes?.(strokes.current.length);
+              }}
               onPointerLeave={() => setCursor(null)}
             />
           )}
@@ -273,6 +348,17 @@ export function Stage({
             />
           )}
           {busy && <div className="absolute inset-0 animate-pulse bg-black/20" aria-hidden="true" />}
+        </div>
+      )}
+      {showHint && mode === "mask" && (
+        <span className="edit-mask-hint pointer-events-none absolute bottom-4 rounded-full bg-black/65 px-3 py-1.5 text-xs text-white backdrop-blur-sm">涂抹需要修改的区域</span>
+      )}
+      {scale > 0 && (
+        <div role="group" aria-label="图片缩放" className="edit-zoom glass-sm absolute right-2 bottom-2 flex items-center gap-0.5 rounded-xl p-1 text-[11px] text-fg-2">
+          <button aria-label="缩小视图" title="缩小视图" onClick={() => zoom(scale / 1.25)}><Minus size={14} /></button>
+          <button aria-label="查看实际大小" title="实际大小 100% · 中键拖动平移" className="min-w-11 tabular-nums" onClick={() => zoom(1)}>{Math.round(scale * 100)}%</button>
+          <button aria-label="放大视图" title="放大视图" onClick={() => zoom(scale * 1.25)}><Plus size={14} /></button>
+          <button aria-label="适应屏幕" title="适应屏幕 · 双击还原" onClick={reset}><Maximize size={13} /></button>
         </div>
       )}
     </div>

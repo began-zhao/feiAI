@@ -9,7 +9,7 @@
 import { z } from "zod";
 import { createBatchSchema, createEditSchema, createTaskSchema, createWorkflowBatchSchema } from "../validation";
 
-export const API_VERSION = "1.0.0";
+export const API_VERSION = "1.1.0";
 
 type Json = Record<string, unknown>;
 
@@ -102,7 +102,7 @@ const WORKFLOW_DOCS: Record<string, string> = {
   values: "工作流参数，key 是 GET /workflows 返回的 fields[].id；不传的用默认值",
 };
 
-const editBody = createEditSchema.extend({ mask: z.string().optional() });
+const editBody = createEditSchema.safeExtend({ mask: z.string().optional() });
 
 function schemas(): Record<string, Json> {
   return {
@@ -156,6 +156,7 @@ function schemas(): Record<string, Json> {
       updatedAt: iso("最后修改时间"),
     }),
     Workflow: obj({
+      scope: {type:"string",enum:["canvas","group"],description:"整张画布或独立分组"},
       id: uuid("工作流 id"),
       name: str("名称"),
       description: str("说明"),
@@ -184,7 +185,7 @@ function schemas(): Record<string, Json> {
     Result: obj({
       id: uuid("结果 id（编辑、视频首帧可以引用）"),
       index: int("第几张（从 0 开始）"),
-      type: { type: "string", enum: ["image", "video", "text"] },
+      type: { type: "string", enum: ["image", "video", "audio", "text"] },
       url: nullable(str("文件地址，下载时同样带上 Bearer token")),
       mime: nullable(str("文件类型")),
       width: nullable(int("宽")),
@@ -345,6 +346,23 @@ export function buildOpenApi(serverUrl = ""): Json {
       { name: "文件", description: "下载结果" },
     ],
     paths: {
+      "/products/{id}/references":{
+        get:{tags:["素材"],operationId:"listProductReferences",summary:"列出商品已确认角度",parameters:[path("id","商品 ID")],
+          responses:{...ok("参考图",obj({items:{type:"array",items:obj({id:str("参考图 ID"),angle:str("角度"),url:str("文件地址"),result:str("已确认结果")},["id","angle","url"])}})),...errors(400,401)}},
+        post:{tags:["素材"],operationId:"addProductReference",summary:"添加实拍图或已核对的商品结果",parameters:[path("id","商品 ID")],
+          requestBody:{required:true,content:{"multipart/form-data":{schema:obj({angle:{type:"string",enum:["正面","侧面","45°","俯视","特写"]},image:{type:"string",format:"binary"},result:str("当前商品的结果 ID"),confirmed:str("使用结果须显式传 yes")},["angle"])}}},
+          responses:{...ok("已加入",obj({ok:{type:"boolean"}}),undefined,"201"),...errors(400,401,404)}},
+        delete:{tags:["素材"],operationId:"removeProductReference",summary:"移除商品参考图",parameters:[path("id","商品 ID"),query("ref","参考图 ID",{type:"string",format:"uuid"},true)],responses:{...ok("已移除",obj({ok:{type:"boolean"}})),...errors(400,401)}}
+      },
+      "/batches/retouch":{post:{tags:["批量"],operationId:"groupRetouchResults",summary:"将已完成精修任务归入选图批次",
+        requestBody:{required:true,content:{"application/json":{schema:obj({name:str("批次名称",{maxLength:80}),ids:{type:"array",items:{type:"string",format:"uuid"},minItems:1,maxItems:100}})}}},
+        responses:{...ok("批次",obj({id:str("批次 ID")}),undefined,"201"),...errors(400,401)}}},
+      "/edits/local":{post:{tags:["素材"],operationId:"saveLocalImages",summary:"保存已在本地处理的图片",
+        requestBody:{required:true,content:{"multipart/form-data":{schema:obj({body:str("JSON 字符串，包含 source 和 step，另可提供 replacement"),file:{type:"array",items:{type:"string",format:"binary"},maxItems:36}})}}},
+        responses:{...ok("已保存",obj({task:ref("Task")}),undefined,"201"),...errors(400,401,404)}}},
+      "/media/local":{post:{tags:["素材"],operationId:"saveRecording",summary:"保存视频派生版本或原声",
+        requestBody:{required:true,content:{"multipart/form-data":{schema:obj({body:str("JSON 字符串，source 为源视频结果 ID，operation 为片段截取、画面裁切、视频静音或提取原声，from 和 to 单位为秒"),file:{type:"string",format:"binary",description:"WebM，最长 120 秒，最大 60 MB"}})}}},
+        responses:{...ok("已保存",obj({task:ref("Task")}),undefined,"201"),...errors(400,401,404)}}},
       "/me": {
         get: {
           tags: ["账号"],
@@ -412,7 +430,7 @@ export function buildOpenApi(serverUrl = ""): Json {
           tags: ["素材"],
           operationId: "listWorkflows",
           summary: "工作流",
-          description: "团队在画布里发布的工作流，批量生产时引用。",
+          description: "整张画布和各分组独立发布、独立更新版本。批量生产时按工作流 id 引用。",
           responses: { ...ok("工作流列表", obj({ workflows: { type: "array", items: ref("Workflow") } })), ...errors(401) },
         },
       },

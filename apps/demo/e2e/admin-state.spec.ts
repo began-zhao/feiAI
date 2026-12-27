@@ -17,7 +17,7 @@ test("数据存在浏览器里：刷新、新标签页都还在；重置后恢�
   const initial = await demo.credits();
   const bn = await demo.pageData("batch-new");
   const productIds = bn.products
-    .filter((p: any) => p.sku.startsWith("DEMO"))
+    .filter((p: any) => p.imageUrl && !p.archived)
     .slice(0, 1)
     .map((p: any) => p.id);
   const created = await demo.api("/api/batches", { body: { kind: "workflow", name: "持久化测试批次", workflowId: bn.workflows[0].id, productIds, values: {} } });

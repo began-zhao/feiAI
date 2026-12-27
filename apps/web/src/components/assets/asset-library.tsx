@@ -46,10 +46,12 @@ export interface AssetFilters {
 }
 
 type AssetTab = "all" | "starred" | "by_sku" | "canvases";
-type MediaFilter = "all" | "image" | "video";
+type MediaFilter = "all" | "image" | "video" | "audio";
 type GalleryLayout = "masonry" | "grid";
 
 interface CanvasSummary {
+  cover?:string|null;
+  outline?:{x:number;y:number}[];
   id: string;
   name: string;
   nodes: number;
@@ -171,6 +173,7 @@ export function AssetLibrary({
   const [exportIds, setExportIds] = useState<string[] | null>(null);
   const [starring, setStarring] = useState<Set<string>>(new Set());
   const [canvasSub, setCanvasSub] = useState<"mine" | "workflows">("mine");
+  const [renaming,setRenaming]=useState<{id:string;name:string}|null>(null);
   const [canvases, setCanvases] = useState<CanvasSummary[] | null>(null);
   const [workflows, setWorkflows] = useState<WorkflowView[] | null>(null);
   const [workflowAdmin, setWorkflowAdmin] = useState(false);
@@ -483,7 +486,7 @@ export function AssetLibrary({
         w.form.outputs.some((o) => o.label.toLowerCase().includes(q)),
     );
   }, [workflows, search]);
-  const exportVideos = exportIds ? items.filter((a) => a.type === "video" && exportIds.includes(a.id)).length : 0;
+  const exportVideos = exportIds ? items.filter((a) => a.type !== "image" && exportIds.includes(a.id)).length : 0;
   const tooMany = selectedIds.length > MAX_EXPORT;
   const hasServerFilter = Boolean(filters.tool || filters.q || filters.scope === "mine");
   const viewingIdx = viewingId ? visibleItems.findIndex((a) => a.id === viewingId) : -1;
@@ -516,7 +519,7 @@ export function AssetLibrary({
             isMasonry ? "" : "aspect-square"
           } ${isWhiteBg ? "studio-stage" : "bg-surface"}`}
         >
-          {a.type === "video" ? (
+          {a.type==="audio"?<div className="flex h-full items-center justify-center text-sm text-fg-2">♫　原声音频 · {((a.durationMs??0)/1000).toFixed(1)}s</div>:a.type === "video" ? (
             <VideoTile
               url={a.url}
               posterUrl={a.posterUrl}
@@ -588,7 +591,8 @@ export function AssetLibrary({
               </div>
             </div>
             <div className="pointer-events-auto flex shrink-0 items-center gap-1">
-              {a.type !== "video" && (
+              {a.type==="image"&&<Link href={"/edit?op=inspiration&src=result:"+a.id+"&returnTo="+encodeURIComponent("/assets?result="+a.id)} className="rounded-full bg-black/45 px-2 py-1 text-[11px] text-white" onClick={e=>e.stopPropagation()}>灵感分析</Link>}
+              {a.type === "image" && (
                 <Link
                   href={`/edit?src=result:${a.id}`}
                   onClick={(e) => e.stopPropagation()}
@@ -748,7 +752,7 @@ export function AssetLibrary({
               ))}
             </div>
             <span className="hidden text-[11.5px] text-fg-3 sm:inline">
-              {canvasSub === "mine" ? "在左侧「最近画布 +」或创作首页新建画布" : "发布后的工作流可供团队批量生产复用"}
+              {canvasSub === "mine" ? "按最近更新排序" : "发布后的工作流可供团队批量生产复用"}
             </span>
           </div>
         ) : (
@@ -758,7 +762,7 @@ export function AssetLibrary({
               [
                 ["all", "全部"],
                 ["image", "图片"],
-                ["video", "视频"],
+                ["video", "视频"],["audio","音频"],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -1061,6 +1065,7 @@ export function AssetLibrary({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {!search.trim() && <button disabled={creatingCanvas} className="surface-dropzone flex min-h-44 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border-strong text-xs text-fg-2 hover:bg-hover" onClick={()=>void createNewCanvas()}><Plus size={22}/>新建画布</button>}
               {filteredCanvases.map((c) => (
                 <div
                   key={c.id}
@@ -1076,15 +1081,8 @@ export function AssetLibrary({
                   className="surface-card group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-border bg-card"
                 >
                   <div className="dot-grid relative flex aspect-[16/10] items-center justify-center overflow-hidden bg-canvas p-5">
-                    <div className="flex items-center gap-2.5 transition-transform duration-300 group-hover:scale-105">
-                      <span className="grid size-10 place-items-center rounded-xl border border-border-strong bg-panel text-fg-2 shadow-sm">
-                        <ImageIcon className="size-4" strokeWidth={1.75} />
-                      </span>
-                      <span className="h-px w-6 bg-border-strong" />
-                      <span className="grid size-10 place-items-center rounded-xl border border-border-strong bg-panel text-fg shadow-sm">
-                        <Workflow className="size-4" strokeWidth={1.75} />
-                      </span>
-                    </div>
+                    {c.cover ? <img src={c.cover} alt="" loading="lazy" className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-105"/> :
+                      c.outline?.length ? <CanvasOutline points={c.outline}/> : <span className="text-xs text-fg-3">空白画布</span>}
                     {c.workflowVersion !== null && (
                       <span className="glass-sm absolute top-2.5 left-2.5 rounded-full px-2 py-0.5 text-[10.5px] font-medium text-fg">
                         已发布 v{c.workflowVersion}
@@ -1097,6 +1095,8 @@ export function AssetLibrary({
                       <button
                         type="button"
                         disabled={canvasBusyId === c.id}
+                        className="glass-sm grid size-7 place-items-center rounded-lg" title="重命名画布" onClick={()=>setRenaming({id:c.id,name:c.name})}>✎</button>
+                      <button type="button"
                         onClick={() => void duplicateCanvas(c.id)}
                         title="复制一份"
                         className="glass-sm grid size-7 place-items-center rounded-lg text-fg-2 hover:text-fg disabled:opacity-40"
@@ -1115,7 +1115,12 @@ export function AssetLibrary({
                     </div>
                   </div>
                   <div className="flex flex-col gap-1 p-3.5 text-xs">
-                    <div className="truncate font-semibold text-fg">{c.name}</div>
+                    {renaming?.id===c.id?<input autoFocus aria-label="画布名称" maxLength={60} className="bg-pill rounded px-2 py-1" value={renaming.name} onChange={e=>setRenaming({...renaming,name:e.target.value})}
+                      onClick={e=>e.stopPropagation()} onKeyDown={e=>{e.stopPropagation();if(e.key==="Escape")setRenaming(null);if(e.key==="Enter")e.currentTarget.blur()}}
+                      onBlur={async()=>{const name=renaming.name.trim();setRenaming(null);if(name && name!==c.name){
+                        const result=await api(`/api/canvases/${c.id}`,{method:"PATCH",body:{name}});
+                        if(result.ok)setCanvases(list=>list?.map(item=>item.id===c.id?{...item,name}:item)??null);else toast.error(result.error);
+                      }}}/>:<div className="truncate font-semibold text-fg">{c.name}</div>}
                     <div className="flex items-center justify-between text-[11px] text-fg-3">
                       <span className="tabular-nums">
                         {c.nodes} 个节点 · {c.tasks} 次运行
@@ -1280,7 +1285,7 @@ export function AssetLibrary({
           asset={viewingAsset}
           review={review}
           setReview={setReview}
-          versions={items.filter(a=>a.sourceResultId===viewingAsset.id||a.id===viewingAsset.sourceResultId||!!a.sourceResultId&&a.sourceResultId===viewingAsset.sourceResultId)}
+          versions={items.filter(a=>(a.type === "image") === (viewingAsset.type === "image") && a.id !== viewingAsset.id && (a.sourceResultId===viewingAsset.id||a.id===viewingAsset.sourceResultId||!!a.sourceResultId&&a.sourceResultId===viewingAsset.sourceResultId))}
           position={viewingIdx < 0 ? "协作作品" : `${viewingIdx + 1} / ${visibleItems.length}${next ? "+" : ""}`}
           onClose={() => {setViewingId(null);setReview(false);syncUrl(filters,tab);}}
           onMove={viewingIdx < 0 ? undefined : (d) => {
@@ -1326,4 +1331,12 @@ export function AssetLibrary({
       <iframe name="export-frame" title="导出" className="hidden" />
     </main>
   );
+}
+
+function CanvasOutline({points}:{points:{x:number;y:number}[]}) {
+  const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+  const x=Math.min(...xs),y=Math.min(...ys);
+  return <svg className="h-full w-full" viewBox={`${x-25} ${y-25} ${Math.max(...xs)-x+265} ${Math.max(...ys)-y+196}`}>
+    {points.map((p,i)=><rect key={i} x={p.x} y={p.y} width="206" height="136" rx="20" fill="var(--pill-active)" stroke="var(--border-strong)" strokeWidth="4"/>)}
+  </svg>
 }

@@ -409,27 +409,36 @@ function TemplateForm({ editing, onDone, onCancel }: { editing: Editing; onDone:
           </button>
         )}
 
-        <div className="space-y-1.5 pt-1 text-[11px] text-fg-3">
+        <div className="space-y-2.5 pt-1 text-[11px] text-fg-3">
           <div className="flex items-center justify-between">
-            <span>色板预览</span>
-            <div className="flex items-center gap-1">
-              <input
-                type="color"
-                aria-label="主色"
-                value={swatch[0]}
-                onChange={(e) => setSwatch([e.target.value.toUpperCase(), swatch[1]])}
-                className="h-5 w-6 cursor-pointer rounded border border-border bg-transparent"
-              />
-              <input
-                type="color"
-                aria-label="辅色"
-                value={swatch[1]}
-                onChange={(e) => setSwatch([swatch[0], e.target.value.toUpperCase()])}
-                className="h-5 w-6 cursor-pointer rounded border border-border bg-transparent"
-              />
-            </div>
+            <span className="font-medium text-fg-2">色板预览</span>
+            <span>无封面时使用</span>
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="grid grid-cols-2 gap-2">
+            {swatch.map((color, i) => (
+              <label
+                key={i}
+                className="relative flex cursor-pointer flex-col gap-1 rounded-lg focus-within:ring-2 focus-within:ring-cta-bg"
+              >
+                <span className="h-8 rounded-lg border border-border" style={{ backgroundColor: color }} />
+                <span className="flex items-center justify-between">
+                  {i === 0 ? "主色" : "辅色"}
+                  <span className="font-mono text-[10px] text-fg-2">{color.toUpperCase()}</span>
+                </span>
+                <input
+                  type="color"
+                  aria-label={i === 0 ? "主色" : "辅色"}
+                  value={color}
+                  onChange={(e) => {
+                    const next = e.target.value.toUpperCase();
+                    setSwatch(i === 0 ? [next, swatch[1]] : [swatch[0], next]);
+                  }}
+                  className="absolute inset-0 size-full cursor-pointer opacity-0"
+                />
+              </label>
+            ))}
+          </div>
+          <div className="flex items-center justify-between px-0.5">
             {SWATCH_PRESETS.map((p) => {
               const on = swatch[0].toUpperCase() === p.pair[0] && swatch[1].toUpperCase() === p.pair[1];
               return (
@@ -437,9 +446,10 @@ function TemplateForm({ editing, onDone, onCancel }: { editing: Editing; onDone:
                   key={p.name}
                   type="button"
                   title={p.name}
+                  aria-pressed={on}
                   onClick={() => setSwatch(p.pair)}
-                  className={`size-5.5 rounded-full transition-transform hover:scale-110 ${
-                    on ? "ring-2 ring-cta-bg ring-offset-1 ring-offset-panel" : "ring-1 ring-white/20"
+                  className={`size-6 rounded-full transition-transform hover:scale-110 ${
+                    on ? "ring-2 ring-cta-bg ring-offset-2 ring-offset-panel" : "ring-1 ring-border"
                   }`}
                   style={{ background: `linear-gradient(135deg, ${p.pair[0]} 50%, ${p.pair[1]} 50%)` }}
                 />

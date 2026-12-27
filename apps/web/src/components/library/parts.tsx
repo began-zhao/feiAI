@@ -5,7 +5,11 @@ import { Heart, Play, Search, X, ZoomIn, ZoomOut, Maximize2, Minimize2 } from "l
 import { useRef, useState, type KeyboardEventHandler, type ReactNode, type Ref } from "react";
 import { useLibrary } from "./context";
 
+export type DetailMotion = { motion?: "case" | "switch" | "skill"; origin?: string };
+
 export function Modal({
+  motion,
+  origin,
   title,
   children,
   close,
@@ -13,7 +17,7 @@ export function Modal({
   width = 920,
   onKeyDown,
   onEscape,
-}: {
+}: DetailMotion & {
   title: string;
   children: ReactNode;
   close: () => void;
@@ -22,11 +26,25 @@ export function Modal({
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   onEscape?: () => void;
 }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
+  const [closing, setClosing] = useState(false);
+  function dismiss() {
+    if (!motion || !panel.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return close();
+    if (closing) return;
+    setClosing(true);
+    const options = { duration: 170, easing: "ease-in", fill: "forwards" as const };
+    backdrop.current?.animate({ opacity: [1, 0] }, options);
+    panel.current.animate({ opacity: [1, 0], scale: [1, 0.96] }, options).onfinish = close;
+  }
   return (
-    <R.Root open onOpenChange={(v) => !v && close()}>
+    <R.Root open onOpenChange={(v) => !v && dismiss()}>
       <R.Portal>
-        <R.Overlay className="fade-in fixed inset-0 z-[60] bg-black/65 backdrop-blur-md" />
+        <R.Overlay ref={backdrop} className={(motion === "switch" ? "" : "fade-in ") + "fixed inset-0 z-[60] bg-black/65 backdrop-blur-md"} />
         <R.Content
+          ref={panel}
+          data-motion={motion}
+          inert={closing}
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => {
             e.preventDefault();
@@ -38,8 +56,8 @@ export function Modal({
             e.preventDefault();
             onEscape();
           }}
-          className="fade-in fixed top-1/2 left-1/2 z-[60] flex max-h-[94dvh] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[22px] border border-border-strong bg-panel text-fg shadow-float outline-none"
-          style={{ width: wide ? "min(94vw,1520px)" : "min(calc(100vw - 24px)," + width + "px)" }}
+          className={(motion ? "studio-detail " : "fade-in ") + "fixed top-1/2 left-1/2 z-[60] flex max-h-[94dvh] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[22px] border border-border-strong bg-panel text-fg shadow-float outline-none"}
+          style={{ transformOrigin: origin, width: wide ? "min(94vw,1520px)" : "min(calc(100vw - 24px)," + width + "px)" }}
         >
           <header className={wide ? "sr-only" : "flex shrink-0 items-center justify-between border-b border-line px-5 py-3"}>
             <R.Title className="text-sm font-semibold">{title}</R.Title>
@@ -96,7 +114,7 @@ export function Cover({
   title: string;
   ratio?: string;
   children?: ReactNode;
-  open: () => void;
+  open: (button: HTMLButtonElement) => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   return (
@@ -115,7 +133,7 @@ export function Cover({
         }
       }}
     >
-      <button className="absolute inset-0 size-full text-left" onClick={open} aria-label={title}>
+      <button className="absolute inset-0 size-full text-left" onClick={(e) => open(e.currentTarget)} aria-label={title}>
         {image ? (
           <img alt="" className="size-full object-cover" src={image} />
         ) : (
@@ -147,6 +165,9 @@ export function Cover({
   );
 }
 export function Viewer({
+  audio,
+  motion,
+  origin,
   image,
   video,
   title,
@@ -157,7 +178,7 @@ export function Viewer({
   videoRef,
   overlay,
   cancelMark,
-}: {
+}: DetailMotion & {
   image: string;
   video?: string;
   title: string;
@@ -165,6 +186,7 @@ export function Viewer({
   children: ReactNode;
   move?: (n: number, immersive: boolean) => void;
   startImmersive?: boolean;
+  audio?:string;
   videoRef?: Ref<HTMLVideoElement>;
   overlay?: ReactNode;
   cancelMark?: () => void;
@@ -174,6 +196,8 @@ export function Viewer({
   const [full, setFull] = useState(startImmersive);
   return (
     <Modal
+      motion={motion}
+      origin={origin}
       title={title}
       close={close}
       wide
@@ -214,7 +238,7 @@ export function Viewer({
       <div className={"lib-viewer" + (full ? " immersive" : "")}>
         <section className="relative min-w-0 overflow-hidden bg-black/45">
           <div className="thin-scroll relative grid size-full overflow-auto">
-            {video ? (
+            {audio?<audio key={audio} src={audio} controls/>:video ? (
               <video
                 ref={videoRef}
                 src={video}
@@ -253,11 +277,11 @@ export function Viewer({
               在画面上点击要讨论的位置
             </span>
           )}
-          <button className="lib-icon absolute top-4 left-4" onClick={close} aria-label="关闭">
+          <R.Close className="lib-icon absolute top-4 left-4" aria-label="关闭">
             <X />
-          </button>
+          </R.Close>
           <div className="absolute top-4 right-4 flex items-center gap-1 rounded-full bg-black/45 text-xs text-white backdrop-blur">
-            {!video && (
+            {!video && !audio && (
               <>
                 <button className="lib-icon" aria-label="缩小" onClick={() => setScale(Math.max(1, scale - 0.25))}>
                   <ZoomOut />

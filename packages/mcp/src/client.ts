@@ -28,7 +28,7 @@ export class FeiaiApiError extends Error {
 export interface ApiResult {
   id: string;
   index: number;
-  type: "image" | "video" | "text";
+  type: "image" | "video" | "audio" | "text";
   url: string | null;
   mime: string | null;
   width: number | null;

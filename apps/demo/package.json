@@ -6,8 +6,8 @@
   "type": "module",
   "description": "feiAI 演示站：复用 web 的界面，接口由浏览器里的 Service Worker 模拟，结果来自预置数据",
   "scripts": {
-    "dev": "node scripts/dev.mjs",
-    "build": "vite build && vite build -c vite.sw.config.ts && node scripts/postbuild.mjs",
+    "dev": "node ../web/scripts/ocr.mjs && node scripts/dev.mjs",
+    "build": "node ../web/scripts/ocr.mjs && vite build && vite build -c vite.sw.config.ts && node scripts/postbuild.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "export-data": "tsx scripts/export-data.ts",

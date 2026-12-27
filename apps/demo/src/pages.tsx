@@ -23,7 +23,34 @@ import { router, useRouterState } from "./router";
 
 // 画布（React Flow）和排版编辑器（字体解析）体积大，单独拆包
 const CanvasEditor = lazy(async () => ({ default: (await import("@/components/canvas/editor")).CanvasEditor }));
-const LayoutEditor = lazy(async () => ({ default: (await import("@/components/layout/editor")).LayoutEditor }));
+const LayoutEditor = lazy(async () => {
+  try {
+    return { default: (await import("@/components/layout/editor")).LayoutEditor };
+  } catch (error) {
+    if (!(error instanceof TypeError) || !/dynamic.*import|import.*module/i.test(error.message)) throw error;
+    return { default: LayoutLoadRetry };
+  }
+});
+
+function LayoutLoadRetry() {
+  const [retried] = useState(() => Boolean(history.state?.layoutRetried));
+  useEffect(() => {
+    // 旧标签页可能仍在请求上次构建的文件。只为当前历史记录刷新一次。
+    if (history.state?.layoutRetried) return;
+    history.replaceState({ ...history.state, layoutRetried: true }, "");
+    location.reload();
+  }, []);
+  if (!retried) return <div role="status" className="m-auto text-sm text-fg-2">正在重新加载排版编辑器…</div>;
+  return (
+    <main className="grid flex-1 place-content-center gap-4 text-center text-sm">
+      <p>排版编辑器加载失败，请检查网络后重试。</p>
+      <div className="flex justify-center gap-2">
+        <button className="lib-btn" onClick={() => router.push("/layouts")}>返回排版列表</button>
+        <button className="lib-btn primary" onClick={() => location.reload()}>重新加载</button>
+      </div>
+    </main>
+  );
+}
 
 /** 取页面数据。地址变了重新取（先清空）；refresh 时保留旧数据直到新数据回来，不闪烁。 */
 export function usePageData<N extends PageName>(name: N, params: Record<string, string> = {}): PageData[N] | null {
@@ -94,7 +121,7 @@ export function BatchNewPage() {
 
 export function BatchPage({ id }: { id: string }) {
   const d = usePageData("batch", { id });
-  return d && <BatchReview initial={d.initial} presets={d.presets} />;
+  return d && <BatchReview key={d.initial.id} initial={d.initial} presets={d.presets} />;
 }
 
 export function CanvasListPage() {

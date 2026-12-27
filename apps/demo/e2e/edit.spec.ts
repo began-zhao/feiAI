@@ -1,5 +1,94 @@
 import { expect, test } from "./fixtures";
 
+test("换图恢复商品搜索和滚动，精修时临时收起导航", async ({ demo, page }) => {
+  await page.setViewportSize({ width: 1250, height: 510 });
+  await demo.open("/edit");
+  await page.getByRole("button", { name: "商品库 SKU" }).click();
+  await page.getByRole("button", { name: "搜索图片" }).click();
+  const search = page.getByPlaceholder("搜商品或 SKU…");
+  const prefix=(await demo.pageData("studio")).products[0].sku.split("-")[0];
+  await search.fill(prefix);
+  await expect(page.getByRole("list").getByRole("link").first()).toContainText(prefix);
+  const item = page.getByRole("list").getByRole("link").last();
+  await item.scrollIntoViewIfNeeded();
+  await item.hover();
+  const y = await page.evaluate(() => window.scrollY);
+  expect(y).toBeGreaterThan(0);
+  await item.click();
+  await expect(page.getByRole("button", { name: "展开侧边栏" })).toBeVisible();
+  await page.getByRole("link", { name: "换一张图" }).click();
+  await expect(search).toHaveValue(prefix);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(y, 0);
+  await expect(page.getByRole("button", { name: "折叠侧边栏" })).toBeVisible();
+});
+
+test("切工具保持位置，缩放平移与蒙版不冲突，双击适应屏幕", async ({ demo, page }) => {
+  await demo.open("/edit");
+  await page.getByRole("link", { name: "进入精修" }).first().click();
+  const img = page.getByAltText("要编辑的图片");
+  await loaded(img);
+  const radio = (name: string) => page.getByRole("radio", { name, exact: true });
+  await expect(page.getByRole("complementary", { name: "主导航" })).toHaveCSS("width", "62px");
+  const orig = (await img.boundingBox())!;
+  await expect(page.getByRole("list", { name: "精修版本链" })).toHaveCount(0);
+  for (const op of ["局部重绘", "指令编辑", "消除"]) {
+    await radio(op).click();
+    await expect.poll(() => img.boundingBox()).toEqual(orig);
+  }
+  const x = orig.x + orig.width * 0.4, y = orig.y + orig.height * 0.4;
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, -180);
+  await expect.poll(async () => (await img.boundingBox())!.width).toBeGreaterThan(orig.width);
+  const zoomed = (await img.boundingBox())!;
+  expect(Math.abs(zoomed.x + zoomed.width * 0.4 - x)).toBeLessThan(2);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(x + 51, y + 18, { steps: 3 });
+  await page.mouse.up({ button: "middle" });
+  await expect.poll(async () => (await img.boundingBox())!.x - zoomed.x).toBeCloseTo(51, 0);
+  const undo = page.getByRole("button", { name: "撤销涂抹" });
+  await expect(undo).toBeDisabled();
+  await page.mouse.click(x, y);
+  await expect(undo).toBeEnabled();
+  await radio("局部重绘").click();
+  await expect(page.getByLabel("涂抹要修改的区域")).toHaveJSProperty("clientWidth", Math.round(zoomed.width));
+  const mask = page.getByLabel("涂抹要修改的区域");
+  expect(await mask.evaluate((el: HTMLCanvasElement, pt) => {
+    const r = el.getBoundingClientRect();
+    return el.getContext("2d")!.getImageData((pt.x-r.left)*el.width/r.width, (pt.y-r.top)*el.height/r.height, 1, 1).data[3];
+  }, { x, y })).toBeGreaterThan(0);
+  await undo.click();
+  await page.mouse.dblclick(x,y);
+  await expect.poll(() => img.boundingBox()).toEqual(orig);
+  await expect(undo).toBeDisabled();
+  for (const width of [840, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  }
+});
+
+test("连续精修可切换上一步和最初原图，空格松开恢复当前成图", async ({ demo, page }) => {
+  await demo.open("/edit");
+  await page.getByRole("link", { name: "进入精修" }).first().click();
+  const img = page.getByAltText("要编辑的图片");
+  await loaded(img);
+  const root = await img.getAttribute("src");
+  await page.getByRole("radio", { name: "高清放大" }).click();
+  const run = page.getByRole("button", { name: "开始高清放大" });
+  await run.click();
+  await expect(page.getByRole("button", { name: "对比原图" })).toBeVisible({timeout: 25000});
+  await run.click();
+  await page.getByRole("button", { name: "选择对比版本" }).click({timeout: 25000});
+  await page.getByRole("button", { name: "最初原图" }).click();
+  await expect(page.getByAltText("精修前原图")).toHaveAttribute("src", root!);
+  await page.getByRole("button", { name: "退出对比" }).click();
+  const current = await img.getAttribute("src");
+  await img.click();
+  await page.keyboard.down("Space");
+  await expect(img).toHaveAttribute("src", root!);
+  await page.keyboard.up("Space");
+  await expect(img).toHaveAttribute("src", current!);
+});
+
 /** 演示账号最近生成的一张图（有尺寸） */
 async function recentResult(demo: import("./fixtures").Demo) {
   const d = await demo.pageData("edit");
@@ -81,7 +170,7 @@ test("接口：参数错误、没涂抹、上传图只能自己用", async ({ de
 test("画布编辑节点：上游生成完自动放大，原图是上游的图", async ({ demo }) => {
   await demo.open("/canvas");
   const sd = await demo.pageData("studio");
-  const product = sd.products.find((p: any) => p.sku === "DEMO-1023");
+  const product = sd.products.find((p: any) => p.imageUrl);
   const scene = sd.templates.find((t: any) => t.tool === "scene");
   const created = await demo.api("/api/canvases", { body: { name: "编辑节点" } });
   const graph = {

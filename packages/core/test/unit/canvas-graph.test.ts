@@ -114,6 +114,18 @@ describe("端口与连线", () => {
 });
 
 describe("resolveInputs", () => {
+  it("技能独立于商品，参考用途按画布顺序跟随图片", () => {
+    const nodes = [
+      node("a", "image", { ref: {kind: "result", id: "a", url: "/a"} }),
+      node("b", "image", { ref: {kind: "result", id: "b", url: "/b"} }),
+      node("g", "generate", { skill: { name: "静物", prompt: "柔光" }, prompt: "留白" }),
+    ];
+    const edges = [{ ...edge("b", "g", "image"), purpose: "构图" as const }, edge("a", "g", "image")];
+    const r = resolveInputs("g", nodes, edges, lk());
+    expect(r.text).toBe("柔光，留白，参考图2用于构图参考");
+    expect(r.sig).not.toBe(resolveInputs("g", nodes, edges.map(e => ({ ...e, purpose: undefined })), lk()).sig);
+  });
+
   it("商品 + 场景模板：工具是 scene，按张计费，可以运行", () => {
     const { nodes, edges } = chain();
     const r = resolveInputs("g1", nodes, edges, lk());

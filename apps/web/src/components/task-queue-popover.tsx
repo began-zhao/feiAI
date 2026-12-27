@@ -1,6 +1,6 @@
 "use client";
 
-import { EDIT_META } from "@feiai/core/edit-ops";
+import {taskLabel as editLabel} from "@/components/edit/process";
 import * as Popover from "@radix-ui/react-popover";
 import { ArrowUpRight, CheckCircle2, Clock, ListTodo, Loader2, RefreshCw, XCircle } from "lucide-react";
 import Link from "next/link";
@@ -19,7 +19,7 @@ const TOOL_LABEL: Record<string, string> = {
 const ACTIVE_STATES = new Set(["queued", "running", "blocked"]);
 
 function taskLabel(t: TaskView): string {
-  if (t.edit) return `${TOOL_LABEL.edit} · ${EDIT_META[t.edit.op].label}`;
+  if (t.edit) return `${TOOL_LABEL.edit} · ${editLabel(t)}`;
   return TOOL_LABEL[t.tool] ?? t.tool;
 }
 

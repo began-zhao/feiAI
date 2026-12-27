@@ -1,5 +1,7 @@
 "use client";
 
+import { useConsole } from "./console-state";
+
 import * as Popover from "@radix-ui/react-popover";
 import { Check, ChevronDown, Coins, KeyRound, Plus, Search, Shield, UserCheck, UserX } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -43,8 +45,7 @@ export function Members({
   const router = useRouter();
   const [modal, setModal] = useState<Modal>(null);
   const [confirmDisable, setConfirmDisable] = useState<MemberView | null>(null);
-  const [query, setQuery] = useState("");
-  const [roleFilter, setRoleFilter] = useState<"all" | "admin" | "disabled">("all");
+  const { query, setQuery, role: roleFilter, setRole: setRoleFilter } = useConsole();
   const [rowError, setRowError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -90,6 +91,7 @@ export function Members({
               <button
                 key={item.id}
                 type="button"
+                aria-pressed={roleFilter === item.id}
                 onClick={() => setRoleFilter(item.id)}
                 className={`inline-flex h-7.5 items-center gap-1.5 rounded-full px-3 font-medium transition-colors ${
                   roleFilter === item.id ? "bg-pill-active text-fg" : "text-fg-2 hover:bg-hover hover:text-fg"
@@ -106,6 +108,7 @@ export function Members({
             <Search className="pointer-events-none absolute left-3 size-3.5 text-fg-3" />
             <input
               value={query}
+              aria-label="搜索姓名或邮箱"
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜姓名或邮箱…"
               className="surface-input h-8 w-44 rounded-full border border-border-strong bg-pill pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3 sm:w-52"

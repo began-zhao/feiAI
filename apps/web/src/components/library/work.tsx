@@ -3,8 +3,7 @@
 import * as Popover from "@radix-ui/react-popover";
 import { CalendarDays, Check, ChevronDown, FolderPlus, SlidersHorizontal, Store, Tag, X } from "lucide-react";
 import { useId, useState } from "react";
-import Link from "next/link";
-import { pendingReviews, type Project } from "@/lib/library";
+import type { Project } from "@/lib/library";
 import { Modal, SearchBox } from "./parts";
 import { useLibrary } from "./context";
 
@@ -230,26 +229,5 @@ export function ProjectTools({ ids, filter, change }: { ids?: string[]; filter?:
         </Modal>
       )}
     </>
-  );
-}
-
-export function Inbox({ close }: { close: () => void }) {
-  const { data } = useLibrary();
-  const notes = data ? pendingReviews(data.notes, data.me) : [];
-  if (!notes.length) return null;
-  return (
-    <div className="thin-scroll max-h-44 overflow-auto border-t border-line py-2">
-      <h3 className="px-2 text-xs font-medium">待我确认 · {notes.length}</h3>
-      {notes.map((n) => (
-        <Link
-          key={n.result}
-          onClick={close}
-          className="block truncate rounded-xl p-2 text-xs text-fg-2 hover:bg-hover"
-          href={"/assets?review=1&result=" + n.result}
-        >
-          {n.author} · {n.text || "请确认作品"}
-        </Link>
-      ))}
-    </div>
   );
 }

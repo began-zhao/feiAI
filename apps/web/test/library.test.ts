@@ -10,7 +10,7 @@ import {
   homeSkills,
   libraryView,
   presets,
-  pendingReviews,
+  reviewThreads,
   reviewState,
   recommended,
   renderPrompt,
@@ -102,6 +102,9 @@ describe("技能与团队案例", () => {
     ]);
     expect(new Set(ordered.map((x) => x.id)).size).toBe(ordered.length);
     expect(homeSkills(defaults, [])).toEqual(defaults);
+    const covers = defaults.map((s, i) => ({ ...s, image: i + ".webp" }));
+    const rail = homeSkills(covers, [], new Set(["0.webp", "2.webp"]));
+    expect(rail.map((s) => s.image)).toEqual(["1.webp", "3.webp", "4.webp", "0.webp", "2.webp"]);
     expect(
       homeSkills(
         defaults.map((s) => ({ ...s, image: "one.webp" })),
@@ -161,13 +164,18 @@ describe("技能与团队案例", () => {
     expect(reviewState(read()).status).toBe("待确认");
     expect(post(other, "reply", "看到了")).toBeUndefined();
     expect(reviewState(read()).status).toBe("有反馈");
-    expect(pendingReviews(read(), other)).toMatchObject([{ result, text: "请帮忙看一下这版" }]);
-    expect(pendingReviews(read(), me)).toEqual([]);
+    expect(reviewThreads(read(), other)).toMatchObject([{ group: "pending", request: { result, text: "请帮忙看一下这版" } }]);
+    expect(reviewThreads(read(), me)).toMatchObject([{ group: "sent", latest: { text: "看到了" } }]);
+    expect(post(me, "reply", "补充说明")).toBeUndefined();
+    expect(reviewThreads(read(), me)).toMatchObject([{ group: "sent", status: "有反馈" }]);
+    expect(reviewThreads(read(), third)).toEqual([]);
+    expect(visibleResults(other, books)).toContain(result);
+    expect(visibleResults(third, books)).not.toContain(result);
     expect(post(other, "approve")).toBeUndefined();
     expect(post(other, "approve")).toBeTruthy();
     expect(post(me, "reply", "收到")).toBeUndefined();
     expect(reviewState(read()).status).toBe("已确认");
-    expect(pendingReviews(read(), other)).toEqual([]);
+    expect(reviewThreads(read(), other)).toMatchObject([{ group: "done" }]);
   });
   it("图片只收完整坐标，视频只在主动标记时带时间", () => {
     const b = emptyBook();

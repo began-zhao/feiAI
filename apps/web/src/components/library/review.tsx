@@ -2,7 +2,7 @@
 
 import * as Popover from "@radix-ui/react-popover";
 import { Check, ChevronDown, Clock, Focus, History, Send, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { reviewState, type Member } from "@/lib/library";
 import type { AssetView } from "@/lib/types";
 import { useLibrary } from "./context";
@@ -102,9 +102,15 @@ type Draft = { to?: string; text: string; point?: Point };
 const drafts = new Map<string, Draft>();
 
 export function useReview(asset: AssetView, open: boolean) {
-  const { data, save } = useLibrary();
+  const { data, save, markSeen } = useLibrary();
   const notes = data?.notes.filter((n) => n.result === asset.id) ?? [];
   const { request, approved, status } = reviewState(notes);
+  const latest = notes.at(-1);
+  useEffect(() => {
+    if (open && latest && latest.from !== data?.me && latest.type !== "request") {
+      markSeen(asset.id, latest.created);
+    }
+  }, [open, latest, data?.me, asset.id, markSeen]);
   const key = [data?.me, asset.id, request?.created].join(":");
   const [current, setCurrent] = useState<{ key: string; draft: Draft }>();
   const draft = current?.key === key ? current.draft : (drafts.get(key) ?? { text: "" });
@@ -368,7 +374,7 @@ export function ReviewPanel({
                       <X />
                       取消标注
                     </>
-                  ) : asset.type === "video" ? (
+                  ) : asset.type==="audio"?<audio src={asset.url} controls/>:asset.type === "video" ? (
                     <>
                       <Clock />
                       标记此刻

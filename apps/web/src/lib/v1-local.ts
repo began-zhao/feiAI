@@ -1,5 +1,9 @@
 import "server-only";
 import type { Fetch } from "@feiai/mcp/client";
+import * as retouch from "@/app/api/v1/batches/retouch/route";
+import * as localImages from "@/app/api/v1/edits/local/route";
+import * as localMedia from "@/app/api/v1/media/local/route";
+import * as references from "@/app/api/v1/products/[id]/references/route";
 import * as batch from "@/app/api/v1/batches/[id]/route";
 import * as batches from "@/app/api/v1/batches/route";
 import * as edits from "@/app/api/v1/edits/route";
@@ -15,10 +19,14 @@ import * as uploads from "@/app/api/v1/uploads/route";
 import * as workflows from "@/app/api/v1/workflows/route";
 
 type Handler = (req: Request, ctx: { params: Promise<never> }) => Promise<Response>;
-type Module = Partial<Record<"GET" | "POST", Handler>>;
+type Module = Partial<Record<"GET" | "POST" | "DELETE", Handler>>;
 
 /** 路径 → 路由模块和路径参数。和 app/api/v1 的目录结构一一对应。 */
 const ROUTES: [RegExp, Module, (m: RegExpExecArray) => Record<string, unknown>][] = [
+  [/^\/api\/v1\/batches\/retouch$/,retouch as Module,()=>({})],
+  [/^\/api\/v1\/edits\/local$/,localImages as Module,()=>({})],
+  [/^\/api\/v1\/media\/local$/,localMedia as Module,()=>({})],
+  [/^\/api\/v1\/products\/([^/]+)\/references$/,references as Module,m=>({id:decodeURIComponent(m[1]!)})],
   [/^\/api\/v1\/me$/, me as Module, () => ({})],
   [/^\/api\/v1\/models$/, models as Module, () => ({})],
   [/^\/api\/v1\/templates$/, templates as Module, () => ({})],
@@ -44,7 +52,7 @@ export const localV1Fetch: Fetch = async (input, init) => {
   for (const [re, mod, params] of ROUTES) {
     const m = re.exec(path);
     if (!m) continue;
-    const handler = mod[req.method as "GET" | "POST"];
+    const handler = mod[req.method as "GET" | "POST" | "DELETE"];
     if (!handler) break;
     return handler(req, { params: Promise.resolve(params(m)) as Promise<never> });
   }

@@ -15,6 +15,7 @@ export const GET = v1(async ({ user }) => {
       const graph = w.graph as { nodes: GraphNode[]; edges: GraphEdge[] };
       return {
       id: w.id,
+      scope: w.scope,
       name: w.name,
       description: w.description,
       version: w.version,

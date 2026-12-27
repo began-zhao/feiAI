@@ -1,3 +1,4 @@
+import { studioStep } from "@feiai/core/validation";
 import { z } from "zod";
 import type { AssetView, ProductView, TemplateView } from "./types";
 
@@ -7,6 +8,7 @@ const title = z.string().trim().min(1).max(80);
 const prompt = z.string().trim().min(1).max(1000);
 const key = z.string().min(1).max(150);
 const skillSchema = z.object({
+  steps: z.array(studioStep).min(1).max(60).optional(),
   id: key,
   name: title,
   category: z.enum(categories),
@@ -95,7 +97,7 @@ export function reviewState(notes: ReviewNote[]) {
   return { request, approved, status };
 }
 
-export function pendingReviews(notes: ReviewNote[], me: string) {
+export function reviewThreads(notes: ReviewNote[], me: string) {
   const threads = new Map<string, ReviewNote[]>();
   for (const n of notes) {
     if (n.type === "request") threads.set(n.result, [n]);
@@ -103,10 +105,12 @@ export function pendingReviews(notes: ReviewNote[], me: string) {
   }
   return Array.from(threads.values())
     .flatMap((thread) => {
-      const { request, approved } = reviewState(thread);
-      return request?.to === me && !approved ? [request] : [];
+      const { request, approved, status } = reviewState(thread);
+      if (!request || (request.to !== me && request.from !== me)) return [];
+      const group = approved ? "done" : request.to === me ? "pending" : "sent";
+      return [{ request, group, status, latest: thread[thread.length - 1]! }];
     })
-    .sort((a, b) => b.created - a.created);
+    .sort((a, b) => b.latest.created - a.latest.created);
 }
 
 export function updateBook(
@@ -205,6 +209,7 @@ export function visibleResults(me: string, books: Books) {
   const ids = new Set<string>();
   for (const [id, b] of Object.entries(books)) {
     for (const c of b.cases) ids.add(c.result);
+    for (const n of b.notes) if (n.type === "request" && (id === me || n.to === me)) ids.add(n.result);
     for (const s of b.skills) if (s.cover && (s.team || id === me)) ids.add(s.cover);
   }
   return [...ids];
@@ -257,13 +262,25 @@ export function libraryView(me: string, members: Member[], books: Books, media: 
       return [{ ...c, asset: { ...asset, userPrompt: c.prompt }, author: name, ...stats }];
     });
   });
+  const notes = teamNotes(books, members);
+  const reviews = reviewThreads(notes, me).flatMap(({ request, group, status, latest }) => {
+    const asset = assets.get(request.result);
+    if (!asset) return [];
+    const peer = request.from === me ? request.to : request.from;
+    return [{
+      result: asset.id, group, status, latest, peer: members.find((m) => m.id === peer)?.name ?? "团队成员",
+      title: asset.productName || asset.templateName || asset.sku || "自由创作",
+      image: asset.posterUrl ?? (asset.type === "image" ? asset.url : null),
+    }];
+  });
   return {
     me,
     members,
     skills,
     cases,
     projects,
-    notes: teamNotes(books, members),
+    notes,
+    reviews,
     clips: mine.clips,
     hearts: mine.hearts,
     recent: mine.uses.filter((k) => !k.startsWith("case:")),
@@ -272,7 +289,7 @@ export function libraryView(me: string, members: Member[], books: Books, media: 
 export type Library = ReturnType<typeof libraryView>;
 export type TeamCase = Library["cases"][number];
 
-export function homeSkills(skills: ListedSkill[], recent: string[]) {
+export function homeSkills(skills: ListedSkill[], recent: string[], avoid = new Set<string>()) {
   const byId = new Map(skills.map((s) => [s.id, s]));
   const builtins = skills.filter((s) => s.id.startsWith("builtin-"));
   const team = skills.filter((s) => s.team);
@@ -294,7 +311,10 @@ export function homeSkills(skills: ListedSkill[], recent: string[]) {
   );
   fill(latest, 6);
   fill([...builtins, ...team], 12);
-  return [...ordered];
+  // 只换技能的展示位置，案例的推荐排序保持不变。
+  const items = [...ordered];
+  const repeated = (s: ListedSkill) => !!s.image && avoid.has(s.image);
+  return [...items.filter((s) => !repeated(s)), ...items.filter(repeated)];
 }
 
 export function recommended(items: TeamCase[], now = Date.now()) {
