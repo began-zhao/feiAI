@@ -1,6 +1,6 @@
 import type { TaskInput } from "@feiai/db";
 import { describe, expect, it } from "vitest";
-import { EXPORT_PRESETS, EXPORT_PRESET_IDS, batchColumns, cellKeyOf, fileUrl, latestPerCell, presetFolder, taskCost } from "../../src/shared";
+import { EXPORT_PRESETS, EXPORT_PRESET_IDS, batchColumns, batchStats, cellKeyOf, fileUrl, latestPerCell, presetFolder, taskCost } from "../../src/shared";
 
 const input = (over: Partial<TaskInput>): TaskInput => ({ prompt: "x", aspectRatio: "1:1", count: 1, ...over });
 
@@ -49,6 +49,44 @@ describe("shared", () => {
       expect(cellKeyOf(matrix, input({ templateId: "t1" }))).toBeNull();
       expect(cellKeyOf(wf as never, input({ productId: "p", nodeId: "g1" }))).toBe("p|g1");
       expect(cellKeyOf(wf as never, input({ productId: "p", nodeId: "g0" }))).toBeNull();
+    });
+
+    it("重跑保留历史精选，多张精选只覆盖一格，精修和失败不会增加待选组", () => {
+      const result = { type: "image" as const, storageKey: "a.webp", posterKey: null, picked: false };
+      const picked = { ...result, picked: true };
+      const source = {
+        input: input({ productId: "p", templateId: "t1" }),
+        createdAt: new Date(1),
+        status: "succeeded",
+        results: [result],
+      };
+      const stats = batchStats(matrix, [
+        { ...source, results: [picked, { ...picked, storageKey: "b.webp" }] },
+        { ...source, createdAt: new Date(2) },
+        { ...source, input: { ...source.input, batchSource: "a" }, createdAt: new Date(3), status: "running", results: [] },
+        { ...source, input: { ...source.input, templateId: "t2" }, status: "failed", results: [] },
+        { ...source, input: { ...source.input, productId: "q" } },
+      ]);
+      expect(stats).toMatchObject({ succeeded: 2, failed: 1, pending: 1, picked: 2, active: 0, works: 4 });
+    });
+
+    it("胶片优先呈现不同商品与风格、精选和视频，最多显示七项且不重复文件", () => {
+      const result = { type: "image" as const, storageKey: "a.webp", posterKey: null, picked: false };
+      const source = {
+        input: input({ productId: "p", templateId: "t1" }),
+        createdAt: new Date(1),
+        status: "succeeded",
+        results: [result, { ...result, storageKey: "picked.webp", picked: true }, result],
+      };
+      const stats = batchStats(matrix, [
+        source,
+        { ...source, input: { ...source.input, productId: "q" }, results: Array.from({length: 8}, (_, i) => ({...result, storageKey: i + ".webp"})) },
+        { ...source, input: { ...source.input, productId: "r", templateId: "t2" }, results: [{ ...result, type: "video", storageKey: "video.mp4" }] },
+      ]);
+      const keys = stats.covers.map((r) => r.storageKey);
+      expect(keys.slice(0, 3)).toEqual(["picked.webp", "video.mp4", "0.webp"]);
+      expect(keys).toHaveLength(7);
+      expect(new Set(keys).size).toBe(7);
     });
 
     it("每格取最新的任务", () => {

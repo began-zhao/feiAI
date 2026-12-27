@@ -1,3 +1,5 @@
+/apps/web/public/ocr/
+/apps/demo/public/ocr/
 node_modules/
 .next/
 dist/

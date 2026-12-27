@@ -17,7 +17,7 @@ import {
 } from "@feiai/core/layout";
 import { Check, ChevronDown, ChevronLeft, Copy, Keyboard, Redo2, Undo2, X } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter,useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client";
 import type { ProductView } from "@/lib/types";
@@ -52,6 +52,8 @@ function cloneLayers(ls: Layer[], offset: number): Layer[] {
 
 export function LayoutEditor({ layout, products }: { layout: LayoutEditorData; products: ProductView[] }) {
   const router = useRouter();
+  const back=useSearchParams().get("back");
+  const exit=back?.startsWith("/edit?")?back:"/layouts";
   const history = useHistory<LayoutDoc>(layout.doc);
   const doc = history.value;
   const canEdit = layout.canEdit;
@@ -317,7 +319,7 @@ export function LayoutEditor({ layout, products }: { layout: LayoutEditorData; p
 
   async function done() {
     await flush();
-    router.push("/layouts");
+    router.push(exit);
   }
 
   // ---------------------------------------------------------------- 界面
@@ -352,11 +354,11 @@ export function LayoutEditor({ layout, products }: { layout: LayoutEditorData; p
       <header className="glass-sm z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-x-0 border-t-0 px-3 md:px-4">
         <div className="flex min-w-0 items-center gap-2 text-xs">
           <Link
-            href="/layouts"
+            href={exit}
             className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-pill px-3 font-medium text-fg-2 transition-colors hover:bg-hover hover:text-fg"
           >
             <ChevronLeft className="size-3.5" strokeWidth={2} />
-            <span>排版</span>
+            <span>{exit===back?"返回精修":"排版"}</span>
           </Link>
           <span className="h-4 w-px shrink-0 bg-line" />
           <input

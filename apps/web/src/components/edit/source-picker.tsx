@@ -13,8 +13,9 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter,useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLibrary } from "@/components/library/context";
 import { ProductThumb } from "@/components/product-thumb";
 import { toast } from "@/components/toast";
 import { ErrorNote } from "@/components/ui";
@@ -38,6 +39,8 @@ type SourceTab = "recent" | "products" | "starred";
  */
 export function SourcePicker({ missing, recent }: { missing: boolean; recent: RecentImage[] }) {
   const router = useRouter();
+  const method=useSearchParams().get("method");
+  const suffix=method?"&method="+encodeURIComponent(method):"";
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -45,14 +48,35 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(missing ? "图片不存在，或当前账号无权限编辑" : null);
 
-  const [tab, setTab] = useState<SourceTab>("recent");
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  const { editPicker } = useLibrary();
+  const [resume] = useState(() => editPicker.current);
+  const [tab, setTab] = useState<SourceTab>(resume?.tab ?? "recent");
+  const [searchOpen, setSearchOpen] = useState(!!resume?.query);
+  const [query, setQuery] = useState(resume?.query ?? "");
 
   // 按需懒加载商品库与精选资产（零路由跳出，复用现有 /api/products 与 /api/assets）
   const [products, setProducts] = useState<ProductView[] | null>(null);
   const [starred, setStarred] = useState<AssetView[] | null>(null);
   const [loadingTab, setLoadingTab] = useState<SourceTab | null>(null);
+
+  const remember = useCallback(() => {
+    editPicker.current = { tab, query, scroll: window.scrollY };
+  }, [editPicker, tab, query]);
+
+  useLayoutEffect(() => {
+    if (!resume || editPicker.current !== resume) return;
+    if ((tab === "products" && !products) || (tab === "starred" && !starred)) return;
+    editPicker.current = null;
+    const restore=()=>window.scrollTo({ top: resume.scroll, behavior: "instant" });
+    restore();
+    const observer=new ResizeObserver(restore);
+    observer.observe(document.body);
+    const stop=()=>observer.disconnect();
+    const timer=setTimeout(stop,450);
+    window.addEventListener("wheel",stop,{once:true});
+    window.addEventListener("touchstart",stop,{once:true});
+    return ()=>{stop();clearTimeout(timer);window.removeEventListener("wheel",stop);window.removeEventListener("touchstart",stop)};
+  }, [editPicker, resume, tab, products, starred]);
 
   const upload = useCallback(
     async (file: File, via?: "paste" | "drop") => {
@@ -73,9 +97,10 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
         setError(res.error);
         return;
       }
-      router.push(`/edit?src=upload:${res.data.id}`);
+      remember();
+      router.push(`/edit?src=upload:${res.data.id}`+suffix);
     },
-    [router],
+    [router, remember,suffix],
   );
 
   // 全局 Ctrl+V / ⌘V 粘贴剪贴板图片直入暗房
@@ -150,15 +175,15 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
           ? "加载中…"
           : `${filteredStarred.length} 张精选`;
 
-  const openHref = (src: string, op?: EditOpName) => (op ? `/edit?src=${encodeURIComponent(src)}&op=${op}` : `/edit?src=${encodeURIComponent(src)}`);
+  const openHref = (src: string, op?: EditOpName) => (op ? `/edit?src=${encodeURIComponent(src)}&op=${op}` : `/edit?src=${encodeURIComponent(src)}`)+suffix;
 
   const renderHoverBar = (src: string) => (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-gradient-to-t from-black/82 via-black/35 to-transparent px-2 pt-7 pb-2 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-      <span className="inline-flex h-6.5 shrink-0 items-center rounded-full bg-[#f5f6f8] px-2.5 text-[11px] font-semibold whitespace-nowrap text-[#0b0c0e] shadow-xs">
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-gradient-to-t from-black/82 via-black/35 to-transparent px-2 pt-7 pb-2 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+      <span className="@max-[160px]:sr-only inline-flex h-6.5 shrink-0 items-center rounded-full bg-[#f5f6f8] px-2.5 text-[11px] font-semibold whitespace-nowrap text-[#0b0c0e] shadow-xs">
         精修
       </span>
       <div
-        className="pointer-events-auto flex shrink-0 items-center gap-1"
+        className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto ml-auto flex shrink-0 items-center gap-1"
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -204,15 +229,9 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
         const f = e.dataTransfer.files[0];
         if (f) void upload(f, "drop");
       }}
-      className="relative flex min-h-full min-w-0 flex-1 flex-col overflow-x-clip pb-20"
+      className="studio-discover relative flex min-h-full min-w-0 flex-1 flex-col overflow-x-clip pt-3 pb-20"
     >
-      {/* 与创作首页同源的克制呼吸顶光（向上无缝衔接顶栏，柔和不抢注意力） */}
-      <div className="hero-ambient opacity-75" style={{ height: 480 }} aria-hidden="true">
-        <div className="hero-topline" />
-        <div className="hero-grid" />
-        <div className="hero-orb-key" />
-        <div className="hero-orb-fill" />
-      </div>
+      <div className="studio-light" aria-hidden="true" />
 
       {/* 全屏拖拽落点磨砂遮罩 */}
       {dragging && (
@@ -220,7 +239,7 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
           className="pointer-events-none fixed inset-0 z-50 grid place-items-center p-6 backdrop-blur-md"
           style={{ background: "var(--backdrop)" }}
         >
-          <div className="glass rounded-3xl border-dashed border-cta-bg px-10 py-8 text-center">
+          <div className="glass fade-in rounded-3xl border-2 border-dashed border-cta-bg px-10 py-8 text-center">
             <div className="text-base font-semibold text-fg">松手即刻进入精修暗房</div>
             <p className="mt-1.5 text-xs text-fg-3">支持 PNG / JPG / WebP，单张不超过 10MB</p>
           </div>
@@ -228,11 +247,8 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
       )}
 
       {/* 上半区：影棚单焦点玻璃投递台（零虚线表单框、零冗余侧边卡片） */}
-      <section className="fade-in relative z-10 flex flex-col items-center px-6 pt-10 pb-8 text-center md:px-10 md:pt-14">
-        <h1 className="text-2xl font-semibold tracking-tight text-fg md:text-[28px]">拖入图片，即刻进入精修暗房</h1>
-        <p className="mt-2.5 text-xs tracking-wide text-fg-3">
-          智能消除 · 局部重绘 · 无损扩图 · 4× 超清 · 一句话改图 · 一键去字 · 本机免费抠图
-        </p>
+      <section className="studio-hero fade-in relative z-10 flex flex-col items-center px-5 text-center md:px-10">
+        <h1 className="hero-title font-semibold tracking-tight text-fg">拖入图片，即刻进入精修暗房</h1>
 
         <div
           role="button"
@@ -245,7 +261,7 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
               fileInputRef.current?.click();
             }
           }}
-          className={`surface-dropzone pressable group mt-7 flex w-full max-w-[560px] cursor-pointer items-center justify-between gap-3.5 rounded-full border border-dashed border-border-strong py-2.5 pr-4 pl-3 text-left ${
+          className={`dock-surface pressable group flex h-[72px] w-full max-w-[560px] cursor-pointer items-center justify-between gap-3 rounded-full bg-[var(--dock)]! pr-5 pl-[15px] text-left backdrop-blur-md ${
             busy ? "pointer-events-none opacity-65" : ""
           }`}
         >
@@ -287,8 +303,11 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
       </section>
 
       {/* 下半区：全宽内联三标签选图墙（零页面跳出、一步直达暗房） */}
-      <section className="relative z-10 flex-1 space-y-4 px-6 pt-2 md:px-10">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+      <section className="relative z-10 flex-1 space-y-4 px-4 md:px-10"
+        onClickCapture={(e) => {
+          if ((e.target as Element).closest("a") && !e.metaKey && !e.ctrlKey && !e.shiftKey) remember();
+        }}>
+        <div className="relative flex h-9 items-center justify-between gap-2">
           <div className="no-scrollbar flex items-center gap-6 overflow-x-auto whitespace-nowrap">
             {(
               [
@@ -302,13 +321,14 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setTab(id)}
-                  className={`relative pb-1 text-sm font-medium transition-colors ${
+                  aria-pressed={active}
+                  onClick={() => { if (!active) { setTab(id); setQuery(""); setSearchOpen(false); } }}
+                  className={`relative h-9 text-sm font-medium transition-colors ${
                     active ? "font-semibold text-fg" : "text-fg-3 hover:text-fg-2"
                   }`}
                 >
                   {label}
-                  {active && <span className="absolute inset-x-0 -bottom-[13px] h-[2px] rounded-full bg-fg" />}
+                  {active && <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-fg" />}
                 </button>
               );
             })}
@@ -319,14 +339,14 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
             {tab !== "recent" && (
               <div className="flex items-center">
                 {searchOpen && (
-                  <div className="relative mr-1 flex items-center">
+                  <div className="relative mr-1 flex items-center max-sm:absolute max-sm:inset-y-0 max-sm:right-8 max-sm:left-0 max-sm:bg-bg">
                     <input
                       ref={searchInputRef}
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                       onBlur={() => !query.trim() && setSearchOpen(false)}
                       placeholder={tab === "products" ? "搜商品或 SKU…" : "搜精选资产…"}
-                      className="surface-input h-8 w-44 rounded-full border border-border-strong bg-pill pr-7 pl-3 text-xs text-fg outline-none placeholder:text-fg-3"
+                      className="surface-input h-8 w-44 max-sm:w-full rounded-xl border border-transparent focus:border-border-strong bg-pill pr-7 pl-3 text-xs text-fg outline-none placeholder:text-fg-3"
                     />
                     {query && (
                       <button
@@ -381,7 +401,7 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
                       href={openHref(src)}
                       aria-label="进入精修"
                       style={{ aspectRatio: String(ratio) }}
-                      className="surface-media group studio-stage relative block w-full overflow-hidden rounded-2xl"
+                      className="surface-media @container group studio-stage relative block w-full overflow-hidden rounded-2xl"
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
@@ -411,7 +431,7 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
                 return (
                   <li key={p.id}>
                     <Link href={openHref(src)} className="group block text-left">
-                      <div className="surface-media studio-stage relative aspect-square overflow-hidden rounded-2xl p-4">
+                      <div className={`surface-media @container relative aspect-square overflow-hidden rounded-2xl ${p.cutoutUrl ? "studio-stage p-5" : "[&_img]:object-cover"}`}>
                         <ProductThumb
                           product={p}
                           checker={false}
@@ -445,7 +465,7 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
                   <Link
                     href={openHref(src)}
                     style={{ aspectRatio: String(ratio) }}
-                    className="surface-media group studio-stage relative block w-full overflow-hidden rounded-2xl"
+                    className="surface-media @container group studio-stage relative block w-full overflow-hidden rounded-2xl"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -454,7 +474,7 @@ export function SourcePicker({ missing, recent }: { missing: boolean; recent: Re
                       loading="lazy"
                       className="size-full object-cover transition-transform duration-300 ease-[var(--ease-out-soft)] group-hover:scale-[1.028]"
                     />
-                    <span className="pointer-events-none absolute top-2.5 right-2.5 grid size-6 place-items-center rounded-full bg-black/58 text-[#f4c96b] backdrop-blur-xs">
+                    <span className="pointer-events-none absolute top-2.5 right-2.5 grid size-6 place-items-center rounded-full bg-black/58 text-[#f4c96b] opacity-0 backdrop-blur-xs transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                       <Star className="size-3 fill-current" />
                     </span>
                     {renderHoverBar(src)}

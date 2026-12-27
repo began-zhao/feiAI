@@ -78,6 +78,21 @@
       "when": 1797697753938,
       "tag": "0010_swift_black_bolt",
       "breakpoints": true
-    }
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798111755610,
+      "tag": "0011_canvas_scopes",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798262210764,
+      "tag": "0012_product_references",
+      "breakpoints": true
+    },
+    {"idx":13,"version":"7","when":1798362010764,"tag":"0013_audio_results","breakpoints":true}
   ]
 }

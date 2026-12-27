@@ -1,14 +1,13 @@
 "use client";
 
+import * as Popover from "@radix-ui/react-popover";
 import { EDIT_META } from "@feiai/core/edit-ops";
-import { Handle, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
+import { Handle, useViewport, useNodeId, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
 import {
-  ChevronLeft,
-  ChevronRight,
+  Grid2X2,
+  Check,
   Download,
-  ExternalLink,
   GitBranch,
-  Image as ImageIcon,
   Layers,
   Loader2,
   Maximize2,
@@ -25,8 +24,8 @@ import {
   Wand2,
   ZoomIn,
 } from "lucide-react";
-import Link from "next/link";
-import { memo } from "react";
+import { NodeTools } from "./creative-tools";
+import { memo, useState, useRef, useLayoutEffect } from "react";
 import { TemplateSwatch } from "@/components/template-swatch";
 import { VideoTile } from "../video-tile";
 import { useCanvas } from "./context";
@@ -82,24 +81,30 @@ function MediaShell({
   toolbar?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const { roleOf, openNodeMenu } = useCanvas();
+  const { roleOf, openNodeMenu, decorate, toggleReference } = useCanvas();
+  const { label, choosing, eligible, chosen, multiple } = decorate(id);
   const role = roleOf(id);
 
   return (
-    <div
-      style={{ width }}
-      className={`relative rounded-2xl border bg-card text-fg transition-[border-color,box-shadow] duration-150 ${
-        selected
-          ? "border-cta-bg shadow-[0_0_0_1.5px_var(--cta-bg),var(--shadow-sm)]"
-          : "border-border-strong shadow-soft hover:border-fg-3/50"
-      }`}
-    >
+    <div style={{ width }} className={`cv-shell ${selected ? "is-active" : ""} ${chosen ? "is-reference" : ""}`}>
+      {choosing && (eligible || chosen) && (
+        <button
+          type="button"
+          aria-label={`引用 ${label || title}`}
+          aria-pressed={chosen}
+          className="nodrag cv-ref-target"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleReference(id);
+          }}
+        >
+          {chosen ? <Check size={18} /> : "＋"}
+        </button>
+      )}
       {/* 选中正上方高频浮条（原型同款 .glass-sm 深玻璃；存在工作流角色徽章时自动抬高避让） */}
       {toolbar && (
-        <NodeToolbar isVisible={selected} position={Position.Top} offset={role ? 34 : 10}>
-          <div className="glass-sm fade-in flex items-center gap-0.5 rounded-xl px-1.5 py-1 text-xs whitespace-nowrap">
-            {toolbar}
-          </div>
+        <NodeToolbar isVisible={selected && !choosing && !multiple} position={Position.Top} offset={role ? 34 : 10}>
+          <ToolbarBody>{toolbar}</ToolbarBody>
         </NodeToolbar>
       )}
 
@@ -123,10 +128,10 @@ function MediaShell({
       )}
 
       {/* 极简卡片头：状态圆点 + 标题 + ⋯ 菜单 */}
-      <div className="flex h-9 items-center justify-between gap-2 border-b border-line px-3 text-xs">
+      <div className="cv-title flex h-8 items-center justify-between gap-2 px-2 text-xs">
         <span className="flex min-w-0 items-center gap-1.5 font-medium text-fg">
-          <span className={`size-2 shrink-0 rounded-full ${dotClass}`} />
-          <span className="truncate">{title}</span>
+          {(dotClass.includes("accent") || dotClass.includes("danger")) && <span className={`size-1.5 shrink-0 rounded-full ${dotClass}`} />}
+          <span className="truncate">{label || title}</span>
         </span>
         <button
           type="button"
@@ -142,7 +147,7 @@ function MediaShell({
       </div>
 
       {/* 纯视觉主体 */}
-      <div className="p-2.5">{children}</div>
+      <div className="cv-body">{children}</div>
     </div>
   );
 }
@@ -150,34 +155,103 @@ function MediaShell({
 const barBtn =
   "inline-flex h-6.5 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-fg-2 transition-colors hover:bg-hover hover:text-fg";
 
-function Out({ port }: { port: PortType }) {
-  return <Handle type="source" position={Position.Right} id={port} className={`feiai-handle feiai-port-${port}`} />;
+function ToolbarBody({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const viewport = useViewport();
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const stage = el.closest(".feiai-flow")!;
+    const sync = () => {
+      const area = stage.getBoundingClientRect();
+      el.style.maxWidth = Math.max(240, area.width - 92) + "px";
+      const rect = el.parentElement!.getBoundingClientRect();
+      const x = Math.max(area.left + 76 - rect.left, Math.min(0, area.right - 12 - rect.right));
+      const y = Math.max(area.top + 66 - rect.top, Math.min(0, area.bottom - 60 - rect.bottom));
+      el.style.translate = x + "px " + y + "px";
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [viewport, children]);
+  return (
+    <div
+      ref={ref}
+      className="glass-sm cv-node-actions flex flex-wrap items-center gap-0.5 rounded-xl px-1.5 py-1 text-xs whitespace-nowrap"
+    >
+      {children}
+    </div>
+  );
 }
 
+function More({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger className={barBtn} aria-label={label}>
+        <MoreHorizontal size={15} />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content className="glass cv-choices" sideOffset={6} collisionPadding={12}>
+          {children}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+function Port({ port, side, top }: { port: PortType; side: "source" | "target"; top?: string }) {
+  const id = useNodeId();
+  const { openPort } = useCanvas();
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const name = { product: "商品", image: "图片", text: "提示词", template: "模板", video: "视频" }[port];
+  return (
+    <Handle
+      type={side}
+      position={side === "source" ? Position.Right : Position.Left}
+      id={port}
+      style={{ top }}
+      className={`feiai-handle feiai-port-${port}`}
+    >
+      <button
+        className="nodrag nopan cv-port"
+        aria-label={side === "source" ? `接续${name}` : `添加上游${name}`}
+        title={side === "source" ? "拖到节点连接，单击继续创作" : `拖动连接上游，单击添加${name}`}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          start.current = { x: e.clientX, y: e.clientY };
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          const from = start.current;
+          if (!id || (e.detail && (!from || Math.hypot(e.clientX - from.x, e.clientY - from.y) > 5))) return;
+          const r = e.currentTarget.getBoundingClientRect();
+          openPort(id, port, side, r.right, r.bottom);
+        }}
+      >
+        +
+      </button>
+    </Handle>
+  );
+}
+
+function Out({ port }: { port: PortType }) {
+  return <Port port={port} side="source" />;
+}
 function InPorts({ ports }: { ports: { port: PortType; top: string }[] }) {
   return (
     <>
       {ports.map((p) => (
-        <Handle
-          key={p.port}
-          type="target"
-          position={Position.Left}
-          id={p.port}
-          style={{ top: p.top }}
-          className={`feiai-handle feiai-port-${p.port}`}
-        />
+        <Port key={p.port} {...p} side="target" />
       ))}
     </>
   );
 }
 
-// ---------- 1. 商品输入节点 ----------
-
 export const ProductNode = memo(function ProductNode({ id, data, selected }: NodeProps<FlowNode & { type: "product" }>) {
-  const { productById, canvasId, canvasName } = useCanvas();
+  const { productById, refine, branch,creative } = useCanvas();
   const d = data as ProductNodeData;
   const p = d.productId ? productById.get(d.productId) : undefined;
-  const returnQuery = `&returnTo=${encodeURIComponent(`/canvas/${canvasId}`)}&returnTitle=${encodeURIComponent(canvasName)}`;
 
   return (
     <MediaShell
@@ -188,13 +262,23 @@ export const ProductNode = memo(function ProductNode({ id, data, selected }: Nod
       width={220}
       toolbar={
         <>
-          <span className="px-2 text-[11px] text-fg-3">下方操作台可快速切换 SKU</span>
           {p && (
-            <Link href={`/edit?src=product:${p.id}${returnQuery}`} className={barBtn}>
-              <Wand2 className="size-3" />
-              精修原图
-            </Link>
+            <>
+              <button className={barBtn} onClick={() => branch(id, "generate")}>
+                生成主图
+              </button>
+              <button className={barBtn} onClick={()=>creative(id,"suite")}>商品套图</button>
+              <button className={barBtn} onClick={() => branch(id, "video")}>
+                生成视频
+              </button>
+            </>
           )}
+          {p?.imageUrl && <>
+            <NodeTools kind="product" button={barBtn} launch={tool => creative(id, tool)}/>
+            <More label="更多商品操作">
+              <Popover.Close onClick={() => refine(id, "product:" + p.id)}>精修原图</Popover.Close>
+            </More>
+          </>}
         </>
       }
     >
@@ -214,9 +298,7 @@ export const ProductNode = memo(function ProductNode({ id, data, selected }: Nod
           </div>
         </div>
       ) : (
-        <div className="grid h-16 place-items-center rounded-xl border border-dashed border-border text-xs text-fg-3">
-          点击底部选择商品 SKU
-        </div>
+        <div className="grid h-16 place-items-center rounded-xl border border-dashed border-border text-xs text-fg-3">选择商品</div>
       )}
       <Out port="product" />
     </MediaShell>
@@ -241,9 +323,7 @@ export const TemplateNode = memo(function TemplateNode({ id, data, selected }: N
           </div>
         </div>
       ) : (
-        <div className="grid h-12 place-items-center rounded-xl border border-dashed border-border text-xs text-fg-3">
-          点击底部选择风格模板
-        </div>
+        <div className="grid h-12 place-items-center rounded-xl border border-dashed border-border text-xs text-fg-3">点击底部选择风格模板</div>
       )}
       <Out port="template" />
     </MediaShell>
@@ -267,8 +347,12 @@ export const PromptNode = memo(function PromptNode({ id, data, selected }: NodeP
 // ---------- 4. 参考图片节点 ----------
 
 export const ImageNode = memo(function ImageNode({ id, data, selected }: NodeProps<FlowNode & { type: "image" }>) {
-  const { pickImage, preview } = useCanvas();
-  const d = data as ImageNodeData;
+  const { pickImage, preview, refine, review, branch,creative } = useCanvas();
+  const d = data as ImageNodeData & {angleUrl?:string};
+  if(d.binding) return <MediaShell id={id} title={d.binding.angle+"参考图"} dotClass={d.angleUrl?"bg-success":"bg-fg-3"} selected={selected} width={200} toolbar={<a className={barBtn} target="_blank" rel="noreferrer" href="/products">管理商品参考图</a>}>
+    {d.angleUrl?<button className="checker block w-full overflow-hidden rounded-xl" onDoubleClick={()=>preview(d.angleUrl!,d.binding!.angle+"参考图")}><img className="max-h-80 w-full object-contain" src={d.angleUrl} alt={d.binding.angle+"参考图"}/></button>:<p className="p-4 text-xs text-fg-3">请在商品库补充{d.binding.angle}参考图，或移除此连线</p>}
+    <Out port="image"/>
+  </MediaShell>;
 
   return (
     <MediaShell
@@ -279,15 +363,24 @@ export const ImageNode = memo(function ImageNode({ id, data, selected }: NodePro
       width={200}
       toolbar={
         <>
-          <button type="button" onClick={() => pickImage(id)} className={barBtn}>
-            <ImageIcon className="size-3" />
-            更换图片
-          </button>
-          {d.ref?.url && (
-            <button type="button" onClick={() => d.ref?.url && preview(d.ref.url, "参考图")} className={barBtn}>
-              查看大图
+          {d.ref && (
+            <button className={barBtn} onClick={() => branch(id, "generate")}>
+              继续生成
             </button>
           )}
+          {d.ref && (
+            <button className={barBtn} onClick={() => refine(id, d.ref!.kind + ":" + d.ref!.id)}>
+              精修
+            </button>
+          )}
+          {d.ref?.url && <>
+            <NodeTools kind="result" button={barBtn} launch={tool => creative(id, tool)}/>
+            <More label="更多图片操作">
+              {d.derived && d.ref.kind === "result" && <Popover.Close onClick={() => review(d.ref!.id)}>请同事确认</Popover.Close>}
+              {!d.derived && <Popover.Close onClick={() => pickImage(id)}>更换图片</Popover.Close>}
+              <Popover.Close onClick={() => preview(d.ref!.url!, "参考图")}>查看大图</Popover.Close>
+            </More>
+          </>}
         </>
       }
     >
@@ -295,10 +388,10 @@ export const ImageNode = memo(function ImageNode({ id, data, selected }: NodePro
         <button
           type="button"
           onDoubleClick={() => d.ref?.url && preview(d.ref.url, "参考图")}
-          className="nodrag checker block aspect-square w-full overflow-hidden rounded-xl border border-line"
+          className="checker block w-full overflow-hidden rounded-xl"
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={d.ref.url} alt="" className="size-full object-cover" />
+          <img src={d.ref.url} alt="" className="size-full max-h-80 object-contain" />
         </button>
       ) : (
         <button
@@ -325,9 +418,33 @@ export const VideoNode = memo(function VideoNode({ id, data, selected }: NodePro
   return <GenMediaNode id={id} kind="video" data={data as VideoNodeData} selected={selected} />;
 });
 
-function GenMediaNode({ id, kind, data: d, selected }: { id: string; kind: "generate" | "video"; data: GenerateNodeData | VideoNodeData; selected: boolean }) {
-  const { tasks, update, inputsOf, templateById, preview, detachResult, enterSelectMode, starResult, quickExport, run, spawnEditNode, canvasId, canvasName } =
-    useCanvas();
+function GenMediaNode({
+  id,
+  kind,
+  data: d,
+  selected,
+}: {
+  id: string;
+  kind: "generate" | "video";
+  data: GenerateNodeData | VideoNodeData;
+  selected: boolean;
+}) {
+  const {
+    tasks,
+    inputsOf,
+    templateById,
+    preview,
+    detachResult,
+    enterSelectMode,
+    starResult,
+    quickExport,
+    spawnEditNode,
+    creative,refine,
+    review,
+    branch,
+    run,
+  } = useCanvas();
+  const [grid, setGrid] = useState(false);
   const isVid = kind === "video";
   const video = isVid ? (d as VideoNodeData) : null;
   const info = inputsOf(id);
@@ -336,79 +453,78 @@ function GenMediaNode({ id, kind, data: d, selected }: { id: string; kind: "gene
   const active = isActive(task);
   const dot = statusDotClass(id, d);
 
-  const selectedRes = view?.status === "succeeded" ? view.results.find((r) => r.id === d.selected) ?? view.results[0] : undefined;
+  const selectedRes = view?.status === "succeeded" ? (view.results.find((r) => r.id === d.selected) ?? view.results[0]) : undefined;
   const selectedIdx = selectedRes && view ? view.results.findIndex((r) => r.id === selectedRes.id) : -1;
   const tplName = info.templateId ? templateById.get(info.templateId)?.name : undefined;
-  const pos = d.taskIds.length ? Math.min(d.cursor ?? d.taskIds.length - 1, d.taskIds.length - 1) : -1;
-  const returnQuery = `&returnTo=${encodeURIComponent(`/canvas/${canvasId}`)}&returnTitle=${encodeURIComponent(canvasName)}`;
+  const history = d.taskIds.flatMap((tid) => tasks.get(tid)?.results ?? []);
 
-  const title = isVid ? `商品视频 · ${video?.duration ?? 5}s` : TOOL_LABEL[info.tool] ?? "场景图生成";
+  const title = isVid ? `商品视频 · ${video?.duration ?? 5}s` : (TOOL_LABEL[info.tool] ?? "场景图生成");
 
-  const toolbar = isVid ? (
+  const toolbar = selectedRes ? (
     <>
-      {selectedRes && (
-        <a href={selectedRes.url} target="_blank" rel="noreferrer" className={barBtn}>
-          <Play className="size-3" />
+      {isVid ? (
+        <button onClick={() => preview(selectedRes.url, title, view?.results, id, selectedRes.id)} className={barBtn}>
+          <Play size={12} />
           预览
-        </a>
+        </button>
+      ) : (
+        <>
+          <button onClick={() => refine(id, "result:" + selectedRes.id)} className={barBtn}>
+            <Wand2 size={12} />
+            精修
+          </button>
+          <button onClick={() => branch(id, "video")} className={barBtn}>
+            生成视频
+          </button>
+        </>
       )}
-      <button type="button" onClick={() => enterSelectMode(id)} className={barBtn}>
-        <Target className="size-3" />
+      <NodeTools kind={isVid ? "video" : "result"} button={barBtn} launch={(tool, mode) => creative(id, tool, mode)} />
+      <button disabled={selectedRes.picked} onClick={() => void starResult(selectedRes.id)} className={barBtn + " !text-accent"}>
+        <Star size={12} />
+        {selectedRes.picked ? "已精选" : "精选"}
+      </button>
+      <More label={isVid ? "更多视频操作" : "更多图片操作"}>
+        <Popover.Close onClick={() => review(selectedRes.id)}>请同事确认</Popover.Close>
+        {isVid ? (
+          <Popover.Close onClick={() => enterSelectMode(id)}>画布参考</Popover.Close>
+        ) : (
+          <>
+            <Popover.Close onClick={() => detachResult(id, selectedRes)}>
+              <Unplug size={14} />
+              拆出图片
+            </Popover.Close>
+            <Popover.Close onClick={() => spawnEditNode(id, "upscale")}>
+              <ZoomIn size={14} />
+              高清 2×
+            </Popover.Close>
+            <Popover.Close onClick={() => spawnEditNode(id, "outpaint")}>
+              <Maximize2 size={14} />
+              智能扩图
+            </Popover.Close>
+          </>
+        )}
+        <Popover.Close onClick={() => quickExport([selectedRes.id])}>
+          <Download size={14} />
+          导出当前
+        </Popover.Close>
+        {view && view.results.length > 1 && (
+          <Popover.Close onClick={() => quickExport(view.results.map((r) => r.id))}>
+            导出全部 {view.results.length} {isVid ? "条" : "张"}
+          </Popover.Close>
+        )}
+      </More>
+    </>
+  ) : isVid ? (
+    <>
+      <button className={barBtn} onClick={() => creative(id, "existing")}>
+        选择已有视频
+      </button>
+      <button className={barBtn} onClick={() => enterSelectMode(id)}>
+        <Target size={12} />
         画布参考
       </button>
-      {selectedRes && (
-        <button type="button" onClick={() => void starResult(selectedRes.id)} className={`${barBtn} !text-accent`}>
-          <Star className="size-3" />
-          存资产
-        </button>
-      )}
-      {selectedRes && (
-        <a href={selectedRes.url} download className={barBtn}>
-          <Download className="size-3" />
-          下载
-        </a>
-      )}
     </>
-  ) : (
-    <>
-      {selectedRes && (
-        <Link href={`/edit?src=result:${selectedRes.id}${returnQuery}`} className={barBtn}>
-          <Wand2 className="size-3" />
-          消除/重绘
-        </Link>
-      )}
-      <button type="button" onClick={() => spawnEditNode(id, "upscale")} title="在画布原地派生下游 2× 超清节点（零跳转）" className={barBtn}>
-        <ZoomIn className="size-3" />
-        高清 2×
-      </button>
-      <button type="button" onClick={() => spawnEditNode(id, "outpaint")} title="在画布原地派生下游智能扩图节点（零跳转）" className={barBtn}>
-        <Maximize2 className="size-3" />
-        扩图
-      </button>
-      {selectedRes && (
-        <button type="button" onClick={() => detachResult(id, selectedRes)} className={barBtn}>
-          <Unplug className="size-3" />
-          拆图
-        </button>
-      )}
-      <button type="button" onClick={() => enterSelectMode(id)} className={barBtn}>
-        <Target className="size-3" />
-        标注
-      </button>
-      {selectedRes && (
-        <button type="button" onClick={() => void starResult(selectedRes.id)} className={`${barBtn} !text-accent`}>
-          <Star className="size-3" />
-          存资产
-        </button>
-      )}
-      {view?.status === "succeeded" && view.results.length > 0 && (
-        <button type="button" onClick={() => quickExport(view.results.map((r) => r.id))} className={barBtn}>
-          <Download className="size-3" />
-          导出
-        </button>
-      )}
-    </>
-  );
+  ) : null;
 
   return (
     <MediaShell id={id} title={title} dotClass={dot} selected={selected} width={236} toolbar={toolbar}>
@@ -433,60 +549,98 @@ function GenMediaNode({ id, kind, data: d, selected }: { id: string; kind: "gene
       ) : view?.status === "failed" ? (
         <div className="rounded-xl border border-danger-line bg-danger-soft p-3 text-xs text-danger">
           {view.errorLabel ?? "生成失败"}，额度已退回
+          <button className="nodrag ml-2 underline" onClick={() => run(id)}>
+            仅重试此节点
+          </button>
         </div>
       ) : view?.status === "succeeded" && view.results.length > 0 ? (
-        isVid ? (
-          <div className="nodrag relative aspect-[16/9] overflow-hidden rounded-xl bg-surface">
-            <VideoTile
-              url={view.results[0]!.url}
-              posterUrl={view.results[0]!.posterUrl}
-              durationMs={view.results[0]!.durationMs}
-              label="商品视频"
-              className="size-full"
-            />
-            <a
-              href={view.results[0]!.url}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="新标签打开视频"
-              className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-md bg-black/60 text-white"
-            >
-              <ExternalLink className="size-3" />
-            </a>
-          </div>
-        ) : (
-          <div className={`grid gap-1.5 ${view.results.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
-            {view.results.map((r, i) => {
-              const isOut = r.id === selectedRes?.id;
-              return (
+        <div className="cv-set">
+          {isVid && selectedRes ? (
+            <div className="nodrag max-h-[37vh] overflow-hidden rounded-xl" style={{ aspectRatio: view.aspectRatio.replace(":", "/") }}>
+              <VideoTile
+                key={selectedRes.id}
+                url={selectedRes.url}
+                posterUrl={selectedRes.posterUrl}
+                durationMs={selectedRes.durationMs}
+                label="商品视频"
+                className="size-full"
+              />
+            </div>
+          ) : (
+            <div className={grid && selected ? "grid grid-cols-2 gap-1" : "block"}>
+              {(grid && selected ? view.results : view.results.filter((r) => r.id === selectedRes?.id)).map((r) => (
                 <button
                   key={r.id}
                   type="button"
+                  className="cv-main"
+                  aria-label={`预览图 ${view.results.indexOf(r) + 1}`}
+                  onClick={(e) => {
+                    if (grid && selected) {
+                      e.stopPropagation();
+                      preview(r.url, title, view.results, id, r.id);
+                    }
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    preview(r.url, title, view.results, id, r.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      preview(r.url, title, view.results, id, r.id);
+                    }
+                  }}
+                >
+                  <img
+                    src={r.url}
+                    alt=""
+                    draggable={false}
+                    style={{ aspectRatio: r.width && r.height ? `${r.width}/${r.height}` : view.aspectRatio.replace(":", "/") }}
+                  />
+                  {grid && selected && r.id === selectedRes?.id && <Check size={16} />}
+                </button>
+              ))}
+            </div>
+          )}
+          {view.results.length > 1 && selected && (
+            <div className="nodrag cv-strip">
+              {view.results.map((r, i) => (
+                <button
+                  key={r.id}
+                  aria-pressed={selectedRes?.id === r.id}
+                  aria-label={`预览第 ${i + 1} 项`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    update(id, { selected: r.id });
+                    preview(r.url, title, view.results, id, r.id);
                   }}
-                  onDoubleClick={() => preview(r.url, `${title} #${i + 1}`)}
-                  className={`nodrag checker blur-in relative aspect-square w-full overflow-hidden rounded-xl transition-all ${
-                    isOut ? "ring-[1.5px] ring-cta-bg" : "opacity-80 hover:opacity-100"
-                  }`}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={r.url} alt="" className="size-full object-cover" />
+                  <img src={r.posterUrl ?? r.url} alt="" />
+                  {selectedRes?.id === r.id && <Check size={11} />}
                 </button>
-              );
-            })}
-          </div>
-        )
+              ))}
+              {!isVid && (
+                <button
+                  aria-label="切换宫格"
+                  aria-pressed={grid}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setGrid(!grid);
+                  }}
+                >
+                  <Grid2X2 size={15} />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       ) : (
         <button
           type="button"
-          onClick={() => run(id)}
-          disabled={info.problems.length > 0}
+          aria-label="配置生成节点"
           className="nodrag flex aspect-[16/10] w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-surface/60 text-xs text-fg-3 transition-colors hover:border-border-strong hover:text-fg disabled:cursor-default disabled:opacity-70"
         >
           <Sparkles className="size-4 text-accent opacity-80" strokeWidth={1.75} />
-          <span>{info.problems[0] ?? "点击底部配置或运行生成"}</span>
+          <span>{info.problems[0] ?? "点击配置生成"}</span>
         </button>
       )}
 
@@ -494,37 +648,22 @@ function GenMediaNode({ id, kind, data: d, selected }: { id: string; kind: "gene
       <div className="mt-2 flex items-center justify-between gap-2 px-0.5 text-[11px] text-fg-2">
         <span className="truncate">{tplName ? `模板：${tplName}` : `${d.ratio} · ${d.count}${isVid ? "条" : "张"}`}</span>
         <div className="flex shrink-0 items-center gap-1 text-fg-3 tabular-nums">
-          {selectedIdx >= 0 && !isVid && <span>已选 #{selectedIdx + 1}</span>}
-          {d.taskIds.length > 1 && (
-            <>
-              <button
-                type="button"
-                disabled={pos <= 0}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  update(id, { cursor: pos - 1, selected: undefined });
-                }}
-                aria-label="上一次"
-                className="nodrag grid size-4 place-items-center rounded hover:bg-hover disabled:opacity-30"
-              >
-                <ChevronLeft className="size-3" />
-              </button>
-              <span>
-                {pos + 1}/{d.taskIds.length}
-              </span>
-              <button
-                type="button"
-                disabled={pos >= d.taskIds.length - 1}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  update(id, { cursor: pos + 1 === d.taskIds.length - 1 ? undefined : pos + 1, selected: undefined });
-                }}
-                aria-label="下一次"
-                className="nodrag grid size-4 place-items-center rounded hover:bg-hover disabled:opacity-30"
-              >
-                <ChevronRight className="size-3" />
-              </button>
-            </>
+          {selectedIdx >= 0 && !isVid && (
+            <span>
+              输出 {selectedIdx + 1}/{view?.results.length}
+            </span>
+          )}
+          {d.taskIds.length > 1 && history.length > 0 && (
+            <button
+              type="button"
+              className="nodrag rounded-md px-1 hover:bg-hover"
+              onClick={(e) => {
+                e.stopPropagation();
+                preview(selectedRes?.url ?? history[0]!.url, title + " · 历史", history, id, selectedRes?.id);
+              }}
+            >
+              历史 {d.taskIds.length}
+            </button>
           )}
         </div>
       </div>
@@ -537,7 +676,7 @@ function GenMediaNode({ id, kind, data: d, selected }: { id: string; kind: "gene
 // ---------- 7. 智能精修节点 ----------
 
 export const EditNode = memo(function EditNode({ id, data, selected }: NodeProps<FlowNode & { type: "edit" }>) {
-  const { tasks, inputsOf, preview, starResult, quickExport, canvasId, canvasName } = useCanvas();
+  const { tasks, inputsOf, preview, starResult, quickExport, refine, review, creative, branch } = useCanvas();
   const d = data as EditNodeData;
   const meta = EDIT_META[d.op];
   const info = inputsOf(id);
@@ -545,9 +684,8 @@ export const EditNode = memo(function EditNode({ id, data, selected }: NodeProps
   const view = task ? tasks.get(task.id) : undefined;
   const active = isActive(task);
   const dot = statusDotClass(id, d);
-  const selectedRes = view?.status === "succeeded" ? view.results.find((r) => r.id === d.selected) ?? view.results[0] : undefined;
+  const selectedRes = view?.status === "succeeded" ? (view.results.find((r) => r.id === d.selected) ?? view.results[0]) : undefined;
   const title = d.op === "upscale" ? `超清精修 ${d.scale ?? 2}×` : meta.label;
-  const returnQuery = `&returnTo=${encodeURIComponent(`/canvas/${canvasId}`)}&returnTitle=${encodeURIComponent(canvasName)}`;
 
   return (
     <MediaShell
@@ -558,24 +696,18 @@ export const EditNode = memo(function EditNode({ id, data, selected }: NodeProps
       width={220}
       toolbar={
         <>
-          {selectedRes && (
-            <Link href={`/edit?src=result:${selectedRes.id}${returnQuery}`} className={barBtn}>
-              <Wand2 className="size-3" />
-              画笔精修
-            </Link>
-          )}
-          {selectedRes && (
-            <button type="button" onClick={() => void starResult(selectedRes.id)} className={`${barBtn} !text-accent`}>
-              <Star className="size-3" />
-              存资产
+          {selectedRes && <>
+            <button onClick={() => refine(id, "result:" + selectedRes.id)} className={barBtn}>画笔精修</button>
+            <button onClick={() => branch(id, "video")} className={barBtn}>生成视频</button>
+            <NodeTools kind="result" button={barBtn} launch={tool => creative(id, tool)}/>
+            <button disabled={selectedRes.picked} onClick={() => void starResult(selectedRes.id)} className={barBtn + " !text-accent"}>
+              <Star size={12}/>{selectedRes.picked ? "已精选" : "精选"}
             </button>
-          )}
-          {selectedRes && (
-            <button type="button" onClick={() => quickExport([selectedRes.id])} className={barBtn}>
-              <Download className="size-3" />
-              导出
-            </button>
-          )}
+            <More label="更多图片操作">
+              <Popover.Close onClick={() => review(selectedRes.id)}>请同事确认</Popover.Close>
+              <Popover.Close onClick={() => quickExport([selectedRes.id])}>导出</Popover.Close>
+            </More>
+          </>}
         </>
       }
     >
@@ -592,11 +724,11 @@ export const EditNode = memo(function EditNode({ id, data, selected }: NodeProps
       ) : selectedRes ? (
         <button
           type="button"
-          onDoubleClick={() => preview(selectedRes.url, title)}
-          className="nodrag checker blur-in block aspect-[16/10] w-full overflow-hidden rounded-xl"
+          onDoubleClick={() => preview(selectedRes.url, title, view?.results, id, selectedRes.id)}
+          className="checker blur-in block w-full overflow-hidden rounded-xl"
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={selectedRes.url} alt="" className="size-full object-cover" />
+          <img src={selectedRes.url} alt="" className="size-full max-h-80 object-contain" />
         </button>
       ) : (
         <div className="grid aspect-[16/10] place-items-center rounded-xl border border-dashed border-border bg-surface/60 px-3 text-center text-[11px] text-fg-3">
@@ -652,7 +784,16 @@ export const ExportNode = memo(function ExportNode({ id, selected }: NodeProps<F
   );
 });
 
+function MediaNode({id,data,selected}:NodeProps<FlowNode & {type:"media"}>){
+  const {media,creative,preview}=useCanvas();
+  const asset=media.get(data.id);
+  return <MediaShell id={id} title={asset?.type==="audio"?"原声音频":"视频素材"} dotClass={asset?"bg-success":"bg-fg-3"} selected={selected} width={248} toolbar={asset?<>{asset.type==="video"&&<NodeTools kind="video" button={barBtn} launch={(tool,mode)=>creative(id,tool,mode)}/>}<a className={barBtn} href={asset.url} download>下载文件</a></>:null}>
+    {!asset?<a className="block p-3 text-xs text-fg-3" href="/assets">素材加载中或已失效 · 查看资产中心</a>:asset.type==="audio"?<audio className="nodrag w-full" controls preload="none" src={asset.url}/>:<video className="nodrag max-h-72 w-full rounded-xl" poster={asset.posterUrl??undefined} src={asset.url} controls playsInline preload="metadata" onDoubleClick={()=>preview(asset.url,"视频素材",[asset])}/>}
+    {data.source && <span className="block pt-2 text-xs text-fg-3">派生版本 · 保留原片</span>}
+  </MediaShell>
+}
 export const nodeTypes = {
+  media:MediaNode,
   product: ProductNode,
   template: TemplateNode,
   prompt: PromptNode,

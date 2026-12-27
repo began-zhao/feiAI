@@ -11,7 +11,7 @@ import { toast } from "../toast";
 import { ProductThumb } from "../product-thumb";
 import { useLibrary } from "./context";
 import { SaveActions, SkillForm, Variables } from "./forms";
-import { Favorite, Modal, SearchBox, Viewer } from "./parts";
+import { Favorite, Modal, SearchBox, Viewer, type DetailMotion } from "./parts";
 
 export type Catalog = { products: ProductView[]; models: ModelView[]; templates: TemplateView[] };
 export type Selection = { skill: Skill; productId?: string; extra?: string };
@@ -21,6 +21,9 @@ export function sendSelection(selection: Selection, target: "studio" | "batch") 
 }
 
 export function UseDialog({
+  motion,
+  origin,
+  onEdit,
   entry,
   example,
   catalog,
@@ -31,7 +34,8 @@ export function UseDialog({
   initialProduct,
   initialTask,
   onTask,
-}: {
+}: DetailMotion & {
+  onEdit?: () => void;
   entry?: ListedSkill;
   example?: TeamCase;
   catalog: Catalog;
@@ -261,6 +265,7 @@ export function UseDialog({
             </button>
           </div>
         </details>
+        {a?.type==="image"&&<Link className="lib-btn" href={"/edit?op=inspiration&src=result:"+a.id+"&returnTo="+encodeURIComponent(deep)}>灵感分析</Link>}
         {a && <SaveActions asset={a} source={skill} caseMode />}
         {(!model || missingTemplate) && (
           <p className="text-xs text-danger">{!model ? "原模型不可用" : "原风格模板已停用"}，请在创作框重新选择。</p>
@@ -274,7 +279,7 @@ export function UseDialog({
               {showResult ? "查看示例" : "查看结果"}
             </button>
             {result.type === "image" && (
-              <Link className="lib-btn primary" href={"/edit?src=result:" + result.id + "&returnTo=" + encodeURIComponent(deep)}>
+              <Link className="lib-btn primary" onClick={onEdit} href={"/edit?src=result:" + result.id + "&returnTo=" + encodeURIComponent(deep)}>
                 <Wand2 />
                 精修
               </Link>
@@ -349,14 +354,18 @@ export function UseDialog({
   );
   const current = showResult ? preview : (a?.posterUrl ?? a?.url ?? entry?.image);
   const film = showResult ? movie : a?.type === "video" ? a.url : entry?.video;
+  if(entry?.steps)return <Modal title={entry.name} close={close} width={440}><div className="space-y-4 p-5 text-sm"><p>{entry.prompt}</p><p className="lib-muted">选一张图片后，可逐步确认或批量处理。商品和素材需重新指定。</p><Link className="lib-btn primary" href={"/edit?method="+encodeURIComponent(entry.id)}>在图片精修中使用</Link>{entry.mine&&<div className="lib-actions">
+    <button className="lib-btn" onClick={async()=>{if(await save({type:"skill",skill:{...entry,team:!entry.team}},entry.team?"已取消共享":"已共享到团队"))close()}}>{entry.team?"取消团队共享":"共享到团队"}</button>
+    <button className="lib-btn" onClick={async()=>{if(window.confirm("删除这项精修方法？已生成的图片会保留。")&&await save({type:"remove",kind:"skills",id:entry.id},"已删除"))close()}}>删除</button>
+  </div>}</div></Modal>;
   if (example)
     return (
-      <Viewer image={current!} video={film} title={skill.name} close={close} move={move} startImmersive={startImmersive}>
+      <Viewer motion={motion} origin={origin} image={current!} video={film} title={skill.name} close={close} move={move} startImmersive={startImmersive}>
         {panel}
       </Viewer>
     );
   return (
-    <Modal title={result ? "生成结果" : "技能详情"} close={close} width={960}>
+    <Modal motion={motion} title={result ? "生成结果" : "技能详情"} close={close} width={960}>
       <div className="lib-viewer !max-h-[76dvh]">
         <section className="relative grid min-h-0 place-items-center bg-black/30">
           {film ? (

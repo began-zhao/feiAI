@@ -4,7 +4,7 @@
  */
 import type { GraphEdge, GraphNode } from "@feiai/core/canvas-graph";
 import type { LayoutDoc } from "@feiai/core/layout";
-import { cellKeyOf, fileUrl } from "@feiai/core/shared";
+import { batchSourceOf,cellKeyOf, fileUrl } from "@feiai/core/shared";
 import { AppError } from "@feiai/core/task-spec";
 import {
   createApiTokenSchema,
@@ -16,7 +16,7 @@ import {
   createEditSchema,
   createLayoutSchema,
   createMemberSchema,
-  createProductSchema,
+  createProductSchema,referenceSchema,
   createTaskSchema,
   createTemplateSchema,
   importItemsSchema,
@@ -39,6 +39,8 @@ import { toAssetView, toBatchSummaryView, toLayoutSummaryView, toProductView, to
 import { z } from "zod";
 import type { DemoUser } from "./dataset";
 import { exportZip } from "./export";
+import {recording,recordingSpec} from "@/lib/recording";
+import {files as mediaFiles} from "./idb";
 import { saveImage, serveFile, serveFont } from "./files";
 import { HttpError, handleError, json } from "./http";
 import { layoutPreview } from "./layout";
@@ -46,7 +48,8 @@ import * as C from "./catalog";
 import * as E from "./edits";
 import * as L from "./logic";
 import { loadPage } from "./pages";
-import { advance, cancelStudioTask, me, tasksWhere } from "./sim";
+import { batchValues,retouchBatch,localSpec, localBody } from "@/lib/local-edit";
+import { enqueueTasks, advance, cancelStudioTask, me, tasksWhere } from "./sim";
 import { resetState, withState, type DemoState } from "./store";
 import { actionSchema, emptyBook, libraryView, references, updateBook, visibleResults, type Books } from "@/lib/library";
 import { taskView } from "./views";
@@ -113,7 +116,7 @@ on("GET", "/api/tasks", ({ url, s }) => {
   }
   const includeAll = url.searchParams.get("all") === "1";
   return json({
-    tasks: tasksWhere(s, (t) => t.userId === meId && (includeAll || (!t.batchId && !t.canvasId)), includeAll ? 20 : 30).map(taskView),
+    tasks: tasksWhere(s, (t) => t.userId === meId && (includeAll || (!t.batchId && !t.canvasId && !t.input.mediaEdit)), includeAll ? 20 : 30).map(taskView),
   });
 });
 
@@ -132,7 +135,8 @@ on("POST", "/api/tasks", async ({ req, s }) => {
 on("POST", "/api/batches/:id/versions",async ({req,params,s})=>{
   const batch=L.ownBatch(s,id(params[0]));
   const {result,replace}=batchVersionSchema.parse(await req.json());
-  const {rootResultId}=E.editHistory(s,result);
+  const h=E.editHistory(s,result);
+  const rootResultId=batchSourceOf(result,batch.id,h.rootResultId,h.versions);
   const taskOf=(rid:string|null)=>s.data.tasks.find(t=>t.id===s.data.results.find(r=>r.id===rid)?.taskId);
   const source=taskOf(rootResultId);
   const edit=taskOf(result);
@@ -220,6 +224,32 @@ on("PATCH", "/api/products/:id", async ({ req, params, s }) => {
   return json({ product: toProductView(C.updateProduct(s, id(params[0]), patch)) });
 });
 
+on("GET","/api/products/:id/references",({s,params})=>json({items:s.productRefs?.[id(params[0])]??[]}));
+on("POST","/api/products/:id/references",async({s,params,req})=>{
+  const pid=id(params[0]);
+  if(C.getProduct(s,pid).archivedAt)throw new HttpError(404,"商品不可用");
+  const form=await req.formData();
+  const body=referenceSchema.parse(Object.fromEntries(form));
+  const rows=(s.productRefs??={})[pid]??=[];
+  let url:string;
+  if(body.result){
+    const r=s.data.results.find(x=>x.id===body.result);
+    if(!r?.storageKey||r.type!=="image"||s.data.tasks.find(t=>t.id===r.taskId)?.input.productId!==pid)throw new HttpError(400,"请选择当前商品的图片");
+    if(rows.some(row=>row.result===r.id))return json({ok:true});
+    url=fileUrl(r.storageKey)!;
+  }else{
+    const f=form.get("image");
+    if(!(f instanceof Blob))throw new HttpError(400,"请上传实拍图");
+    url=fileUrl((await saveImage(f,ext=>"products/"+pid+"/refs/"+crypto.randomUUID()+"."+ext)).key)!;
+  }
+  rows.push({id:crypto.randomUUID(),angle:body.angle,url,result:body.result});
+  return json({ok:true},201);
+});
+on("DELETE","/api/products/:id/references",({s,params,url})=>{
+  const pid=id(params[0]);
+  if(s.productRefs)s.productRefs[pid]=s.productRefs[pid]?.filter(r=>r.id!==url.searchParams.get("ref"))??[];
+  return json({ok:true});
+});
 on("PUT", "/api/products/:id/image", async ({ req, params, s }) => {
   const p = await C.setProductImage(s, id(params[0]), needFile(await req.formData(), "image"));
   return json({ product: toProductView(p) });
@@ -266,7 +296,45 @@ on("POST", "/api/uploads", async ({ req, s }) => {
   return json({ id: uid, url: fileUrl(saved.key), width: saved.width, height: saved.height }, 201);
 });
 
+on("GET","/api/vision",()=>json({model:null}));
+on("POST","/api/vision",()=>json({error:"演示站仅提供免费本地分析"},400));
+on("POST","/api/media/local",async({s,req})=>{
+  const {body,bytes,result,ext}=await recording(await req.formData());
+  const original=s.data.results.find(r=>r.id===body.source&&r.type==="video"&&r.storageKey);
+  const source=s.data.tasks.find(t=>t.id===original?.taskId);
+  if(!original||!source)throw new HttpError(404,"原片已失效，请重新选择视频");
+  const spec=recordingSpec(body,source.input,original.durationMs,result);
+  const task=enqueueTasks(s,[spec])[0]!;
+  task.status="succeeded";
+  task.finishedAt=new Date();
+  const storageKey="results/"+task.id+"/0."+ext;
+  await mediaFiles.put(storageKey,{data:new Blob([bytes],{type:result.mime}),mime:result.mime});
+  s.data.results.push({...result,id:crypto.randomUUID(),taskId:task.id,index:0,storageKey,posterKey:null,text:null,favorite:false,picked:false,createdAt:new Date()});
+  return json({task:taskView(tasksWhere(s,t=>t.id===task.id)[0]!)},201);
+});
+
 // 图片编辑（对应 apps/web/src/app/api/edits）
+on("POST","/api/edits/local", async ({req,s})=>{
+  const form=await req.formData();
+  const body=localBody.parse(JSON.parse(String(form.get("body"))));
+  const source=await E.resolveEditSource(s,body.source,true);
+  if(body.step.tool==="replace"&&body.replacement){
+    const product=s.data.products.find(p=>fileUrl(p.cutoutImageKey)===body.replacement&&!p.archivedAt);
+    if(!product)throw new HttpError(400,"替换商品已变更，请重新选择");
+    source.productId=product.id;
+  }
+  const files=form.getAll("file").filter((file):file is File=>file instanceof Blob);
+  if(!files.length || files.length>36) throw new HttpError(400,"请选择 1–36 张图片");
+  const saved=[];
+  for(const file of files) saved.push(await saveImage(file,ext=>`results/${s.data.meId}/${crypto.randomUUID()}.${ext}`));
+  const task=enqueueTasks(s,[localSpec(body,source,saved)])[0]!;
+  task.status="succeeded";
+  task.finishedAt=new Date();
+  saved.forEach((f,index)=>s.data.results.push({id:crypto.randomUUID(),taskId:task.id,index,type:"image",storageKey:f.key,mime:f.mime,width:f.width,height:f.height,posterKey:null,durationMs:null,text:null,favorite:false,picked:false,createdAt:new Date()}));
+  return json({task:taskView(tasksWhere(s,t=>t.id===task.id)[0]!)},201);
+});
+
+on("GET","/api/edits",({s})=>json({balance:me(s).creditBalance}));
 on("POST", "/api/edits", async ({ req, s }) => {
   const form = await req.formData();
   const raw = form.get("body");
@@ -312,8 +380,11 @@ on("POST", "/api/library", async ({ s, req }) => {
 });
 
 on("GET", "/api/assets", ({ url, s }) => {
-  const result = url.searchParams.get("result");
-  if(result) return json({items:L.assetsByIds(s,[id(result)]).map(a=>toAssetView(a,s.data.meId)),next:null});
+  const ids = url.searchParams.getAll("result");
+  if (ids.length) {
+    const assets = L.assetsByIds(s,z.array(z.uuid()).max(100).parse(ids));
+    return json({items:assets.map(a=>toAssetView(a,s.data.meId)),next:null});
+  }
   const p = assetQuerySchema.parse(Object.fromEntries(url.searchParams));
   const { items, next } = L.listAssets(s, {
     userId: p.scope === "mine" ? s.data.meId : undefined,
@@ -332,6 +403,7 @@ on("POST", "/api/exports", async ({ req, s }) => {
   const form = await req.formData();
   const list = (k: string) => String(form.get(k) ?? "").split(",").filter(Boolean);
   const opts = exportAssetsSchema.parse({
+    folders: form.get("folders") ? JSON.parse(String(form.get("folders"))) : undefined,
     resultIds: list("resultIds"),
     presets: list("presets"),
     fit: form.get("fit") || undefined,
@@ -342,7 +414,7 @@ on("POST", "/api/exports", async ({ req, s }) => {
   return exportZip(
     s,
     `作品导出-${new Date().toISOString().slice(0, 10)}`,
-    rows.map((r) => ({ id: r.id, storageKey: r.storageKey, folder: r.sku ?? "未关联商品", base: r.templateName ?? TOOL_LABEL[r.tool] ?? r.tool, productId: r.productId })),
+    rows.map((r) => ({ id: r.id, storageKey: r.storageKey, folder: opts.folders?.[r.id] ?? r.sku ?? "未关联商品", base: r.templateName ?? TOOL_LABEL[r.tool] ?? r.tool, productId: r.productId })),
     opts,
   );
 });
@@ -351,6 +423,16 @@ on("POST", "/api/exports", async ({ req, s }) => {
 
 on("GET", "/api/batches", ({ s }) => json({ batches: L.listBatches(s).map(toBatchSummaryView) }));
 
+on("POST","/api/batches/retouch",async({s,req})=>{
+  const body=retouchBatch.parse(await req.json());
+  const rows=s.data.tasks.filter(t=>body.ids.includes(t.id));
+  const values=batchValues(body,rows,s.data.meId);
+  if(!values)throw new HttpError(400,"请选择本人完成且未归入批次的商品精修任务，每个商品一次");
+  const id=crypto.randomUUID();
+  s.data.batches.push({...values,id,createdAt:new Date()});
+  for(const row of rows)row.batchId=id;
+  return json({id},201);
+});
 on("POST", "/api/batches", async ({ req, s }) => {
   const body = (await req.json()) as { kind?: unknown };
   const batch =
@@ -413,7 +495,7 @@ on("POST", "/api/canvases/:id/run", async ({ req, params, s }) => {
   const cid = id(params[0]);
   const body = runCanvasSchema.parse(JSON.parse(await bodyText(req)));
   const graph = body.graph as { nodes: GraphNode[]; edges: GraphEdge[] };
-  const r = L.runCanvas(s, cid, graph, body.mode, body.nodeIds);
+  const r = L.runCanvas(s, cid, graph, body.mode, body.nodeIds, body.expected);
   return json({ runs: r.runs, skipped: r.skipped, tasks: r.tasks.map(taskView) }, 201);
 });
 
@@ -421,6 +503,7 @@ on("POST", "/api/canvases/:id/workflow", async ({ req, params, s }) => {
   const cid = id(params[0]);
   const body = publishWorkflowSchema.parse(JSON.parse(await bodyText(req)));
   const wf = L.publishWorkflow(s, cid, {
+    groupId: body.groupId,
     name: body.name,
     description: body.description,
     graph: body.graph as { nodes: GraphNode[]; edges: GraphEdge[] },

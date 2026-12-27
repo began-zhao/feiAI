@@ -27,7 +27,7 @@ export interface AssetRow {
   mime: string | null;
   width: number | null;
   height: number | null;
-  type: "image" | "video";
+  type: "image" | "video" | "audio";
   posterKey: string | null;
   durationMs: number | null;
   picked: boolean;
@@ -54,7 +54,7 @@ export interface AssetQuery {
   userId?: string;
   tool?: ToolKind;
   /** 默认只要图片 */
-  media?: "image" | "video" | "all";
+  media?: "image" | "video" | "audio" | "all";
   /** 按 SKU 或商品名搜索 */
   q?: string;
   pickedOnly?: boolean;
@@ -101,7 +101,7 @@ function baseQuery(where: SQL | undefined) {
     .innerJoin(users, eq(users.id, tasks.userId))
     .leftJoin(products, productJoin)
     .leftJoin(templates, templateJoin)
-    .where(and(isNotNull(results.storageKey), inArray(results.type, ["image", "video"]), where));
+    .where(and(isNotNull(results.storageKey), inArray(results.type, ["image", "video","audio"]), where));
 }
 
 /** 游标是「创建时间|id」，按时间倒序翻页，翻页过程中有新图也不会重复或漏掉。 */
@@ -114,7 +114,7 @@ function decodeCursor(cursor: string | undefined): SQL | undefined {
   return sql`(${results.createdAt}, ${results.id}) < (${time}::timestamptz, ${id}::uuid)`;
 }
 
-function mediaFilter(media: "image" | "video" | "all"): SQL | undefined {
+function mediaFilter(media: "image" | "video" | "audio" | "all"): SQL | undefined {
   return media === "all" ? undefined : eq(results.type, media);
 }
 

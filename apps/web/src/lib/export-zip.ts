@@ -94,7 +94,7 @@ export async function exportZipResponse(filename: string, items: ExportItem[], o
           const file = await storage.get(it.storageKey);
           if (!file) continue;
           // 视频按原文件放在 SKU 目录下（生成时已经写好隐式标识），不处理尺寸和排版
-          if (file.mime.startsWith("video/")) {
+          if (file.mime.startsWith("video/") || file.mime.startsWith("audio/")) {
             add(`${it.folder}/${it.name}.${it.storageKey.split(".").pop()}`, file.data);
             return;
           }

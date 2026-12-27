@@ -27,7 +27,7 @@ import { useLibrary } from "./context";
 import { blank, SkillForm, Variables } from "./forms";
 import { Cover, Favorite, Modal, SearchBox } from "./parts";
 import { UseDialog, type Catalog, type Selection } from "./generator";
-import { FlowDialog } from "./wall";
+import { FlowDialog, workflowCover } from "./wall";
 
 function useSkills(templates: TemplateView[]) {
   const { data } = useLibrary();
@@ -35,11 +35,15 @@ function useSkills(templates: TemplateView[]) {
 }
 
 export function HomeSkills({
+  workflow,
+  ranking,
   catalog,
   productId,
   apply,
   onTask,
 }: {
+  workflow?: WorkflowView;
+  ranking?: Map<string, number>;
   catalog: Catalog;
   productId?: string;
   apply: (selection: Selection) => void;
@@ -47,7 +51,11 @@ export function HomeSkills({
 }) {
   const { data, save } = useLibrary();
   const [open, setOpen] = useState<ListedSkill>();
-  const skills = homeSkills(useSkills(catalog.templates), data?.recent ?? []);
+  const avoid = new Set(data?.cases.filter((c) => (ranking?.get(c.result) ?? Infinity) < 5)
+    .map((c) => c.asset.posterUrl ?? c.asset.url));
+  const cover = workflow && workflowCover(workflow, catalog);
+  if (cover) avoid.add(cover);
+  const skills = homeSkills(useSkills(catalog.templates), data?.recent ?? [], avoid);
   const rail = useRef<HTMLDivElement>(null);
   const [prev, setPrev] = useState(false);
   const [next, setNext] = useState(false);
@@ -64,7 +72,7 @@ export function HomeSkills({
   }, [skills.length]);
   return (
     <section className="home-skills" aria-label="常用技能">
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between">
         <h2 className="text-sm font-semibold">常用技能</h2>
         <Link className="flex items-center gap-1 text-xs text-fg-3 hover:text-fg" href="/skills">
           全部技能
@@ -76,8 +84,8 @@ export function HomeSkills({
           {skills.map((s) => {
             const example = s.cover && data?.cases.find((c) => c.result === s.cover);
             const original = example && catalog.products.find((p) => p.id === example.asset.productId)?.originalUrl;
-            const before = original && original !== s.image && s.tool !== "video" ? original : undefined;
             const image = s.image || catalog.templates.find((t) => t.id === s.templateId)?.coverUrl;
+            const before = original && original !== image && image && s.tool !== "video" ? original : undefined;
             return (
               <button
                 key={s.id}
@@ -97,7 +105,7 @@ export function HomeSkills({
                   }
                 }}
               >
-                <span className="skill-art">
+                <span className="skill-art" data-compare={!!before}>
                   {image ? <img loading="lazy" src={image} alt="" /> : <WandSparkles className="size-6 text-fg-3" />}
                   {before && (
                     <span className="skill-before">
@@ -136,6 +144,7 @@ export function HomeSkills({
       </div>
       {open && (
         <UseDialog
+          motion="skill"
           entry={open}
           initialProduct={productId}
           catalog={catalog}
@@ -173,7 +182,7 @@ export function QuickSkills({
   const [tab, select] = useState("全部");
   const [q, search] = useState("");
   const list = skills.filter(
-    (s) =>
+    (s) => !s.steps&&
       (s.name + s.prompt + s.category).toLowerCase().includes(q.toLowerCase()) &&
       (tab === "全部" ||
         (tab === "最近" && data?.recent.includes(s.id)) ||
@@ -435,7 +444,7 @@ export function SkillsScreen(catalog: Catalog) {
                     <Favorite id={s.id} />
                   </div>
                   <span className="pointer-events-none absolute bottom-2 left-2 rounded-lg bg-black/45 px-2 py-1 text-[11px] text-white">
-                    {s.tool === "video" ? s.duration + " 秒" : s.ratio}
+                    {s.steps?s.steps.length+" 步 · "+s.desc:s.tool === "video" ? s.duration + " 秒" : s.ratio}
                   </span>
                 </Cover>
                 <button className="mt-3 flex w-full items-center gap-2 text-left" onClick={() => open(s.id)}>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultData, type GraphEdge, type GraphNode, type Lookups, type ModelLike, type NodeDataMap, type NodeKind } from "../../src/canvas/graph";
+import { resolveInputs, defaultData, type GraphEdge, type GraphNode, type Lookups, type ModelLike, type NodeDataMap, type NodeKind } from "../../src/canvas/graph";
 import {
   MAX_OUTPUTS,
   SAMPLE_PRODUCT,
@@ -70,6 +70,29 @@ const form = (over: Partial<WorkflowForm> = {}): WorkflowForm => ({
   ],
   fields: [],
   ...over,
+});
+
+describe("商品引用", () => {
+  function resolve(purpose: GraphEdge["purpose"], productId: string, label?: string) {
+    const g = graph();
+    const ref = { kind: "upload" as const, id: "original", url: "/original" };
+    g.nodes.push({ ...node("ref", "image", { ref }), label });
+    g.edges.push({ ...edge("ref", "g1", "image"), purpose });
+    const instance = instantiate(g, form(), productId, {});
+    return resolveInputs("g1", instance.nodes, instance.edges, {
+      ...lk, references: new Map([["next", [{ angle: "正面", id: "new" }]]]),
+    });
+  }
+  it("旧版角度引用按目标商品重新匹配，缺失时不能回退到上传图", () => {
+    expect(resolve("商品主体", "next", "正面参考图").refs).toEqual([{ reference: true, id: "new" }]);
+    expect(resolve("商品主体", "next", "侧面参考图").problems.join()).toContain("侧面参考图");
+  });
+  it("手动主体只在原商品保留，固定参考不随商品替换", () => {
+    expect(resolve("商品主体", "draft").refs[0]).toMatchObject({ id: "original" });
+    expect(resolve("商品主体", "next").problems.join()).toContain("重新选择商品主体图");
+    for (const purpose of ["风格", "构图", "场景"] as const)
+      expect(resolve(purpose, "next").refs[0]).toMatchObject({ id: "original" });
+  });
 });
 
 describe("结构", () => {

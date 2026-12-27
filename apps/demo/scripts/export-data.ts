@@ -43,7 +43,7 @@ import {
 import sharp from "sharp";
 import type { DemoDataset } from "../src/sw/dataset";
 
-const OUT = fileURLToPath(new URL("../public/demo/", import.meta.url));
+const OUT = process.env.FEIAI_DEMO_OUT || fileURLToPath(new URL("../public/demo/", import.meta.url));
 const MAX_SIDE = 1600;
 
 function arg(name: string): string | undefined {
@@ -117,7 +117,8 @@ async function main() {
   const credits = Number(arg("credits") ?? 50000);
 
   console.log(`导出到 ${OUT}`);
-  await rm(OUT, { recursive: true, force: true });
+  if (process.env.FEIAI_DEMO_OUT) await mkdir(OUT);
+  else await rm(OUT, { recursive: true, force: true });
 
   // 只保留成功或失败的任务（运行中的在演示里不会再有进展）
   const doneTasks = taskRows.filter((t) => t.status === "succeeded" || t.status === "failed");
@@ -170,11 +171,13 @@ async function main() {
 
   const showcaseArg = arg("showcase")?.split(",").filter(Boolean);
   const byNewest = [...keptResults].filter((r) => r.storageKey && (r.type === "image" || r.type === "video")).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const sampleMember=userRows.find(u=>u.email==="zhou@demo.feiai");
+  const mockOnly=sampleMember && doneTasks.length>0 && doneTasks.every(t=>t.provider===mockProvider.id);
   const showcase =
     showcaseArg ??
-    [...byNewest.filter((r) => r.picked), ...byNewest.filter((r) => !r.picked)]
+    (mockOnly ? [...byNewest.filter((r) => r.picked), ...byNewest.filter((r) => !r.picked)] : [])
       .filter((r, i, all) => all.findIndex((x) => x.taskId === r.taskId) === i)
-      .slice(0, 8)
+      .slice(0, 36)
       .map((r) => r.id);
 
   const dataset: Omit<DemoDataset, "version"> = {
@@ -222,6 +225,44 @@ async function main() {
     layoutPreviews,
     showcase,
   };
+
+  if (mockOnly && sampleMember) {
+    const covers=new Set<string>();
+    for(const template of templateRows){
+      if(template.coverKey) continue;
+      const sample=byNewest.find(r=>!showcase.includes(r.id)&&!covers.has(r.id)&&doneTasks.some(t=>t.id===r.taskId&&t.input.templateId===template.id));
+      if(sample){template.coverKey=sample.posterKey??sample.storageKey;covers.add(sample.id)}
+    }
+    const {emptyBook}=await import("../../web/src/lib/library");
+    const book=emptyBook();
+    dataset.books={[sampleMember.id]:book,[me.id]:emptyBook()};
+    const examples=byNewest.filter(r=>r.type==="image"&&!showcase.includes(r.id)&&!covers.has(r.id)&&doneTasks.some(t=>t.id===r.taskId&&t.userId===me.id)).slice(0,4);
+    for(const [i,r] of examples.entries()){
+      const name=["柔光主图","夏日窗景","留白海报","产品特写"][i]!;
+      dataset.books[me.id]!.skills.push({id:me.id+":sample-"+i,name,team:true,tool:"free",category:"商品摄影",desc:"演示技能",ratio:"1:1",prompt:"以{商品}为主体，"+name+"，保留真实包装",model:"",duration:5,values:{},cover:r.id,sharedAt:r.createdAt.getTime()});
+    }
+    for(const id of showcase){
+      const r=keptResults.find(r=>r.id===id);
+      const t=doneTasks.find(t=>t.id===r?.taskId);
+      if(!t || !dataset.books[t.userId])continue;
+      const p=productRows.find(p=>p.id===t.input.productId);
+      dataset.books[t.userId]!.cases.push({result:id,name:(p?.name??"商品创作")+" · "+(templateRows.find(x=>x.id===t.input.templateId)?.name??"灵感展示"),prompt:t.input.userPrompt||"柔和窗光，突出主体与细节",created:t.createdAt.getTime()});
+    }
+    const review=byNewest.find(r=>r.type==="image"&&doneTasks.some(t=>t.id===r.taskId&&t.userId===sampleMember.id));
+    if(review) book.notes.push({result:review.id,type:"request",to:me.id,text:"请确认这版商品图能否交付",created:review.createdAt.getTime()});
+    const batch=batchRows.find(b=>b.name==="双 11 场景主图");
+    if(batch){
+      const rows=doneTasks.filter(t=>t.batchId===batch.id);
+      const failed=rows.find(t=>t.input.productId===batch.productIds.at(-1));
+      const pick=dataset.results.find(r=>rows.some(t=>t.input.productId===batch.productIds[1]&&t.id===r.taskId));
+      if(pick)pick.picked=true;
+      if(failed){
+        failed.status="failed";
+        failed.error="演示任务超时，请重试";
+        dataset.results=dataset.results.filter(r=>r.taskId!==failed.id);
+      }
+    }
+  }
 
   // 图片都换成了 WebP：key 和 mime 一起改（只有结果和上传有 mime 字段）
   const body = rewriteKeys(JSON.stringify(dataset)).replace(/"mime":"image\/(png|jpeg|svg\+xml)"/g, '"mime":"image/webp"');

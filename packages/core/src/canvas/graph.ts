@@ -29,14 +29,16 @@ export type ImageRef = { kind: "result" | "upload"; id: string; url?: string };
  * - node：同一次提交里要先跑的上游生成节点
  * - task：上游节点正在跑的任务（排队、生成中或等待它自己的上游）
  */
-export type RefSlot = ImageRef | { node: string } | { task: string };
+export type RefSlot = ImageRef | { reference: true; id:string; key?: string } | { node: string } | { task: string };
 
 export type ProductNodeData = { productId?: string };
 export type TemplateNodeData = { templateId?: string };
 export type PromptNodeData = { text: string };
-export type ImageNodeData = { ref?: ImageRef };
+export type ReferenceBinding = { angle: string; productId?: string; id?: string };
+export type ImageNodeData = { binding?: ReferenceBinding; ref?: ImageRef; derived?: { node: string; result?: string } };
 /** 会产生任务的节点共有的运行记录。 */
 export type RunData = {
+  skill?: { name: string; prompt: string };
   /** 节点自带的提示词；连进来的提示词节点会拼在后面 */
   prompt?: string;
   modelKey?: string;
@@ -72,6 +74,7 @@ export interface NodeDataMap {
   product: ProductNodeData;
   template: TemplateNodeData;
   prompt: PromptNodeData;
+  media: {id:string;source?:string;node?:string};
   image: ImageNodeData;
   generate: GenerateNodeData;
   edit: EditNodeData;
@@ -86,11 +89,14 @@ export const isGenKind = (kind: string | undefined): kind is GenKind => kind ===
 /** 输出图片的节点（可以当下游的参考图、首帧或编辑原图）。 */
 export const outputsImage = (kind: string | undefined): kind is "generate" | "edit" => kind === "generate" || kind === "edit";
 
-type NodeOf<K extends NodeKind> = { id: string; type: K; position: { x: number; y: number }; data: NodeDataMap[K] };
+export type GroupInfo = { section?: string; groupId?: string; groupColor?: string };
+type NodeOf<K extends NodeKind> = GroupInfo & { label?:string; id: string; type: K; position: { x: number; y: number }; data: NodeDataMap[K] };
 export type GraphNode = { [K in NodeKind]: NodeOf<K> }[NodeKind];
 export type GenNode = NodeOf<"generate"> | NodeOf<"edit"> | NodeOf<"video">;
 export const isGen = (n: GraphNode | undefined): n is GenNode => isGenKind(n?.type);
 export interface GraphEdge {
+  subjectId?:string;
+  purpose?: "商品主体" | "风格" | "构图" | "场景";
   id: string;
   source: string;
   target: string;
@@ -124,7 +130,37 @@ export function canvasProduct(p: { name: string; sellingPoints: string[]; cutout
   };
 }
 
+export type AngleRef = { angle: string; id: string; url?: string; key?: string };
+export const SAMPLE_PRODUCT = "00000000-0000-4000-8000-000000000000";
+
+export function imageBinding(n: GraphNode, edges: GraphEdge[]): ReferenceBinding | undefined {
+  if (n.type !== "image") return;
+  if (n.data.binding) return n.data.binding;
+  const legacy = /^(正面|侧面|45°|俯视|特写)参考图$/.exec(n.label ?? "");
+  if (legacy && edges.some(e => e.source === n.id && e.purpose === "商品主体")) return {angle:legacy[1]!};
+}
+
+export function matchAngle(binding: ReferenceBinding, productId:string | undefined, refs?: Map<string, AngleRef[]>) {
+  const rows = productId && refs?.get(productId);
+  if (!rows) return;
+  return rows.find(r => r.angle === binding.angle &&
+    (!binding.id || binding.productId !== productId || r.id === binding.id));
+}
+
+export function bindSubjects(nodes: GraphNode[],edges:GraphEdge[]) {
+  const byId=new Map(nodes.map(n=>[n.id,n]));
+  const products=new Map<string,string>();
+  for(const e of edges){
+    const source=byId.get(e.source);
+    if(portOf(e.targetHandle)==="product"&&source?.type==="product"&&source.data.productId)products.set(e.target,source.data.productId);
+  }
+  return edges.map(e=>e.purpose==="商品主体"&&!e.subjectId&&byId.get(e.source)?.type==="image"&&!imageBinding(byId.get(e.source)!,edges)
+    ? {...e,subjectId:products.get(e.target)} : e);
+}
+
 export interface Lookups {
+  structural?: boolean;
+  references?: Map<string, AngleRef[]>;
   products?: Map<string, ReturnType<typeof canvasProduct>>;
   templates: Map<string, { tool: string; prompt?: string }>;
   models: ModelLike[];
@@ -141,6 +177,7 @@ export const NODE_META: Record<NodeKind, { label: string; hint: string }> = {
   product: { label: "商品", hint: "从商品库选一个 SKU，提供商品图和卖点" },
   template: { label: "模板", hint: "场景或白底模板，决定画面风格" },
   prompt: { label: "提示词", hint: "可以复用的描述，能连到多个生成节点" },
+  media:{label:"影音素材",hint:"从资产中心引用视频或音频"},
   image: { label: "图片", hint: "上传参考图，或从作品库选" },
   generate: { label: "生成", hint: "按连进来的商品、模板、提示词和参考图出图" },
   edit: { label: "编辑", hint: "对连进来的一张图扩图、高清放大、改图、去文字或抠图" },
@@ -153,6 +190,7 @@ export const NODE_PORTS: Record<NodeKind, { inputs: PortType[]; output?: PortTyp
   product: { inputs: [], output: "product" },
   template: { inputs: [], output: "template" },
   prompt: { inputs: [], output: "text" },
+  media: {inputs:[]},
   image: { inputs: [], output: "image" },
   generate: { inputs: ["product", "template", "text", "image"], output: "image" },
   edit: { inputs: ["text", "image"], output: "image" },
@@ -165,6 +203,7 @@ export function defaultData<K extends NodeKind>(kind: K): NodeDataMap[K] {
     product: {},
     template: {},
     prompt: { text: "" },
+    media:{id:""},
     image: {},
     generate: { prompt: "", ratio: "1:1", count: 2, taskIds: [] },
     edit: { op: "upscale", prompt: "", count: 1, scale: 2, taskIds: [] },
@@ -238,7 +277,7 @@ export interface ResolvedInputs {
   problems: string[];
 }
 
-function byPosition(nodes: Map<string, GraphNode>) {
+export function byPosition(nodes: Map<string, GraphNode>) {
   return (a: GraphEdge, b: GraphEdge) =>
     (nodes.get(a.source)?.position.y ?? 0) - (nodes.get(b.source)?.position.y ?? 0) ||
     (nodes.get(a.source)?.position.x ?? 0) - (nodes.get(b.source)?.position.x ?? 0);
@@ -265,11 +304,13 @@ export function resolveInputs(
   const incoming = edges.filter((e) => e.target === nodeId).sort(byPosition(byId));
   const problems: string[] = [];
 
-  let productId: string | undefined;
+  const linkedProduct = incoming.filter(e => portOf(e.targetHandle) === "product").map(e => byId.get(e.source)).find(n => n?.type === "product");
+  let productId = linkedProduct?.data.productId;
   let templateId: string | undefined;
   let productLinked = false;
   let templateLinked = false;
   const texts: string[] = [];
+  if (data.skill) texts.push(data.skill.prompt);
   if (data.prompt?.trim()) texts.push(data.prompt.trim());
   let linkedTexts = 0;
   const refs: RefSlot[] = [];
@@ -291,7 +332,15 @@ export function resolveInputs(
         linkedTexts++;
       }
     } else if (port === "image" && src.type === "image") {
-      if (src.data.ref) refs.push(src.data.ref);
+      const binding = imageBinding(src,edges);
+      if (binding) {
+        const r = matchAngle(binding,productId,lk.references);
+        if (productId === SAMPLE_PRODUCT && lk.structural) refs.push({reference:true,id:src.id});
+        else if (r) refs.push({reference:true,id:r.id,key:r.key});
+        else problems.push("请为当前商品补充" + binding.angle + "参考图，或移除此连线");
+      } else if (e.purpose==="商品主体" && productId && e.subjectId!==productId && !lk.structural) {
+        problems.push("商品已更换，请重新选择商品主体图或移除引用");
+      } else if (src.data.ref) refs.push(src.data.ref);
       else problems.push("有图片节点还没有选图");
     } else if (port === "image" && outputsImage(src.type) && isGen(src)) {
       // 只接图片输出（生成、编辑节点），视频不能再当参考图
@@ -310,6 +359,11 @@ export function resolveInputs(
     }
   }
 
+  if (!video && !edit) {
+    incoming.filter(e => e.targetHandle === "image").forEach((edge, i) => {
+      if (edge.purpose) texts.push(`参考图${i + 1}用于${edge.purpose}参考`);
+    });
+  }
   if (edit) return resolveEdit(edit, texts, linkedTexts, refs, unresolved, problems, lk);
 
   const product = productId ? lk.products?.get(productId) : undefined;
@@ -445,7 +499,7 @@ export function savedTaskSignature(t: Pick<Task, "input" | "tool" | "provider" |
     prompt: input.prompt,
     productImage: product && "key" in product ? fileUrl(product.key) : null,
     text: input.userPrompt ?? "",
-    refIds: plan.flatMap((slot) => ("key" in slot && !slot.product ? [slot.resultId ?? slot.uploadId ?? ""] : [])),
+    refIds: plan.flatMap((slot) => ("key" in slot && !slot.product ? [slot.resultId ?? slot.uploadId ?? slot.referenceId ?? ""] : [])),
     extra: tool === "video" ? videoSigExtra(input.duration, input.audio) : input.edit ? editSigExtra(input.edit) : undefined,
   });
 }
@@ -592,6 +646,18 @@ export function planRun(nodes: GraphNode[], edges: GraphEdge[], lk: Lookups, mod
     return { run: order.filter((id) => want.has(id)), skipped: [] };
   }
 
+  // 限定范围时只补齐确实需要的上游，不触发同画布其他分支。
+  if (targets.length) {
+    const scope = new Set(targets);
+    for (const id of [...order].reverse()) {
+      if (!scope.has(id) || !want.has(id)) continue;
+      for (const parent of up.get(id)!) {
+        if (nodeState(parent, nodes, edges, lk) !== "active" &&
+            (mode === "changed" || nodeState(parent, nodes, edges, lk) === "empty")) scope.add(parent);
+      }
+    }
+    for (const id of want) if (!scope.has(id)) want.delete(id);
+  }
   const run: string[] = [];
   const skipped: string[] = [];
   const pending = new Set<string>();

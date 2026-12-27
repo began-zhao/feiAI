@@ -4,6 +4,7 @@ import { EDIT_META, UPSCALE_FACTORS } from "@feiai/core/edit-ops";
 import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowUp,
+  Plus,
   ChevronDown,
   Download,
   Image as ImageIcon,
@@ -34,7 +35,7 @@ import { useMemo, useRef, useState } from "react";
 import { ProductThumb } from "@/components/product-thumb";
 import { TemplateSwatch } from "@/components/template-swatch";
 import type { ModelView, ProductView, TemplateView } from "@/lib/types";
-import type { RunInfo } from "./context";
+import { useCanvas, type RunInfo } from "./context";
 import {
   CANVAS_EDIT_OPS,
   DEFAULT_EXPAND,
@@ -79,6 +80,7 @@ const VIDEO_COUNTS = Array.from({ length: MAX_VIDEO_COUNT }, (_, i) => i + 1);
  * - 下半区：模型 / 风格 / 比例与数量 统一 Radix 向上弹层（零横滑滚轮、零原生 select）+ 点数消耗 + 纯白圆形 ↑ 运行按钮
  */
 export function CanvasContextDock({
+  startWithSkill,
   node,
   products,
   productById,
@@ -98,6 +100,7 @@ export function CanvasContextDock({
   onToggleSelectMode,
   onClose,
 }: {
+  startWithSkill: boolean;
   node: FlowNode;
   products: ProductView[];
   productById: Map<string, ProductView>;
@@ -119,7 +122,8 @@ export function CanvasContextDock({
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
-  const [quick,setQuick]=useState(false);
+  const [quick, setQuick] = useState(startWithSkill);
+  const { attach, referenceEdges, editReference } = useCanvas();
   const [expanded, setExpanded] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState("");
@@ -130,7 +134,9 @@ export function CanvasContextDock({
   const activeProducts = useMemo(() => {
     const q = skuSearch.trim().toLowerCase();
     return products.filter(
-      (p) => (!p.archived || (node.type === "product" && (node.data as ProductNodeData).productId === p.id)) && (!q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)),
+      (p) =>
+        (!p.archived || (node.type === "product" && (node.data as ProductNodeData).productId === p.id)) &&
+        (!q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)),
     );
   }, [products, skuSearch, node]);
 
@@ -138,8 +144,7 @@ export function CanvasContextDock({
   const sceneTpls = useMemo(() => templates.filter((t) => !t.archived && t.tool === "scene"), [templates]);
   const videoTpls = useMemo(() => templates.filter((t) => !t.archived && t.tool === "video"), [templates]);
 
-  const shellCls =
-    "dock-surface glass fade-in pointer-events-auto relative w-full rounded-[22px] p-3 text-fg";
+  const shellCls = "dock-surface glass fade-in pointer-events-auto relative w-full rounded-[22px] p-3 text-fg";
 
   const closeBtn = (
     <button
@@ -471,13 +476,21 @@ export function CanvasContextDock({
             {d.op === "outpaint" && (
               <Popover.Root>
                 <Popover.Trigger asChild>
-                  <button type="button" className="inline-flex h-7.5 items-center gap-1 rounded-full bg-pill px-3 text-[11px] font-medium text-fg-2 hover:bg-hover hover:text-fg">
+                  <button
+                    type="button"
+                    className="inline-flex h-7.5 items-center gap-1 rounded-full bg-pill px-3 text-[11px] font-medium text-fg-2 hover:bg-hover hover:text-fg"
+                  >
                     <span>{EXPAND_PRESETS.find((p) => p.id === preset)?.label ?? "扩图方向"}</span>
                     <ChevronDown className="size-3 opacity-60" />
                   </button>
                 </Popover.Trigger>
                 <Popover.Portal>
-                  <Popover.Content side="top" align="start" sideOffset={10} className="fade-in z-50 w-52 rounded-2xl border border-border bg-elevated p-1.5 shadow-float">
+                  <Popover.Content
+                    side="top"
+                    align="start"
+                    sideOffset={10}
+                    className="fade-in z-50 w-52 rounded-2xl border border-border bg-elevated p-1.5 shadow-float"
+                  >
                     {EXPAND_PRESETS.map((p) => (
                       <button
                         key={p.id}
@@ -498,16 +511,26 @@ export function CanvasContextDock({
             {opModels.length > 1 && (
               <Popover.Root open={modelOpen} onOpenChange={setModelOpen}>
                 <Popover.Trigger asChild>
-                  <button type="button" className="inline-flex h-7.5 items-center gap-1 rounded-full bg-pill px-2.5 text-[11px] font-medium text-fg hover:bg-hover">
+                  <button
+                    type="button"
+                    className="inline-flex h-7.5 items-center gap-1 rounded-full bg-pill px-2.5 text-[11px] font-medium text-fg hover:bg-hover"
+                  >
                     <Sparkles className="size-3 text-accent" />
                     <span className="max-w-[120px] truncate">
-                      {opModels.find((m) => info.model && m.providerId === info.model.providerId && m.id === info.model.id)?.name ?? info.model?.id ?? "模型"}
+                      {opModels.find((m) => info.model && m.providerId === info.model.providerId && m.id === info.model.id)?.name ??
+                        info.model?.id ??
+                        "模型"}
                     </span>
                     <ChevronDown className="size-3 opacity-60" />
                   </button>
                 </Popover.Trigger>
                 <Popover.Portal>
-                  <Popover.Content side="top" align="start" sideOffset={10} className="fade-in z-50 w-64 rounded-2xl border border-border bg-elevated p-1.5 shadow-float">
+                  <Popover.Content
+                    side="top"
+                    align="start"
+                    sideOffset={10}
+                    className="fade-in z-50 w-64 rounded-2xl border border-border bg-elevated p-1.5 shadow-float"
+                  >
                     {opModels.map((m) => {
                       const key = `${m.providerId}::${m.id}`;
                       const cur = info.model && `${info.model.providerId}::${info.model.id}` === key;
@@ -544,10 +567,16 @@ export function CanvasContextDock({
               disabled={locked || busy || info.problems.length > 0}
               onClick={() => run(node.id)}
               aria-label="运行精修"
-              title={locked ? "选参考中已锁定" : info.problems[0] ?? `消耗 ${info.total} 点运行精修`}
+              title={locked ? "选参考中已锁定" : (info.problems[0] ?? `消耗 ${info.total} 点运行精修`)}
               className="grid size-8.5 place-items-center rounded-full bg-cta-bg text-cta-fg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
             >
-              {locked ? <Lock className="size-3.5" /> : busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" strokeWidth={2.2} />}
+              {locked ? (
+                <Lock className="size-3.5" />
+              ) : busy ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <ArrowUp className="size-4" strokeWidth={2.2} />
+              )}
             </button>
           </div>
         </div>
@@ -572,53 +601,114 @@ export function CanvasContextDock({
     <div className={shellCls}>
       {/* Zone 1: 紧凑参考缩略图 + 无边框多行输入框 + 右上工具（画布参考 / 放大编辑 / 收起） */}
       <div className="flex items-start gap-2.5 pb-2.5">
-        <div
-          title={linkedProd ? `已自动引用商品：${linkedProd.name} (${linkedProd.sku})` : info.refs.length ? `已连入 ${info.refs.length} 张参考图` : "可连入商品或图片节点作为参考"}
-          className="relative size-11 shrink-0 overflow-hidden rounded-xl border border-border-strong bg-surface"
-        >
-          {linkedProd ? (
-            <>
+        <div className="cv-inputs">
+          {linkedProd && (
+            <button title={linkedProd.name} className="cv-thumb" onClick={() => attach(node.id, "product")}>
               <ProductThumb product={linkedProd} className="size-full" />
-              <span className="absolute inset-x-0 bottom-0 bg-black/65 py-px text-center font-mono text-[9px] text-white">SKU</span>
-            </>
-          ) : (
-            <div className="grid size-full place-items-center text-[10px] text-fg-3">
-              {info.refs.length ? `${info.refs.length}图` : "自由"}
-            </div>
+              <small>商品</small>
+            </button>
           )}
+          {referenceEdges(node.id).map((edge, i) => {
+            return (
+              <Popover.Root key={edge.id}>
+                <Popover.Trigger asChild>
+                  <button aria-label={`参考图 ${i + 1}`} className="cv-thumb">
+                    {edge.url ? <img src={edge.url} alt="" /> : <ImageIcon size={15} />}
+                    <small>{isVid ? "首帧" : (edge.purpose ?? `参考${i + 1}`)}</small>
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content className="glass cv-choices" sideOffset={6}>
+                    {edge.bound && <small className="px-2 text-fg-3">按当前商品匹配角度</small>}
+                    {!isVid && !edge.bound &&
+                      (["商品主体", "风格", "构图", "场景"] as const).map((p) => (
+                        <Popover.Close key={p} onClick={() => editReference(edge.id, p)}>
+                          {p}
+                        </Popover.Close>
+                      ))}
+                    <Popover.Close onClick={() => editReference(edge.id, null)}>移除引用</Popover.Close>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+            );
+          })}
+          <Popover.Root>
+            <Popover.Trigger className="cv-add" aria-label="添加创作素材">
+              <Plus size={16} />
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content className="glass cv-choices" sideOffset={8}>
+                <Popover.Close onClick={() => attach(node.id, "product")}>选择商品</Popover.Close>
+                <Popover.Close onClick={() => attach(node.id, "upload")}>上传图片</Popover.Close>
+                <Popover.Close onClick={() => onToggleSelectMode(node.id)}>从画布引用</Popover.Close>
+                <Popover.Close onClick={() => attach(node.id, "asset")}>从资产中心选择</Popover.Close>
+                <Popover.Close onClick={() => setQuick(true)}>使用技能</Popover.Close>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
         </div>
-
-        <textarea
-          rows={expanded ? 5 : 2}
-          value={d.prompt ?? ""}
-          onChange={(e) => update(node.id, { prompt: e.target.value })}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !locked) {
-              e.preventDefault();
-              run(node.id);
+        <div className="flex min-w-0 flex-1 flex-col">
+          {d.skill && (
+            <button className="cv-skill" title={d.skill.prompt} onClick={() => update(node.id, { skill: undefined })}>
+              <Sparkles size={12} />
+              {d.skill.name}
+              <X size={12} />
+            </button>
+          )}
+          <textarea
+            rows={expanded ? 5 : 2}
+            value={d.prompt ?? ""}
+            onChange={(e) => update(node.id, { prompt: e.target.value })}
+            onKeyDown={(e) => {
+              if (
+                !e.nativeEvent.isComposing &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                (e.key === "/" || e.key === "@") &&
+                (!e.currentTarget.selectionStart || /\s/.test(e.currentTarget.value[e.currentTarget.selectionStart - 1] ?? ""))
+              ) {
+                e.preventDefault();
+                if (e.key === "/") setQuick(true);
+                else onToggleSelectMode(node.id);
+                return;
+              }
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !locked) {
+                e.preventDefault();
+                run(node.id);
+              }
+            }}
+            placeholder={
+              isVid
+                ? "描述画面里的运动与运镜，例如：缓慢推镜，杯口升腾微热气，窗外光斑微动…"
+                : "描述你想生成的画面，例如：清晨侧逆光，原木桌面自然投影，顶部留白方便排版…"
             }
-          }}
-          placeholder={
-            isVid
-              ? "描述画面里的运动与运镜，例如：缓慢推镜，杯口升腾微热气，窗外光斑微动…"
-              : "描述你想生成的画面，例如：清晨侧逆光，原木桌面自然投影，顶部留白方便排版…"
-          }
-          className="thin-scroll max-h-40 min-w-0 flex-1 resize-none bg-transparent pt-0.5 text-xs leading-relaxed text-fg outline-none placeholder:text-fg-3"
-        />
-
+            className="thin-scroll max-h-40 min-w-0 flex-1 resize-none bg-transparent pt-0.5 text-xs leading-relaxed text-fg outline-none placeholder:text-fg-3"
+          />
+        </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          <QuickSkills canvas templates={templates} open={quick} setOpen={setQuick}
-            insert={v=>update(node.id,{prompt:[d.prompt,v].filter(Boolean).join("，")})}
-            choose={s=>{
-              if((s.tool==="video")!==isVid){toast.error(isVid?"请选择视频技能":"请选择图片技能");return;}
-              update(node.id,{prompt:renderPrompt(s,undefined,d.prompt),ratio:s.ratio,
-                ...(toolModels.some(m=>m.providerId+"::"+m.id===s.model)?{modelKey:s.model}:{}),
-                ...(isVid?{duration:s.duration}:{})});
-            }}/>
+          <QuickSkills
+            canvas
+            templates={templates}
+            open={quick}
+            setOpen={setQuick}
+            insert={(v) => update(node.id, { prompt: [d.prompt, v].filter(Boolean).join("，") })}
+            choose={(s) => {
+              if ((s.tool === "video") !== isVid) {
+                toast.error(isVid ? "请选择视频技能" : "请选择图片技能");
+                return;
+              }
+              update(node.id, {
+                skill: { name: s.name, prompt: renderPrompt(s) },
+                ratio: s.ratio,
+                ...(toolModels.some((m) => m.providerId + "::" + m.id === s.model) ? { modelKey: s.model } : {}),
+                ...(isVid ? { duration: s.duration } : {}),
+              });
+            }}
+          />
           <button
             type="button"
             onClick={() => onToggleSelectMode(node.id)}
-            title="画布参考 / 标记（开启皇家蓝防误扣费锁）"
+            title="从画布选择参考图 (@)"
             aria-label="画布参考 / 标记"
             className={`grid size-7 place-items-center rounded-lg transition-colors ${
               locked ? "bg-[#2563eb]/25 text-[#60a5fa]" : "text-fg-3 hover:bg-hover hover:text-fg"
@@ -651,18 +741,15 @@ export function CanvasContextDock({
               >
                 <Sparkles className="size-3 shrink-0 text-accent" strokeWidth={2} />
                 <span className="max-w-[136px] truncate">
-                  {toolModels.find((m) => info.model && m.providerId === info.model.providerId && m.id === info.model.id)?.name ?? info.model?.id ?? "选择模型"}
+                  {toolModels.find((m) => info.model && m.providerId === info.model.providerId && m.id === info.model.id)?.name ??
+                    info.model?.id ??
+                    "选择模型"}
                 </span>
                 <ChevronDown className="size-3 shrink-0 opacity-60" />
               </button>
             </Popover.Trigger>
             <Popover.Portal>
-              <Popover.Content
-                side="top"
-                align="start"
-                sideOffset={10}
-                className="glass fade-in z-50 w-72 rounded-2xl p-2 text-xs text-fg"
-              >
+              <Popover.Content side="top" align="start" sideOffset={10} className="glass fade-in z-50 w-72 rounded-2xl p-2 text-xs text-fg">
                 <div className="mb-1.5 flex items-center justify-between px-2 pt-0.5">
                   <span className="font-semibold">选择模型</span>
                   <span className="text-[10.5px] text-fg-3">选中即关</span>
@@ -723,12 +810,7 @@ export function CanvasContextDock({
               </button>
             </Popover.Trigger>
             <Popover.Portal>
-              <Popover.Content
-                side="top"
-                align="start"
-                sideOffset={10}
-                className="glass fade-in z-50 w-80 rounded-2xl p-3 text-xs text-fg"
-              >
+              <Popover.Content side="top" align="start" sideOffset={10} className="glass fade-in z-50 w-80 rounded-2xl p-3 text-xs text-fg">
                 <div className="mb-2.5 flex items-center justify-between">
                   <span className="font-semibold">{isVid ? "视频运镜预设" : "选择风格模板"}</span>
                   {activeTpl && (
@@ -838,12 +920,7 @@ export function CanvasContextDock({
               </button>
             </Popover.Trigger>
             <Popover.Portal>
-              <Popover.Content
-                side="top"
-                align="start"
-                sideOffset={10}
-                className="glass fade-in z-50 w-76 rounded-2xl p-3.5 text-xs text-fg"
-              >
+              <Popover.Content side="top" align="start" sideOffset={10} className="glass fade-in z-50 w-76 rounded-2xl p-3.5 text-xs text-fg">
                 <div className="mb-3 flex items-center justify-between">
                   <span className="font-semibold">尺寸与生成参数</span>
                   <button
@@ -963,17 +1040,23 @@ export function CanvasContextDock({
           >
             {info.upstream > 0 && <span className="text-[10.5px] font-normal text-fg-3">含上游 ·</span>}
             <Sparkles className="size-3 text-accent" strokeWidth={2} />
-            <span>{info.total}</span>
+            <span>{info.total} 点</span>
           </span>
           <button
             type="button"
             disabled={locked || busy || info.problems.length > 0}
             onClick={() => run(node.id)}
             aria-label={locked ? "选参考中已锁定" : "运行此节点"}
-            title={locked ? "画布参考状态锁开启中，按 ESC 退出" : info.problems[0] ?? `消耗 ${info.total} 点运行此节点 (Ctrl/⌘ + Enter)`}
+            title={locked ? "画布参考状态锁开启中，按 ESC 退出" : (info.problems[0] ?? `消耗 ${info.total} 点运行此节点 (Ctrl/⌘ + Enter)`)}
             className="grid size-8.5 shrink-0 place-items-center rounded-full bg-cta-bg text-cta-fg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
           >
-            {locked ? <Lock className="size-3.5" /> : busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" strokeWidth={2.2} />}
+            {locked ? (
+              <Lock className="size-3.5" />
+            ) : busy ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <ArrowUp className="size-4" strokeWidth={2.2} />
+            )}
           </button>
         </div>
       </div>

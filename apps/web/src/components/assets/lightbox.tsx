@@ -19,7 +19,7 @@ export const TOOL_LABEL: Record<string, string> = {
   video: "商品视频",
 };
 
-export const assetTitle = (a: AssetView) => a.templateName ?? TOOL_LABEL[a.tool] ?? a.tool;
+export const assetTitle = (a: AssetView) => a.type==="audio"?"原声音频":a.tool==="video"&&a.provider==="local"?a.model:a.templateName ?? TOOL_LABEL[a.tool] ?? a.tool;
 
 export function Lightbox({
   review,
@@ -49,8 +49,8 @@ export function Lightbox({
   position: string;
   onClose: () => void;
   onMove?: (d: number, full: boolean) => void;
-  onToggleStar: () => void;
-  onExport: () => void;
+  onToggleStar?: () => void;
+  onExport?: () => void;
 }) {
   const { data, save } = useLibrary();
   const [compare, setCompare] = useState<AssetView>();
@@ -58,7 +58,7 @@ export function Lightbox({
   const thread = useReview(asset, review);
   const previous = versions.find((a) => a.id === asset.sourceResultId);
   const index = versions.filter((a) => !!a.sourceResultId === !!asset.sourceResultId).findIndex((a) => a.id === asset.id);
-  const version = asset.sourceResultId
+  const version = asset.type !== "image" ? assetTitle(asset) : asset.sourceResultId
     ? index >= 0
       ? "精修 v" + (index + 1)
       : "当前精修版"
@@ -77,7 +77,7 @@ export function Lightbox({
         document.querySelectorAll('[role="dialog"]').length === 1 &&
         !/INPUT|TEXTAREA/.test((e.target as HTMLElement).tagName)
       )
-        onToggleStar();
+        onToggleStar?.();
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
@@ -86,6 +86,7 @@ export function Lightbox({
     <Viewer
       title={asset.sku ?? assetTitle(asset)}
       image={asset.posterUrl ?? asset.url}
+      audio={asset.type==="audio"?asset.url:undefined}
       video={asset.type === "video" ? asset.url : undefined}
       close={onClose}
       move={onMove}
@@ -104,15 +105,15 @@ export function Lightbox({
               {asset.sku || "自由创作"} · {asset.userName} · {position}
             </p>
           </div>
-          <button className="lib-icon" onClick={onToggleStar} title={asset.picked ? "取消精选（C）" : "加入精选（C）"}>
+          {onToggleStar && <button className="lib-icon" onClick={onToggleStar} title={asset.picked ? "取消精选（C）" : "加入精选（C）"}>
             <Star className={asset.picked ? "fill-amber-300 text-amber-300" : ""} />
-          </button>
+          </button>}
         </header>
         {onSelect && versions.length > 1 && (
           <section className="space-y-2 border-t border-line pt-4">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-medium">
-                同组 {versions.length} {asset.type === "video" ? "条" : "张"}
+                同组 {versions.length} {asset.type !== "image" ? "条" : "张"}
               </h3>
               {asset.type === "image" && (
                 <button className="lib-tab" onClick={() => setCompare(versions.find((v) => v.id !== asset.id))}>
@@ -129,7 +130,7 @@ export function Lightbox({
                   className="relative size-14 shrink-0 overflow-hidden rounded-lg opacity-70 hover:opacity-100 aria-pressed:opacity-100 aria-pressed:ring-2 aria-pressed:ring-fg"
                   onClick={() => onSelect(a.id)}
                 >
-                  {a.type === "video" && !a.posterUrl ? (
+                  {a.type==="audio"? "♫" : a.type === "video" && !a.posterUrl ? (
                     <Video className="mx-auto size-4" />
                   ) : (
                     <img alt="" className="size-full object-cover" src={a.posterUrl ?? a.url} />
@@ -140,7 +141,17 @@ export function Lightbox({
             </div>
           </section>
         )}
-        {!onSelect && versions.length > 0 && (
+        {!onSelect && asset.type !== "image" && versions.some(a => a.id !== asset.sourceResultId) && (
+          <section className="space-y-2 border-t border-line pt-4">
+            <h3 className="text-xs font-medium">相关版本</h3>
+            <div className="lib-actions">
+              {versions.filter(a => a.id !== asset.sourceResultId).map(a => (
+                <Link className="lib-btn" key={a.id} href={"/assets?result=" + a.id}>{assetTitle(a)} · {formatDuration(a.durationMs)}</Link>
+              ))}
+            </div>
+          </section>
+        )}
+        {!onSelect && asset.type==="image" && versions.length > 0 && (
           <section className="space-y-2 border-t border-line pt-4">
             <h3 className="text-xs font-medium">版本对比</h3>
             <div className="lib-actions">
@@ -185,10 +196,10 @@ export function Lightbox({
           <>
             <div className="space-y-3">
               <p className="lib-muted">
-                {asset.templateName || assetTitle(asset)} · {asset.width} × {asset.height} ·{" "}
+                {asset.templateName || assetTitle(asset)} · {asset.type==="audio"?formatDuration(asset.durationMs):asset.width+" × "+asset.height} ·{" "}
                 {new Date(asset.createdAt).toLocaleDateString("zh-CN")}
               </p>
-              <details className="text-xs">
+              {!(asset.tool === "video" && asset.provider === "local") && <details className="text-xs">
                 <summary className="cursor-pointer">提示词与参数</summary>
                 <div className="mt-2 space-y-2 rounded-xl bg-pill p-3 leading-5 text-fg-2">
                   <p>{asset.userPrompt || asset.templateName || "未填写提示词"}</p>
@@ -196,8 +207,9 @@ export function Lightbox({
                     {asset.model} · {asset.aspectRatio} {asset.type === "video" && formatDuration(asset.durationMs)}
                   </p>
                 </div>
-              </details>
-              <SaveActions asset={asset} />
+              </details>}
+              {!(asset.tool === "video" && asset.provider === "local") && <SaveActions asset={asset} />}
+              {asset.type!=="image" && asset.sourceResultId && <Link className="lib-btn" href={"/assets?result="+asset.sourceResultId}>查看原片</Link>}
               {actions}
             </div>
             <div className="space-y-3 border-t border-line pt-4">
@@ -226,7 +238,7 @@ export function Lightbox({
               </div>
             </div>
             <div className="mt-auto space-y-2 border-t border-line pt-4">
-              {asset.type === "image" && (
+              {asset.type === "image" && onExport && (
                 <button onClick={onExport} className="lib-btn primary w-full">
                   <Download />
                   套排版 & 导出平台尺寸
@@ -235,7 +247,7 @@ export function Lightbox({
               <div className="flex gap-2">
                 <a className="lib-btn flex-1" href={asset.url} download={(asset.sku || "作品") + "." + ext}>
                   <Download />
-                  {asset.type === "image" ? "原图" : "下载视频"}
+                  {asset.type === "image" ? "原图" : asset.type==="audio"?"下载音频":"下载视频"}
                 </a>
                 {asset.type === "image" && (
                   <>
@@ -267,7 +279,7 @@ export function Lightbox({
                     )}
                   </>
                 )}
-                {onVideo && (
+                {onVideo && asset.type!=="audio" && (
                   <button className="lib-btn flex-1" onClick={onVideo}>
                     <Video />
                     {asset.type === "video" ? "带回创作框" : "设为视频首帧"}

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Info, Workflow, ArrowUpRight, Copy, Layers } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
+import { Check, ChevronDown, Workflow, ArrowUpRight, Copy, Layers } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/client";
@@ -28,6 +29,11 @@ type Node = {
   type: string;
   data: { prompt?: string; text?: string; ratio?: string; count?: number; duration?: number; modelKey?: string; templateId?: string };
 };
+export function workflowCover(flow: WorkflowView, catalog: Catalog) {
+  const templateId = (flow.graph.nodes as Node[]).find((node) => node.type === "template")?.data.templateId;
+  return catalog.templates.find((t) => t.id === templateId)?.coverUrl ?? undefined;
+}
+
 export function FlowDialog({ flow, close, catalog }: { flow: WorkflowView; close: () => void; catalog: Catalog }) {
   const router = useRouter();
   const [idx, set] = useState(0);
@@ -140,34 +146,39 @@ export function FlowDialog({ flow, close, catalog }: { flow: WorkflowView; close
 }
 
 export function CaseWall({
+  ranking,
+  rerank,
   catalog,
   workflows,
   productId,
   apply,
   onTask,
 }: {
+  ranking?: Map<string, number>;
+  rerank: () => void;
   catalog: Catalog;
   workflows: WorkflowView[];
   productId?: string;
   apply: (s: Selection) => void;
   onTask: () => void;
 }) {
-  const { data } = useLibrary();
-  const [order, setOrder] = useState("推荐");
-  const [ranking, setRanking] = useState<Map<string, number>>();
-  useEffect(() => {
-    // 浏览或收藏会更新统计，保持本轮浏览的位置，重新进入推荐时再排序。
-    if (order === "推荐" && !ranking && data?.cases.length) {
-      setRanking(new Map(recommended(data.cases).map((c, i) => [c.result, i])));
-    }
-  }, [data, order, ranking]);
-  const [filter, setFilter] = useState("全部");
-  const [query, setQuery] = useState("");
+  const { data, caseReturn } = useLibrary();
+  const [params] = useState(() => new URLSearchParams(typeof window === "undefined" ? "" : location.search));
+  const [back] = useState(() => caseReturn.current?.id === params.get("case") ? caseReturn.current : null);
+  const [order, setOrder] = useState(back?.order ?? "推荐");
+  const [filter, setFilter] = useState(back?.filter ?? "全部");
+  const [query, setQuery] = useState(back?.query ?? "");
   const [open, setOpen] = useState<string>();
+  const [motion, setMotion] = useState<"case" | "switch">("case");
+  const [origin, setOrigin] = useState<string>();
   const [flow, setFlow] = useState<WorkflowView>();
-  const [info, setInfo] = useState(false);
   const [cols, setCols] = useState(5);
-  const [params] = useState(() => (typeof window === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search)));
+  const loaded = !!data;
+  useEffect(() => {
+    if (!back || !loaded) return;
+    const frame = requestAnimationFrame(() => window.scrollTo({ top: back.scroll, behavior: "instant" }));
+    return () => cancelAnimationFrame(frame);
+  }, [back, loaded]);
   useEffect(() => {
     const resize = () => setCols(innerWidth <= 720 ? 2 : innerWidth <= 960 ? 3 : innerWidth <= 1180 ? 4 : 5);
     resize();
@@ -209,30 +220,44 @@ export function CaseWall({
   }
   const [immersive, setImmersive] = useState(false);
   const change = (n: number, full: boolean) => {
+    setMotion("switch");
     setImmersive(full);
     const pos = shown.findIndex((c) => c.result === open);
     setOpen(shown[(pos + n + shown.length) % shown.length]?.result);
   };
   return (
-    <section>
-      <div className="mb-5 flex flex-wrap items-center gap-x-1 gap-y-3">
-        <h2 className="mr-3 font-semibold">团队案例</h2>
+    <section aria-label="团队案例">
+      <div className="case-toolbar mb-5 flex flex-wrap items-center gap-x-5 gap-y-3">
+        <h2 className="font-semibold">团队案例</h2>
         {["推荐", "最新", "我的收藏"].map((t) => (
-          <button key={t} className="lib-line mx-2 !h-8 !text-xs" aria-selected={t === order} onClick={() => { setOrder(t); setRanking(undefined); }}>
+          <button key={t} className="lib-line !h-8 !text-[13px]" aria-selected={t === order}
+            title={t === "推荐" ? "按团队收藏率推荐，穿插新作、高复用案例和团队工作流。每人只计一次，不计作者本人。" : undefined}
+            onClick={() => { if (t === "推荐" && order !== t) rerank(); setOrder(t); }}>
             {t}
           </button>
         ))}
-        <button className="lib-tab !px-1" title="推荐规则" onClick={() => setInfo(true)}>
-          <Info />
-        </button>
-        <i className="mx-2 h-4 border-l border-line" />
-        {["全部", "图片", "视频", "工作流"].map((t) => (
-          <button className="lib-tab !h-8" aria-selected={filter === t} key={t} onClick={() => setFilter(t)}>
-            {t}
-          </button>
-        ))}
-        <div className="ml-auto w-56 max-sm:w-full">
-          <SearchBox placeholder="搜索案例、风格" value={query} set={setQuery} />
+        <div className="ml-auto flex items-center gap-3 max-sm:w-full">
+          <Popover.Root>
+            <Popover.Trigger aria-label={"案例类型 · " + filter}
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs text-fg-2 hover:bg-hover hover:text-fg data-[state=open]:bg-hover">
+              {filter === "全部" ? "全部类型" : filter}<ChevronDown className="size-3.5 text-fg-3" />
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content align="end" sideOffset={6} collisionPadding={12} aria-label="案例类型"
+                className="fade-in z-50 w-36 rounded-xl border border-border bg-panel p-1.5 text-xs text-fg shadow-float">
+                {["全部", "图片", "视频", "工作流"].map((t) => (
+                  <Popover.Close key={t} aria-pressed={filter === t} onClick={() => setFilter(t)}
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 hover:bg-hover aria-pressed:bg-pill">
+                    {t === "全部" ? "全部类型" : t}
+                    {filter === t && <Check className="size-3.5" />}
+                  </Popover.Close>
+                ))}
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+          <div className="min-w-0 flex-1 sm:w-48">
+            <SearchBox placeholder="搜索案例、风格" value={query} set={setQuery} />
+          </div>
         </div>
       </div>
       <div className="lib-wall">
@@ -242,8 +267,7 @@ export function CaseWall({
               const c = "asset" in item ? item : undefined;
               const a = c?.asset;
               const w = "graph" in item ? item : undefined;
-              const template = (w?.graph.nodes as Node[] | undefined)?.find((x) => x.type === "template")?.data.templateId;
-              const image = a?.posterUrl ?? a?.url ?? catalog.templates.find((t) => t.id === template)?.coverUrl ?? undefined;
+              const image = w ? workflowCover(w, catalog) : a?.posterUrl ?? a?.url;
               const id = c ? "case:" + c.result : "flow:" + w!.id;
               return (
                 <div className="group" key={id}>
@@ -252,7 +276,13 @@ export function CaseWall({
                     image={image}
                     video={a?.type === "video" ? a.url : undefined}
                     ratio={a?.width && a.height ? a.width + "/" + a.height : "4/5"}
-                    open={() => (w ? setFlow(w) : setOpen(c!.result))}
+                    open={(button) => {
+                      if (w) return setFlow(w);
+                      const rect = button.getBoundingClientRect();
+                      setOrigin(((rect.x + rect.width / 2) / innerWidth) * 100 + "% " + ((rect.y + rect.height / 2) / innerHeight) * 100 + "%");
+                      setMotion("case");
+                      setOpen(c!.result);
+                    }}
                   >
                     <div className="absolute top-3 left-3">
                       <Favorite id={id} />
@@ -285,6 +315,11 @@ export function CaseWall({
       {selected && (
         <UseDialog
           key={selected.result}
+          motion={motion}
+          origin={origin}
+          onEdit={() => {
+            caseReturn.current = { id: selected.result, scroll: window.scrollY, order, filter, query, ranking };
+          }}
           startImmersive={immersive}
           example={selected}
           catalog={catalog}
@@ -293,7 +328,10 @@ export function CaseWall({
           close={() => {
             setOpen(undefined);
             setImmersive(false);
-            if (params.has("case")) history.replaceState(null, "", "/studio");
+            if (params.has("case")) {
+              caseReturn.current = null;
+              history.replaceState(history.state, "", "/studio");
+            }
           }}
           apply={apply}
           move={shown.length > 1 ? change : undefined}
@@ -301,13 +339,6 @@ export function CaseWall({
         />
       )}
       {flow && <FlowDialog flow={flow} close={() => setFlow(undefined)} catalog={catalog} />}
-      {info && (
-        <Modal title="团队推荐" close={() => setInfo(false)} width={440}>
-          <p className="p-5 text-sm leading-7 text-fg-2">
-            成员主动分享的案例按团队收藏率推荐，同一人只算一次，不计作者本人。新案例会获得展示机会，也会穿插常用案例和已发布的团队工作流。个人收藏与交付精选互不影响。
-          </p>
-        </Modal>
-      )}
     </section>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import {ProductReferences} from "./references";
 import { Archive, ArrowUpRight, Layers, Play, RefreshCw, RotateCcw, Sparkles, Star, Upload, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -342,6 +343,7 @@ function EditorBody({
         </div>
       </form>
 
+      {!p.archived&&<ProductReferences key={p.id} product={p}/>}
       {/* 4. 该商品已生成成片（打通商品库 ↔ 资产中心双向闭环） */}
       <section className="space-y-2.5 border-t border-line pt-4">
         <div className="flex items-center justify-between text-xs">

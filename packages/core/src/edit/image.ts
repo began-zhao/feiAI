@@ -10,7 +10,7 @@
  */
 import type { TaskEdit } from "@feiai/db";
 import type { EditRequest, GeneratedFile, ReferenceImage } from "../providers/types";
-import { MAX_UPSCALE_SIDE, expandIsEmpty, expandedSize, type Expand } from "./ops";
+import { centerCrop, MAX_UPSCALE_SIDE, expandIsEmpty, expandedSize, type Expand } from "./ops";
 
 type Sharp = typeof import("sharp");
 const loadSharp = async (): Promise<Sharp> => (await import("sharp")).default;
@@ -196,9 +196,19 @@ export async function prepareEdit(edit: TaskEdit, source: Buffer, mask?: Buffer)
     };
   }
 
+  const ratio = edit.studio?.tool === "light" ? edit.studio.ratio : null;
   return {
     edit: { op: edit.op, image, width: send.width, height: send.height },
-    finish: async (files) => files,
+    finish: async (files) => {
+      if (typeof ratio !== "string" || ratio === "原图") return files;
+      return Promise.all(files.map(async file => {
+        const image = sharp(file.data);
+        const { width, height } = await image.metadata();
+        const crop = centerCrop(width, height, ratio);
+        const data = await image.extract(crop).keepXmp().png().toBuffer();
+        return { ...file, data, mime: "image/png" as const, width: crop.width, height: crop.height };
+      }));
+    },
   };
 }
 

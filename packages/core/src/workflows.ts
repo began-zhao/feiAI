@@ -6,10 +6,11 @@ import { and, canvases, desc, eq, getDb, inArray, sql, uploads, users, workflows
 import { createCanvas } from "./canvases";
 import type { GraphEdge, GraphNode, ImageRef } from "./canvas/graph";
 import { CanvasRunError, graphLookups } from "./canvas/run";
-import { checkForm, instantiate, planWorkflow, stripRuns, SAMPLE_PRODUCT, type WorkflowForm } from "./canvas/workflow";
+import { checkForm, instantiate, planWorkflow, workflowScope, stripRuns, SAMPLE_PRODUCT, type WorkflowForm } from "./canvas/workflow";
 import { AppError, resolveReferences } from "./tasks";
 
 export interface PublishWorkflowArgs {
+  groupId?: string;
   name: string;
   description: string;
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
@@ -25,9 +26,10 @@ export async function publishWorkflow(userId: string, canvasId: string, args: Pu
     .where(and(eq(canvases.id, canvasId), eq(canvases.userId, userId)));
   if (!canvas) throw new AppError("not_found", "画布不存在");
 
-  const nodes = stripRuns(args.graph.nodes);
+  const scoped = workflowScope(args.graph, args.groupId);
+  const nodes = stripRuns(scoped.nodes);
   const ids = new Set(nodes.map((n) => n.id));
-  const edges = args.graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
+  const edges = scoped.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
   const form: WorkflowForm = {
     outputs: args.form.outputs.map((o) => ({ node: o.node, label: o.label.trim() })),
     fields: args.form.fields.map((f) => ({ node: f.node, key: f.key, label: f.label.trim() })),
@@ -49,23 +51,19 @@ export async function publishWorkflow(userId: string, canvasId: string, args: Pu
 
   const graph: CanvasGraph = { nodes, edges };
   const values = { name: args.name.trim(), description: args.description.trim(), graph, form };
-  const [existing] = await db.select({ id: workflows.id, userId: workflows.userId }).from(workflows).where(eq(workflows.canvasId, canvasId));
-  if (existing) {
-    const [row] = await db
-      .update(workflows)
-      .set({ ...values, version: sql`${workflows.version} + 1`, updatedAt: new Date() })
-      .where(eq(workflows.id, existing.id))
-      .returning();
-    return row!;
-  }
   const [row] = await db
     .insert(workflows)
-    .values({ ...values, userId, canvasId })
+    .values({ ...values, userId, canvasId, scope: args.groupId ?? "" })
+    .onConflictDoUpdate({
+      target: [workflows.canvasId, workflows.scope],
+      set: { ...values, version: sql`${workflows.version} + 1`, updatedAt: new Date() },
+    })
     .returning();
   return row!;
 }
 
 export interface WorkflowSummary {
+  scope: "canvas" | "group";
   id: string;
   name: string;
   description: string;
@@ -94,6 +92,7 @@ function toSummary(w: Workflow, author: string, viewerId: string): WorkflowSumma
   const mine = w.userId === viewerId;
   return {
     id: w.id,
+    scope: w.scope ? "group" : "canvas",
     name: w.name,
     description: w.description,
     version: w.version,
@@ -113,11 +112,15 @@ export async function getWorkflow(id: string): Promise<Workflow> {
 }
 
 /** 画布对应的工作流（画布页面用来显示「更新工作流」）。 */
+export async function workflowsForCanvas(userId: string, canvasId: string) {
+  return getDb().select().from(workflows).where(and(eq(workflows.canvasId, canvasId), eq(workflows.userId, userId)));
+}
+
 export async function workflowForCanvas(userId: string, canvasId: string): Promise<Workflow | null> {
   const [row] = await getDb()
     .select()
     .from(workflows)
-    .where(and(eq(workflows.canvasId, canvasId), eq(workflows.userId, userId)));
+    .where(and(eq(workflows.canvasId, canvasId), eq(workflows.userId, userId), eq(workflows.scope, "")));
   return row ?? null;
 }
 

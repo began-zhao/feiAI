@@ -16,7 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/client";
 import type { BatchSummaryView } from "@/lib/types";
@@ -191,7 +191,7 @@ function HistorySection({
                       running ? "text-accent-text" : b.failed > 0 ? "text-danger" : "text-success-text"
                     }`}
                   >
-                    {running ? `${b.succeeded}/${b.cells}` : `${b.succeeded}格`}
+                    {b.succeeded}/{b.cells}{b.failed > 0 && ` · ${b.failed} 失败`}
                   </span>
                 </Link>
               );
@@ -213,7 +213,14 @@ export function Rail({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
+  const params = useSearchParams();
+  const editing = pathname === "/edit" && !!params.get("src");
+  const [preferred, setCollapsed] = useState(false);
+  const [expandedInEditor, setExpandedInEditor] = useState(false);
+  const collapsed = editing ? !expandedInEditor : preferred;
+  useEffect(() => {
+    if (!editing) setExpandedInEditor(false);
+  }, [editing]);
   const [canvases, setCanvases] = useState<RecentCanvas[]>([]);
   const [batches, setBatches] = useState<BatchSummaryView[]>([]);
   const [creatingCanvas, setCreatingCanvas] = useState(false);
@@ -256,6 +263,7 @@ export function Rail({
   }
 
   function toggleCollapse() {
+    if (editing) return setExpandedInEditor((open) => !open);
     setCollapsed((prev) => {
       const next = !prev;
       try {

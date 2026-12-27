@@ -88,6 +88,7 @@ docker compose logs migrate    # 没设 ADMIN_PASSWORD 时，这里有自动生�
 | `CUTOUT_MODEL` | 自动抠图模型：`u2net`、`u2netp`、`birefnet-lite`、`off` |
 | `HF_ENDPOINT` | 抠图模型的下载镜像，国内服务器可以用 `https://hf-mirror.com` |
 | `WORKER_CONCURRENCY` | 每个 Worker 同时执行的任务数，默认 4 |
+| `VISION_CHAT_URL`、`VISION_API_KEY`、`VISION_MODEL`、`VISION_PRICE` | 可选，仅 Web 使用。接入前核对[采样图外发、报价和素材迁移说明](creative-tools.md) |
 | `MOCK_PROVIDER` | Mock 演示模型：`auto`（还没有真实模型时显示）、`on`、`off` |
 | `TZ` | 时区，默认 `Asia/Shanghai` |
 
@@ -149,6 +150,12 @@ docker compose logs migrate          # 确认迁移成功
 升级前看一眼对应版本的发布说明，`docker-compose.yml` 有变化时一起更新（重新下载 `deploy/` 下的文件，`.env` 不用动）。
 
 迁移只能向前执行。要退回旧版本：把 `FEIAI_VERSION` 改回去，再用升级前的备份恢复（见下一节）。
+
+### 画布分组工作流升级
+
+迁移 `0011_canvas_scopes` 将工作流唯一索引改为画布 ID 与发布范围的组合。原工作流保留原 ID 和版本，空范围表示整张画布。旧画布的同名节点组在首次编辑保存时获得分组 ID，重命名不会改变发布范围。已提交批次继续读取原有快照。
+
+先备份数据库和文件，暂停旧版的画布写入，执行迁移，再切换 Web 和 Worker。用同一画布分别发布两个分组，更新其中一个，检查另一个版本与旧批次保持不变。回退时停写并恢复升级前的备份，避免旧应用把多份工作流当作同一份覆盖。备份之后创建的分组和任务需在回退前单独留存。
 
 ## 备份与恢复
 

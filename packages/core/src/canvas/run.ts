@@ -5,7 +5,7 @@
  * 上游还没出图的生成节点，下游任务先是 blocked，worker 完成上游后自动接上（见 releaseBlocked），
  * 所以关掉页面也会跑完整条链路。工作流批次（每个商品一张图）也用这里的 compileJobs。
  */
-import { and, canvases, desc, eq, getDb, inArray, tasks, type TaskRefSlot } from "@feiai/db";
+import { and, productReferences, canvases, desc, eq, getDb, inArray, tasks, type TaskRefSlot } from "@feiai/db";
 import { randomUUID } from "node:crypto";
 import { buildEditSpec } from "../task-spec";
 import {
@@ -81,7 +81,18 @@ export async function graphLookups(graphs: { nodes: GraphNode[] }[], known: Task
     if (providerId && modelId) need.set(n.data.modelKey, { providerId, modelId });
   }
   const { products, templates, models } = await loadLookup(productIds, templateIds, [...need.values()]);
+  const references: NonNullable<Lookups["references"]> = new Map();
+  if (productIds.length && all.some(n => n.type === "image")) {
+    const rows = await getDb().select().from(productReferences)
+      .where(inArray(productReferences.productId,productIds)).orderBy(productReferences.createdAt,productReferences.id);
+    for (const r of rows) {
+      const list = references.get(r.productId) ?? [];
+      list.push({id:r.id,angle:r.angle,key:r.storageKey});
+      references.set(r.productId,list);
+    }
+  }
   return {
+    references,
     products: new Map([...products].map(([id, p]) => [id, canvasProduct(p)])),
     templates,
     models,
@@ -140,6 +151,10 @@ export async function compileJobs(userId: string, jobs: CompileJob[], opts: { tr
       const linked = inp.refs.map((r): TaskRefSlot => {
         if ("node" in r) return { task: ids.get(r.node)! };
         if ("task" in r) return { task: r.task };
+        if ("reference" in r) {
+          if (!r.key) throw new CanvasRunError("商品参考图已失效，请重新选择",nodeId);
+          return {key:r.key,referenceId:r.id};
+        }
         return r.kind === "result" ? { key: keys.get(r.id)!, resultId: r.id } : { key: keys.get(r.id)!, uploadId: r.id };
       });
       if (node?.type === "edit") return editSpec(node.data, nodeId, inp, linked);
@@ -225,6 +240,7 @@ export async function runCanvas(
   graph: { nodes: GraphNode[]; edges: GraphEdge[] },
   mode: RunMode,
   nodeIds: string[] = [],
+  expected?: { ids: string[]; cost: number },
 ): Promise<CanvasRun> {
   await assertOwnCanvas(userId, canvasId);
   const { nodes, edges } = graph;
@@ -243,6 +259,8 @@ export async function runCanvas(
     throw new AppError("invalid", mode === "changed" ? "所有生成节点都是最新的" : "没有可以运行的生成节点");
   }
   const [{ specs, ids }] = (await compileJobs(userId, [{ nodes, edges, lk, plan }])) as [CompiledJob];
+  if (expected && (JSON.stringify(plan) !== JSON.stringify(expected.ids) || specs.reduce((sum, spec) => sum + spec.cost, 0) !== expected.cost))
+    throw new AppError("invalid", "运行范围或费用已变化，请刷新后重新确认");
   const rows = await enqueueAndRelease(userId, specs, { canvasId });
   return { runs: plan.map((nodeId) => ({ nodeId, taskId: ids.get(nodeId)! })), skipped, tasks: rows };
 }

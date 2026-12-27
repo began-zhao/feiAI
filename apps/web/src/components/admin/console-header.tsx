@@ -1,5 +1,6 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
+import { useConsole } from "./console-state";
 
 export type ConsoleTab = "overview" | "models" | "members" | "tokens" | "docs" | "mcp";
 
@@ -29,6 +30,21 @@ export function ConsoleHeader({
   primaryAction?: ReactNode;
   row2Right?: ReactNode;
 }) {
+  const { scroll } = useConsole();
+  useLayoutEffect(() => {
+    const y = scroll.current[activeTab] ?? 0;
+    const frame = requestAnimationFrame(() => {
+      if (!location.hash) window.scrollTo(0, y);
+      const nav = document.querySelector('main nav [aria-current="page"]') as HTMLElement | null;
+      if (nav?.parentElement) nav.parentElement.scrollLeft = nav.offsetLeft - 16;
+    });
+    const remember = () => { scroll.current[activeTab] = window.scrollY; };
+    window.addEventListener("scroll", remember, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", remember);
+    };
+  }, [activeTab, scroll]);
   const adminGroup: TabDef[] = [
     { id: "overview", label: "用量概览", href: "/admin" },
     { id: "models", label: "模型渠道", href: "/admin?tab=models", count: counts?.channels },
@@ -62,19 +78,19 @@ export function ConsoleHeader({
   };
 
   return (
-    <header className="sticky top-0 z-20 space-y-3 bg-bg/92 px-6 pt-5 pb-2 backdrop-blur-md md:px-10">
+    <header className="sticky top-12 z-20 space-y-3 bg-bg/95 px-4 pt-4 pb-2 backdrop-blur-md md:px-10">
       {/* Row 1：模块主标题 + 摘要 + 上下文纯白主 CTA */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+      <div className="flex min-h-11 items-center justify-between gap-3 border-b border-line pb-3">
         <div className="flex flex-wrap items-baseline gap-2.5 min-w-0">
           <h1 className="text-sm font-semibold text-fg">{isAdmin ? "管理与 API" : "API 与 MCP"}</h1>
-          {subtitle && <span className="truncate text-xs text-fg-3 tabular-nums">{subtitle}</span>}
+          {subtitle && <span className="hidden truncate text-xs text-fg-3 tabular-nums xl:inline">{subtitle}</span>}
         </div>
         {primaryAction && <div className="flex shrink-0 items-center gap-2 text-xs">{primaryAction}</div>}
       </div>
 
       {/* Row 2：无边框纯文字 + 2px 下划线标签条 + 右侧上下文工具 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line">
-        <nav aria-label={isAdmin ? "管理与 API 导航" : "API 与 MCP 导航"} className="no-scrollbar flex items-center gap-5 overflow-x-auto whitespace-nowrap">
+      <div className="flex items-center justify-between gap-3 border-b border-line">
+        <nav aria-label={isAdmin ? "管理与 API 导航" : "API 与 MCP 导航"} className="no-scrollbar relative flex min-w-0 items-center gap-5 overflow-x-auto whitespace-nowrap">
           {isAdmin && (
             <>
               {adminGroup.map(renderTab)}

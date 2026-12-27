@@ -3,7 +3,7 @@ import { renderPrompt } from "@/lib/library";
 import type { Selection } from "../library/generator";
 
 import { TemplateSwatch } from "@/components/template-swatch";
-import { ArrowUpRight, Check, ChevronLeft, GitBranch, Layers, Search, Sparkles } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronLeft, GitBranch, Layers, Search, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -48,6 +48,11 @@ export function NewBatchForm(props: {
   maxImages: number;
 }) {
   const router = useRouter();
+  const [originCanvas,setOriginCanvas]=useState("");
+  useEffect(()=>{
+    const id=new URLSearchParams(location.search).get("canvas");
+    if(id&&/^[\da-f-]{36}$/i.test(id))setOriginCanvas(id);
+  },[]);
   const preset = props.workflows.find((w) => w.id === props.initialWorkflowId);
   const [mode, setMode] = useState<Mode>(preset ? "workflow" : "matrix");
   const [name, setName] = useState(() => (preset ? `${preset.name} ${defaultName().slice(3)}` : defaultName()));
@@ -65,7 +70,13 @@ export function NewBatchForm(props: {
     }
   }, [props.products]);
   const [templateIds, setTemplateIds] = useState<Set<string>>(
-    () => new Set(props.templates.filter((t) => t.tool === "white_bg" && !t.archived).map((t) => t.id)),
+    () =>
+      new Set(
+        props.templates
+          .filter((t) => t.tool === "white_bg" && !t.archived)
+          .slice(0, 1)
+          .map((t) => t.id),
+      ),
   );
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string>("all");
@@ -77,19 +88,23 @@ export function NewBatchForm(props: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(()=>{
-    if(new URLSearchParams(location.search).get("use")!=="skill")return;
-    const raw=sessionStorage.getItem("fei:batch");
-    if(!raw)return;
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get("use") !== "skill") return;
+    const raw = sessionStorage.getItem("fei:batch");
+    if (!raw) return;
     sessionStorage.removeItem("fei:batch");
-    const {skill,productId,extra}=JSON.parse(raw) as Selection;
-    if(skill.tool!=="white_bg"&&skill.tool!=="scene")return;
-    setName(skill.name.slice(0,60));setTool(skill.tool);setRatio(skill.ratio);setCount(1);
-    if(productId)setProductIds(new Set([productId]));
-    const template=props.templates.find(t=>t.id===skill.templateId&&t.tool===skill.tool&&!t.archived);
-    setTemplateIds(new Set(template?[template.id]:[]));
-    setUserPrompt(renderPrompt(skill,undefined,extra));setModelKey(skill.model);
-  },[]);
+    const { skill, productId, extra } = JSON.parse(raw) as Selection;
+    if (skill.tool !== "white_bg" && skill.tool !== "scene") return;
+    setName(skill.name.slice(0, 60));
+    setTool(skill.tool);
+    setRatio(skill.ratio);
+    setCount(1);
+    if (productId) setProductIds(new Set([productId]));
+    const template = props.templates.find((t) => t.id === skill.templateId && t.tool === skill.tool && !t.archived);
+    setTemplateIds(new Set(template ? [template.id] : []));
+    setUserPrompt(renderPrompt(skill, undefined, extra));
+    setModelKey(skill.model);
+  }, []);
   const toolTemplates = props.templates.filter((t) => t.tool === tool && !t.archived);
   const toolModels = props.models.filter((m) => m.tools.includes(tool));
   const model = toolModels.find((m) => `${m.providerId}::${m.id}` === modelKey) ?? toolModels[0];
@@ -104,7 +119,7 @@ export function NewBatchForm(props: {
   const visible = useMemo(
     () =>
       props.products.filter((p) => {
-        if (onlySelected && !productIds.has(p.id)) return false;
+        if (onlySelected) return productIds.has(p.id);
         if (category !== "all" && p.category !== category) return false;
         if (q && !`${p.sku} ${p.name} ${p.category ?? ""}`.toLowerCase().includes(q)) return false;
         return true;
@@ -118,14 +133,28 @@ export function NewBatchForm(props: {
   const perProduct = wf.plan.images + wf.plan.videos;
   const images = mode === "workflow" ? productIds.size * perProduct : productIds.size * templateIds.size * count;
   const unit = mode === "workflow" && wf.plan.videos > 0 ? "个" : "张";
+  const output =
+    mode === "workflow"
+      ? [wf.plan.images && `${wf.plan.images * productIds.size} 张图片`, wf.plan.videos && `${wf.plan.videos * productIds.size} 条视频`]
+          .filter(Boolean)
+          .join(" + ") || "—"
+      : `${images} 张图片`;
   const cost = mode === "workflow" ? productIds.size * wf.plan.cost : images * (model?.creditsPerImage ?? 0);
   const tooMany = images > props.maxImages;
   const tooExpensive = cost > props.balance;
   const missingImages = props.products.filter((p) => productIds.has(p.id) && !p.imageUrl).length;
 
   function selectTool(next: Tool) {
+    if (next === tool) return;
     setTool(next);
-    setTemplateIds(new Set(props.templates.filter((t) => t.tool === next && !t.archived).map((t) => t.id)));
+    setTemplateIds(
+      new Set(
+        props.templates
+          .filter((t) => t.tool === next && !t.archived)
+          .slice(0, 1)
+          .map((t) => t.id),
+      ),
+    );
   }
 
   function toggleAllVisible() {
@@ -160,7 +189,7 @@ export function NewBatchForm(props: {
       setBusy(false);
       return setError(res.error);
     }
-    router.push(`/batch/${res.data.id}`);
+    router.push(`/batch/${res.data.id}`+(originCanvas&&mode==="workflow"?"?canvas="+originCanvas:""));
     router.refresh();
   }
 
@@ -173,11 +202,11 @@ export function NewBatchForm(props: {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
           <div className="flex items-center gap-2.5">
             <Link
-              href="/batch"
+              href={originCanvas?"/canvas/"+originCanvas:"/batch"}
               className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg"
             >
               <ChevronLeft className="size-3.5" strokeWidth={2} />
-              批量生产
+              {originCanvas?"返回画布":"批量生产"}
             </Link>
             <span className="h-3.5 w-px bg-line" />
             <h1 className="text-sm font-semibold text-fg">新建批量任务</h1>
@@ -186,6 +215,7 @@ export function NewBatchForm(props: {
             <button
               type="button"
               disabled={productIds.size === 0 && !onlySelected}
+              aria-pressed={onlySelected}
               onClick={() => setOnlySelected((v) => !v)}
               className={`h-7 rounded-full px-2.5 font-medium tabular-nums transition-colors disabled:opacity-45 ${
                 onlySelected ? "bg-cta-bg text-cta-fg" : "bg-pill text-fg-2 hover:bg-hover hover:text-fg"
@@ -210,19 +240,25 @@ export function NewBatchForm(props: {
 
         {/* 搜索 + 类目快捷胶囊 + 全选 */}
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <label className="relative block w-56 max-sm:w-full">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-fg-3" strokeWidth={1.75} />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索 SKU、名称…"
-              aria-label="搜索商品"
-              className="surface-input h-8 w-full rounded-full border border-border-strong bg-pill pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3"
-            />
-          </label>
-
-          {categories.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1">
+          {!onlySelected && (
+            <label className="relative block w-60 max-w-[65%]">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-fg-3" strokeWidth={1.75} />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索 SKU、名称…"
+                aria-label="搜索商品"
+                className="surface-input h-8 w-full rounded-full border border-border-strong bg-pill pr-3 pl-8 text-xs text-fg outline-none placeholder:text-fg-3"
+              />
+            </label>
+          )}
+          {onlySelected && (
+            <button onClick={() => setOnlySelected(false)} className="text-xs text-fg-2 hover:text-fg">
+              返回全部商品
+            </button>
+          )}
+          {!onlySelected && categories.length > 0 && (
+            <div className="order-last flex w-full flex-wrap items-center gap-1">
               <button
                 type="button"
                 onClick={() => setCategory("all")}
@@ -247,14 +283,16 @@ export function NewBatchForm(props: {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={toggleAllVisible}
-            disabled={visible.length === 0}
-            className="ml-auto h-8 rounded-full border border-border-strong px-3.5 text-xs font-medium text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-45"
-          >
-            {allVisibleSelected ? "取消全选" : q || category !== "all" ? "全选当前" : "全选商品"}
-          </button>
+          {!onlySelected && (
+            <button
+              type="button"
+              onClick={toggleAllVisible}
+              disabled={visible.length === 0}
+              className="ml-auto h-8 rounded-full border border-border-strong px-3.5 text-xs font-medium text-fg-2 transition-colors hover:bg-hover hover:text-fg disabled:opacity-45"
+            >
+              {allVisibleSelected ? "取消全选" : q || category !== "all" ? "全选当前" : "全选商品"}
+            </button>
+          )}
         </div>
 
         {props.products.length === 0 ? (
@@ -268,7 +306,7 @@ export function NewBatchForm(props: {
             </span>
           </div>
         ) : (
-          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(126px,100%),1fr))] gap-x-3 gap-y-5">
             {visible.map((p) => {
               const on = productIds.has(p.id);
               return (
@@ -276,18 +314,24 @@ export function NewBatchForm(props: {
                   <button
                     type="button"
                     aria-pressed={on}
-                    onClick={() => setProductIds(toggle(productIds, p.id))}
-                    className={`relative w-full rounded-2xl border bg-panel p-2 text-left transition-all duration-150 ${
-                      on ? "border-cta-bg ring-[1.5px] ring-cta-bg" : "border-border hover:border-border-strong"
-                    }`}
+                    onClick={() => {
+                      setProductIds(toggle(productIds, p.id));
+                      if (onlySelected && productIds.size === 1) setOnlySelected(false);
+                    }}
+                    className="group relative w-full text-left"
+                    title={p.name}
                   >
-                    <div className="studio-stage aspect-square w-full overflow-hidden rounded-xl">
-                      <ProductThumb product={p} className="size-full bg-transparent! p-2" />
+                    <div
+                      className={`relative aspect-square overflow-hidden rounded-2xl bg-panel ring-1 transition-shadow ${on ? "ring-2 ring-cta-bg" : "ring-line group-hover:ring-border-strong"}`}
+                    >
+                      <ProductThumb
+                        product={p}
+                        checker={false}
+                        className={p.cutoutUrl ? "studio-stage size-full [&_img]:p-3" : "size-full [&_img]:object-cover"}
+                      />
                     </div>
                     <span
-                      className={`absolute top-3.5 right-3.5 grid size-5.5 place-items-center rounded-full border transition-colors ${
-                        on ? "border-cta-bg bg-cta-bg text-cta-fg" : "border-white/55 bg-black/30 text-transparent"
-                      }`}
+                      className={`absolute top-2 right-2 grid size-5 place-items-center rounded-full border transition-all ${on ? "border-cta-bg bg-cta-bg text-cta-fg" : "border-white/60 bg-black/25 text-transparent opacity-0 group-hover:opacity-100"}`}
                     >
                       <Check className="size-3" strokeWidth={2.8} />
                     </span>
@@ -307,7 +351,7 @@ export function NewBatchForm(props: {
 
       {/* 右：V3 统一参数配置与实时算账栏 */}
       <aside className="flex shrink-0 flex-col border-line bg-panel lg:sticky lg:top-0 lg:h-[calc(100dvh_-_var(--shell-top,48px))] lg:w-[356px] lg:border-l max-lg:border-t">
-        <div className="thin-scroll flex flex-1 flex-col gap-5 overflow-y-auto p-5">
+        <div className="thin-scroll flex flex-1 flex-col gap-4 overflow-y-auto p-5">
           <div>
             <div className={labelCls}>批次名称</div>
             <input
@@ -343,9 +387,6 @@ export function NewBatchForm(props: {
                 </button>
               ))}
             </div>
-            <p className="mt-1.5 text-[11px] text-fg-3">
-              {mode === "matrix" ? "快速铺量白底图 / 场景主图；如需批量出视频请切「画布工作流」" : "按画布编排的多步图文 / 视频链路批量运行全部所选 SKU"}
-            </p>
           </div>
 
           {mode === "workflow" ? (
@@ -375,7 +416,7 @@ export function NewBatchForm(props: {
               <div>
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <span className="font-medium text-fg-2">
-                    风格模板 <span className="ml-1 font-normal text-fg-3 tabular-nums">已选 {templateIds.size} 列</span>
+                    风格模板 <span className="ml-1 font-normal text-fg-3 tabular-nums">已选 {templateIds.size} 款</span>
                   </span>
                   <Link
                     href="/templates"
@@ -385,7 +426,7 @@ export function NewBatchForm(props: {
                     <ArrowUpRight className="size-3" strokeWidth={1.8} />
                   </Link>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-2 gap-2">
                   {toolTemplates.map((t) => {
                     const on = templateIds.has(t.id);
                     return (
@@ -394,12 +435,16 @@ export function NewBatchForm(props: {
                         type="button"
                         aria-pressed={on}
                         onClick={() => setTemplateIds(toggle(templateIds, t.id))}
-                        className={`inline-flex h-8 items-center gap-2 rounded-full border pr-3 pl-1.5 text-xs transition-colors ${
-                          on ? "border-cta-bg bg-pill-active font-medium text-fg" : "border-border bg-card text-fg-2 hover:text-fg"
-                        }`}
+                        title={t.name}
+                        className={`relative overflow-hidden rounded-xl border text-left transition-colors ${on ? "border-fg bg-pill-active text-fg" : "border-line bg-card text-fg-2 hover:border-border-strong"}`}
                       >
-                        <TemplateSwatch template={t} className="size-5 rounded-full" />
-                        {t.name}
+                        <TemplateSwatch template={t} className="h-16 w-full" />
+                        {on && (
+                          <span className="absolute top-1.5 right-1.5 grid size-4.5 place-items-center rounded-full bg-cta-bg text-cta-fg shadow">
+                            <Check className="size-3" />
+                          </span>
+                        )}
+                        <span className="block truncate px-2 py-1.5 text-[11px]">{t.name}</span>
                       </button>
                     );
                   })}
@@ -412,35 +457,45 @@ export function NewBatchForm(props: {
               </div>
 
               <div>
-                <div className={labelCls}>每格张数</div>
+                <div className={labelCls}>每款商品每种风格</div>
                 <Segmented options={COUNTS} value={count} onChange={setCount} format={(n) => `${n} 张`} />
               </div>
 
-              <div>
-                <div className={labelCls}>生成模型</div>
-                <BatchModelSelect
-                  models={toolModels}
-                  value={model ? `${model.providerId}::${model.id}` : ""}
-                  onChange={setModelKey}
-                  unit="张"
-                  ariaLabel="模型"
-                />
-              </div>
-
-              <div>
-                <div className={labelCls}>
-                  补充描述 <span className="font-normal text-fg-3">选填，应用到每一格</span>
+              <details className="group border-t border-line pt-3">
+                <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium">
+                  更多设置
+                  <span className="ml-auto truncate text-[11px] font-normal text-fg-3">
+                    {model?.name}
+                    {userPrompt.trim() && " · 已添加描述"}
+                  </span>
+                  <ChevronDown className="size-3.5 group-open:rotate-180" />
+                </summary>
+                <div className="my-4">
+                  <div className={labelCls}>生成模型</div>
+                  <BatchModelSelect
+                    models={toolModels}
+                    value={model ? `${model.providerId}::${model.id}` : ""}
+                    onChange={setModelKey}
+                    unit="张"
+                    ariaLabel="模型"
+                  />
                 </div>
-                <textarea
-                  value={userPrompt}
-                  onChange={(e) => setUserPrompt(e.target.value)}
-                  maxLength={1000}
-                  rows={3}
-                  placeholder="例如：画面干净，顶部留白 25% 方便后期排版"
-                  className={`${inputCls} h-auto resize-none rounded-xl py-2 leading-relaxed`}
-                  aria-label="补充描述"
-                />
-              </div>
+
+                <div>
+                  <div className={labelCls}>
+                    补充描述 <span className="font-normal text-fg-3">选填，应用到每一格</span>
+                  </div>
+                  <textarea
+                    value={userPrompt}
+                    onChange={(e) => setUserPrompt(e.target.value)}
+                    maxLength={1000}
+                    rows={3}
+                    placeholder="例如：画面干净，顶部留白 25% 方便后期排版"
+                    className={`${inputCls} h-auto resize-none rounded-xl py-2 leading-relaxed`}
+                    aria-label="补充描述"
+                  />
+                </div>
+              </details>
             </>
           )}
         </div>
@@ -448,16 +503,14 @@ export function NewBatchForm(props: {
         {/* 底部算账与纯白主按钮 */}
         <div className="border-t border-line p-5">
           <dl className="mb-3 grid grid-cols-[1fr_auto] gap-y-1.5 text-xs">
-            <dt className="text-fg-3">矩阵规模</dt>
-            <dd className={`text-right font-medium tabular-nums ${tooMany ? "text-danger" : "text-fg"}`}>
-              {mode === "workflow"
-                ? `${productIds.size} SKU × ${perProduct} ${unit} = ${images} ${unit}`
-                : `${productIds.size} × ${templateIds.size} × ${count} = ${images} 张`}
-            </dd>
+            <dt className="text-fg-3">预计生成</dt>
+            <dd className={`text-right font-medium tabular-nums ${tooMany ? "text-danger" : "text-fg"}`}>{output}</dd>
             <dt className="text-fg-3">预计消耗</dt>
-            <dd className={`inline-flex items-center justify-end gap-1 font-medium tabular-nums ${tooExpensive ? "text-danger" : "text-fg"}`}>
+            <dd
+              className={`inline-flex items-center justify-end gap-1 font-medium tabular-nums ${tooExpensive ? "text-danger" : "text-fg"}`}
+            >
               <Sparkles className="size-3 text-accent" strokeWidth={2} />
-              <span>{cost.toLocaleString("zh-CN")}</span>
+              <span>{cost.toLocaleString("zh-CN")} 点</span>
               <span className="font-normal text-fg-3">/ {props.balance.toLocaleString("zh-CN")}</span>
             </dd>
           </dl>
@@ -497,13 +550,12 @@ export function NewBatchForm(props: {
                 ? "请先勾选商品"
                 : mode === "workflow"
                   ? wf.workflow
-                    ? `启动工作流批量 · ${images} ${unit}`
+                    ? "启动工作流批量"
                     : "请选择工作流"
                   : images === 0
                     ? "请选择至少 1 个模板"
-                    : `启动批量矩阵 · ${images} ${unit}`}
+                    : "开始批量生成"}
           </button>
-          <p className="mt-2 text-center text-[11px] text-fg-3">批量任务排在单次创作之后，不影响首页实时出图</p>
         </div>
       </aside>
     </div>

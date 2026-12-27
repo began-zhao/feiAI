@@ -1,5 +1,5 @@
 import { editHistory } from "@feiai/core";
-import { cellKeyOf } from "@feiai/core/shared";
+import { batchSourceOf,cellKeyOf } from "@feiai/core/shared";
 import { batchVersionSchema } from "@feiai/core/validation";
 import { and, batches, eq, getDb, results, tasks } from "@feiai/db";
 import { HttpError, route } from "@/lib/http";
@@ -10,7 +10,8 @@ export const POST = route(async (req: Request, ctx: { params: Promise<{ id: stri
   const user = await apiUser();
   const id = z.uuid().parse((await ctx.params).id);
   const { result, replace } = batchVersionSchema.parse(await req.json());
-  const { rootResultId } = await editHistory(result);
+  const history=await editHistory(result);
+  const rootResultId=batchSourceOf(result,id,history.rootResultId,history.versions.map(v=>({...v.task,results:v.results})));
   if (!rootResultId || rootResultId === result) throw new HttpError(400, "请选择精修结果");
   await getDb().transaction(async (tx) => {
     const [source] = await tx

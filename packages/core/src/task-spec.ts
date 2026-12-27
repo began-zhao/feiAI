@@ -89,6 +89,7 @@ export interface EditSpecArgs {
   expand?: Expand;
   scale?: number;
   userPrompt?: string;
+  protect?: string[];
   count: number;
   width?: number;
   height?: number;
@@ -121,7 +122,7 @@ export function buildEditSpec(args: EditSpecArgs, models: ModelOption[]): TaskSp
     cost: taskCost(model, "edit", count),
     sourceResultId: args.sourceResultId,
     input: {
-      prompt: editPrompt(args.op, text),
+      prompt: editPrompt(args.op, text, args.protect) + (args.protect?.length ? "。请保留商品" + args.protect.join("、") : ""),
       userPrompt: meta.prompt === "none" ? undefined : text || undefined,
       productId: args.productId,
       aspectRatio: size ? nearestRatio(size.width, size.height) : "1:1",

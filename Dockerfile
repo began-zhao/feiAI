@@ -60,6 +60,7 @@ LABEL org.opencontainers.image.title="feiai-web" \
 WORKDIR /app
 ENV HOSTNAME=0.0.0.0 PORT=3000 NEXT_TELEMETRY_DISABLED=1
 COPY --from=build --chown=node:node /src/apps/web/.next/standalone ./
+COPY --from=build --chown=node:node /src/apps/web/public/ocr ./apps/web/public/ocr
 COPY --from=build --chown=node:node /src/apps/web/.next/static ./apps/web/.next/static
 # 初始化脚本：建库、迁移、创建管理员（compose 里的 migrate 服务执行 node setup/setup.mjs）
 COPY --from=build --chown=node:node /out/setup ./setup

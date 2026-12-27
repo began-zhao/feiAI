@@ -241,7 +241,7 @@ export function WorkflowOptions({ state, templates, models }: { state: WorkflowS
           {workflow.description && <p className="-mt-2 text-xs leading-relaxed text-fg-3">{workflow.description}</p>}
           <div>
             <div className={labelCls}>
-              输出列 <span className="font-normal text-fg-3">对应审核矩阵的列</span>
+              每款商品的输出
             </div>
             <ul className="flex flex-wrap gap-1.5">
               {workflow.form.outputs.map((o, i) => {

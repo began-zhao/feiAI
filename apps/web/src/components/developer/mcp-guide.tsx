@@ -1,8 +1,11 @@
+import Link from "next/link";
+import { useConsole } from "../admin/console-state";
 import { MCP_TOOLS } from "@feiai/mcp/catalog";
 import { C, CodeBlock } from "./code";
 
 /** MCP 接入说明：宽屏双栏布局（左：远程/本机配置卡片；右：14 个 MCP 工具参考清单）。 */
-export function McpGuide({ origin }: { origin: string }) {
+export function McpGuide({ origin, isAdmin }: { origin: string; isAdmin: boolean }) {
+  const { setScope } = useConsole();
   const url = `${origin}/api/mcp`;
   const token = "<你的 Token>";
   const claudeCode = `claude mcp add --transport http feiai ${url} \\\n  --header "Authorization: Bearer ${token}"`;
@@ -31,6 +34,11 @@ export function McpGuide({ origin }: { origin: string }) {
             feiAI 提供标准 MCP（Model Context Protocol）服务。接入后可在 Claude、Cursor、Windsurf 等 AI 助手中直接指令「给 SKU-1023
             做三张场景图，挑一张扩成 16:9」，助手会自动查商品、选模板、提交生成与精修；调用使用你的 Token 并扣除你名下的额度。
           </p>
+          <ol className="mt-4 space-y-1.5 border-t border-line pt-3 text-xs text-fg-2">
+            <li>1　<Link className="font-medium text-fg underline underline-offset-4" href={isAdmin ? "/admin?tab=tokens" : "/developer"} onClick={() => setScope("mine")}>获取个人 Token</Link></li>
+            <li>2　复制下方配置，在客户端替换 Token 占位符。</li>
+            <li>3　连接后先试试「查询我的剩余额度」。</li>
+          </ol>
         </section>
 
         <section className="space-y-3 rounded-2xl border border-border bg-panel p-5">

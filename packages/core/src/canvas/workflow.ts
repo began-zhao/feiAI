@@ -7,6 +7,7 @@
  * - 可调参数：批量时允许修改的字段（提示词、模板、模型、比例、张数、视频时长），其余保持发布时的样子
  */
 import {
+  bindSubjects,imageBinding, SAMPLE_PRODUCT,
   MAX_COUNT,
   NODE_META,
   RATIOS,
@@ -70,9 +71,22 @@ export const fieldId = (f: { node: string; key: FieldKey }) => `${f.node}.${f.ke
 
 type Graph = { nodes: GraphNode[]; edges: GraphEdge[] };
 
+export function workflowScope(graph: Graph, groupId?: string) {
+  if (!groupId) return graph;
+  const ids = new Set(graph.nodes.filter(n => n.groupId === groupId).map(n => n.id));
+  const parents = new Map<string, string[]>();
+  for (const e of graph.edges) parents.set(e.target, [...(parents.get(e.target) ?? []), e.source]);
+  for (const id of ids) for (const parent of parents.get(id) ?? []) ids.add(parent);
+  return {
+    nodes: graph.nodes.filter(n => ids.has(n.id)),
+    edges: graph.edges.filter(e => ids.has(e.source) && ids.has(e.target)),
+  };
+}
+
 /** 去掉运行记录（任务、翻页、选中的图）。工作流只保存图本身。 */
 export function stripRuns(nodes: GraphNode[]): GraphNode[] {
   return nodes.map((n): GraphNode => {
+    if (n.type === "image" && n.data.derived) return { ...n, data: { ref: n.data.ref } };
     if (n.type === "generate") return { ...n, data: { ...defaultData("generate"), ...n.data, taskIds: [], cursor: undefined, selected: undefined } };
     if (n.type === "edit") return { ...n, data: { ...defaultData("edit"), ...n.data, taskIds: [], cursor: undefined, selected: undefined } };
     if (n.type === "video") return { ...n, data: { ...defaultData("video"), ...n.data, taskIds: [], cursor: undefined, selected: undefined } };
@@ -200,6 +214,10 @@ export function instantiate(graph: Graph, form: WorkflowForm, productId: string,
   const nodes = stripRuns(graph.nodes).map((n): GraphNode => {
     const v = (key: FieldKey) => set.get(`${n.id}.${key}`);
     switch (n.type) {
+      case "image": {
+        const binding = imageBinding(n,graph.edges);
+        return binding ? {...n,data:{binding}} : n;
+      }
       case "product":
         return { ...n, data: { productId } };
       case "prompt":
@@ -221,11 +239,11 @@ export function instantiate(graph: Graph, form: WorkflowForm, productId: string,
         return n;
     }
   });
-  return { nodes, edges: graph.edges };
+  return { nodes, edges: bindSubjects(graph.nodes,graph.edges) };
 }
 
 /** 估算和检查用的占位商品：resolveInputs 只看有没有选商品，不查商品本身。 */
-export const SAMPLE_PRODUCT = "00000000-0000-4000-8000-000000000000";
+export { SAMPLE_PRODUCT };
 
 export interface WorkflowPlan extends Graph {
   /** 每个商品要跑的生成节点，按拓扑顺序 */
@@ -248,6 +266,7 @@ export interface WorkflowPlan extends Graph {
  */
 export function planWorkflow(graph: Graph, form: WorkflowForm, values: FieldValues, lk: Lookups, productId = SAMPLE_PRODUCT): WorkflowPlan {
   const g = instantiate(graph, form, productId, values);
+  if (productId === SAMPLE_PRODUCT) lk = {...lk,structural:true};
   const names = generateNames(graph, form);
   const problems: WorkflowPlan["problems"] = checkForm(graph, form).map((message) => ({ message }));
   const { run, skipped } = planRun(g.nodes, g.edges, lk, "all");
@@ -304,7 +323,7 @@ export function graphKey(graph: Graph): string {
     })
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   const edges = graph.edges
-    .map((e) => [e.source, e.sourceHandle ?? "", e.target, e.targetHandle ?? ""])
+    .map((e) => [e.source, e.sourceHandle ?? "", e.target, e.targetHandle ?? "", e.purpose ?? "",e.subjectId ?? ""])
     .sort((a, b) => a.join("|").localeCompare(b.join("|")));
   return JSON.stringify([nodes, edges]);
 }

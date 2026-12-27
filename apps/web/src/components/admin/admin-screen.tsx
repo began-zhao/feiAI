@@ -1,5 +1,7 @@
 "use client";
 
+import { useConsole } from "./console-state";
+
 import { ArrowUpRight, Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -67,7 +69,7 @@ export function AdminScreen({
   const [channelAddTick, setChannelAddTick] = useState(0);
   const [memberAddTick, setMemberAddTick] = useState(0);
   const [tokenCreateOpen, setTokenCreateOpen] = useState(false);
-  const [tokenScope, setTokenScope] = useState<"mine" | "team">("mine");
+  const { scope: tokenScope, setScope: setTokenScope } = useConsole();
 
   const activeMembers = members.filter((m) => !m.disabled).length;
   const enabledChannels = channels.filter((c) => c.enabled).length;
@@ -147,14 +149,14 @@ export function AdminScreen({
         row2Right={row2Right}
       />
 
-      <div className="flex-1 px-6 pt-5 md:px-10">
+      <div className="min-w-0 flex-1 px-4 pt-5 md:px-10">
         {tab === "overview" ? (
           <Overview usage={usage} members={members} channels={channels} providerName={providerName} />
         ) : tab === "tokens" ? (
           <div className="space-y-4">
             {demo && (
-              <p className="rounded-2xl border border-border bg-panel px-4 py-3 text-xs text-fg-2">
-                演示环境支持体验 Token 创建与吊销流程，暂不对外暴露真实开放接口；私有部署后即可直接接入调用。
+              <p className="text-xs text-fg-3">
+                演示模式仅供预览，API 和 MCP 需在私有部署后接入。
               </p>
             )}
             {tokenScope === "mine" ? (
@@ -247,7 +249,7 @@ function Overview({
                 <tr className="border-b border-line text-[11px] font-medium text-fg-3">
                   <th className="px-5 py-3">渠道 / 模型</th>
                   <th className="px-4 py-3 text-right">任务数</th>
-                  <th className="px-4 py-3 text-right">失败</th>
+                  <th className="px-4 py-3 text-right">失败数 / 失败率</th>
                   <th className="px-5 py-3 text-right">消耗额度</th>
                 </tr>
               </thead>
@@ -270,7 +272,7 @@ function Overview({
                         )}
                       </td>
                       <td className="px-4 py-3 text-right text-fg-2">{fmt(r.tasks)}</td>
-                      <td className={`px-4 py-3 text-right ${r.failed ? "text-danger" : "text-fg-3"}`}>{fmt(r.failed)}</td>
+                      <td className={`px-4 py-3 text-right ${r.failed ? "text-danger" : "text-fg-3"}`}>{fmt(r.failed)} / {r.tasks ? Math.round(r.failed * 1000 / r.tasks) / 10 : 0}%</td>
                       <td className="px-5 py-3 text-right font-semibold text-fg">{fmt(r.credits)}</td>
                     </tr>
                   );

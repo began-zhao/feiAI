@@ -15,7 +15,7 @@ export default async function EditPage({ searchParams }: { searchParams: Promise
   const ref = parseEditSource(src);
   const source = ref ? await loadEditSource(user.id, ref) : null;
   const [history, models, recent] = await Promise.all([
-    source?.kind === "result" ? loadEditHistory(source.id) : null,
+    source?.kind === "result" ? loadEditHistory(source.id,user.id) : null,
     modelViews(["edit"]),
     source
       ? []

@@ -14,6 +14,7 @@ export const POST = route(async (req: Request) => {
   const form = await req.formData();
   const list = (k: string) => String(form.get(k) ?? "").split(",").filter(Boolean);
   const opts = exportAssetsSchema.parse({
+    folders: form.get("folders") ? JSON.parse(String(form.get("folders"))) : undefined,
     resultIds: list("resultIds"),
     presets: list("presets"),
     fit: form.get("fit") || undefined,
@@ -27,7 +28,7 @@ export const POST = route(async (req: Request) => {
     rows.map((r) => ({
       id: r.id,
       storageKey: r.storageKey,
-      folder: r.sku ?? "未关联商品",
+      folder: opts.folders?.[r.id] ?? r.sku ?? "未关联商品",
       base: r.templateName ?? TOOL_LABEL[r.tool] ?? r.tool,
       productId: r.productId,
     })),

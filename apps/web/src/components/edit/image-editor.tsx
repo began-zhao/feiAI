@@ -27,7 +27,15 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "@/components/toast";
-import { api, apiForm } from "@/lib/client";
+import { Ellipsis } from "lucide-react";
+import { studioStep } from "@feiai/core/validation";
+import { useLibrary } from "../library/context";
+import { Controls, Rail, Protection, type Choice } from "./controls";
+import { Methods,titles,type Action } from "./methods";
+import { taskLabel,operation,runSeries,submitStep,trace } from "./process";
+import { defaults,isLocal,names,type Tool,type Step } from "./raster";
+import { Preview,downloadAll } from "./preview";
+import { api } from "@/lib/client";
 import { editSourceParam } from "@/lib/edit-source";
 import type { EditHistoryView, EditImageView, EditOpName, ModelView, TaskView } from "@/lib/types";
 import { SourcePicker, type RecentImage } from "./source-picker";
@@ -114,35 +122,62 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
   const [versions, setVersions] = useState<TaskView[]>(history?.versions ?? []);
   const [current, setCurrent] = useState<Current>(() => {
     const t = history?.versions.find((v) => v.results.some((r) => r.id === source.id));
-    return { ...source, label: t ? EDIT_META[t.edit!.op].label : source.label, taskId: t?.id };
+    return { ...source, label: t ? taskLabel(t) : source.label, taskId: t?.id };
   });
 
-  const rawOp = searchParams.get("op") as EditOpName | null;
-  const requestedOp = rawOp && OPS.some((o) => o.op === rawOp) ? rawOp : null;
+  const rawOp = searchParams.get("op");
+  const requestedOp = rawOp && OPS.some((o) => o.op === rawOp) ? rawOp as EditOpName : null;
   const firstOp = requestedOp ?? OPS.find((o) => models.some((m) => m.editOps.includes(o.op)))?.op ?? "erase";
-  const [op, setOp] = useState<EditOpName>(firstOp);
+  const {data:book}=useLibrary();
+  const skillId=searchParams.get("method");
+  const [area, setArea] = useState<HTMLDivElement | null>(null);
+  const [action,show]=useState<Action|undefined>(skillId?"library":rawOp==="inspiration"?"inspiration":rawOp==="layers"?"layers":undefined);
+  const [draft,setDraft]=useState<Step>(()=>{
+    const raw=searchParams.get("settings");
+    if(raw)try{const s=studioStep.parse(JSON.parse(raw));return {...defaults(s.tool),...s}}catch{}
+    return defaults(rawOp&&Object.hasOwn(names,rawOp)?rawOp as Tool:firstOp);
+  });
+  const op=operation(draft);
+  const local=isLocal(draft);
+  const [reference,changeRef]=useState(()=>{
+    const url=searchParams.get("ref");
+    return url?.startsWith("/api/files/")?url:"";
+  });
+  const [viewing,view]=useState(searchParams.get("view")==="1");
+  const resume=useRef<{step:Step;ref:string}|null>(null);
+  const [safe,setSafe]=useState(false);
+  const [pendingSteps,queue]=useState<Step[]>([]);
+  const [customCompare,compareTo]=useState<TaskView["results"][number]>();
+  const [running,setRunning]=useState(false);
+  const stopped=useRef(false);
+  useEffect(()=>{stopped.current=false;return ()=>{stopped.current=true}},[]);
   const [prompts, setPrompts] = useState<Partial<Record<EditOpName, string>>>({});
   const [count, setCount] = useState(2);
   const [chosen, setChosen] = useState<Partial<Record<EditOpName, string>>>({});
-  const [ratio, setRatio] = useState<number | "custom">(3 / 4);
-  const [custom, setCustom] = useState<Expand>({ top: 0.25, bottom: 0.25, left: 0, right: 0 });
-  const [scale, setScale] = useState<number>(2);
+  const [ratio, setRatio] = useState<number | "custom">(draft.expand?"custom":3 / 4);
+  const [custom, setCustom] = useState<Expand>(draft.expand??{ top: 0.25, bottom: 0.25, left: 0, right: 0 });
+  const [scale, setScale] = useState<number>(draft.scale??2);
   const [tool, setTool] = useState<BrushTool>("brush");
   const [brush, setBrush] = useState(0.06);
   const [strokes, setStrokes] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [compareMode, setCompareMode] = useState(false);
+  const [compareRoot, setCompareRoot] = useState(false);
+  const [hasPainted, setHasPainted] = useState(false);
   const [peeking, setPeeking] = useState(false);
   const [follow, setFollow] = useState<string | null>(null);
-  const [starredIds, setStarredIds] = useState<Set<string>>(new Set());
+  const [starredIds, setStarredIds] = useState<Set<string>>(()=>new Set([...(root.picked?[root.id]:[]),...(history?.versions.flatMap(t=>t.results.filter(r=>r.picked).map(r=>r.id))??[])]));
   const [modelOpen, setModelOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
 
   const maskRef = useRef<MaskHandle>(null);
 
-  const meta = EDIT_META[op];
+  const meta = {...EDIT_META[op],label:names[draft.tool]};
+  const needPrompt=!local&&!(draft.fill==="AI 场景"&&draft.scene&&draft.scene!=="自定义")&&draft.tool!=="light"&&draft.tool!=="repair"&&meta.prompt!=="none";
+  const currentTask=versions.find(v=>v.id===current.taskId);
+  const steps=trace(versions,current.id);
   const ActiveOpIcon = OPS.find((o) => o.op === op)!.icon;
   const candidates = models.filter((m) => m.editOps.includes(op));
   const model = candidates.find((m) => modelKey(m) === chosen[op]) ?? candidates[0];
@@ -151,19 +186,24 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
   const prompt = prompts[op] ?? "";
   const W = current.width;
   const H = current.height;
-  const expand: Expand = ratio === "custom" ? custom : expandToRatio(W || 1, H || 1, ratio);
+  const [adaptW,adaptH]=draft.sizes?.[0]?.split(":").map(Number)??[];
+  const expand: Expand = draft.fit==="扩图"&&adaptW&&adaptH ? expandToRatio(W||1,H||1,adaptW/adaptH) : ratio === "custom" ? custom : expandToRatio(W || 1, H || 1, ratio);
   const output = W ? editOutputSize(op, W, H, { expand, scale }) : null;
 
   const sourceOfCurrent = useMemo(() => {
     const t = versions.find((v) => v.id === current.taskId);
     if (!t?.edit) return null;
-    if (!t.edit.sourceResultId) return root;
+    if (!t.edit.sourceResultId) return history&&!history.root?null:root;
     for (const v of versions) {
       const r = v.results.find((x) => x.id === t.edit!.sourceResultId);
       if (r) return { url: r.url, width: r.width ?? 0, height: r.height ?? 0 };
     }
     return root.kind === "result" && root.id === t.edit.sourceResultId ? root : null;
-  }, [versions, current.taskId, root]);
+  }, [versions, current.taskId, root, history]);
+
+  const hasPrevious = !!sourceOfCurrent && sourceOfCurrent !== root;
+  const compareImage = customCompare ? {url:customCompare.url,width:customCompare.width??0,height:customCompare.height??0} : compareRoot && sourceOfCurrent ? root : sourceOfCurrent;
+  const compareLabel = customCompare?"指定版本":hasPrevious && !compareRoot ? "上一步" : "原图";
 
   // 轮询正在进行中的精修任务
   const pendingKey = versions.filter(isActive).map((t) => t.id).join(",");
@@ -189,75 +229,102 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
     setFollow(null);
     const r = t.results[0];
     if (t.status === "succeeded" && r) {
-      select(t, r);
-      toast.success(`${EDIT_META[t.edit?.op ?? "instruct"].label}已完成`);
+      complete(t);
+      toast.success(`${taskLabel(t)}已完成`);
     } else if (t.status === "failed") {
-      setError(t.error ?? "精修执行失败");
+      resume.current=null;setError(t.error ?? "精修执行失败");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [versions, follow]);
 
   function select(t: TaskView | null, r?: { id: string; url: string; width: number | null; height: number | null }) {
     setCompareMode(false);
+    setCompareRoot(false);compareTo(undefined);setError(null);
     setPeeking(false);
     setStrokes(0);
-    const qs = returnTo ? `&returnTo=${encodeURIComponent(returnTo)}&returnTitle=${encodeURIComponent(returnTitle)}` : "";
+    view(true);
+    const qs = "&view=1&op="+draft.tool+(returnTo ? `&returnTo=${encodeURIComponent(returnTo)}&returnTitle=${encodeURIComponent(returnTitle)}` : "");
     if (!t || !r) {
       setCurrent({ ...root });
       window.history.replaceState(null, "", `/edit?src=${editSourceParam(root)}${qs}`);
       return;
     }
-    setCurrent({ kind: "result", id: r.id, url: r.url, width: r.width ?? 0, height: r.height ?? 0, label: EDIT_META[t.edit!.op].label, taskId: t.id });
+    setCurrent({ kind: "result", id: r.id, url: r.url, width: r.width ?? 0, height: r.height ?? 0, label: taskLabel(t), taskId: t.id });
     window.history.replaceState(null, "", `/edit?src=result:${r.id}${qs}`);
   }
 
   async function toggleStarCurrent() {
     if (current.kind !== "result") return;
     const nextPicked = !starredIds.has(current.id);
+    const res = await api(`/api/results/${current.id}`, { method: "PATCH", body: { picked: nextPicked } });
+    if(!res.ok){toast.error(res.error);return}
     setStarredIds((prev) => {
       const s = new Set(prev);
       if (nextPicked) s.add(current.id);
       else s.delete(current.id);
       return s;
     });
-    const res = await api(`/api/results/${current.id}`, { method: "PATCH", body: { picked: nextPicked } });
-    if (!res.ok) {
-      toast.error(res.error);
-      return;
-    }
     toast.success(nextPicked ? "已标星沉淀到「资产中心 → 精选资产」" : "已取消精选标记");
   }
 
-  async function submit() {
-    if (!model) return;
-    setError(null);
-    let mask: Blob | null = null;
-    if (meta.mask) {
-      mask = (await maskRef.current?.toBlob()) ?? null;
-      if (!mask) return setError("请先在画面上涂抹需要修改的区域");
+  function activate(s:Step){
+    view(false);setDraft({...defaults(s.tool),...s});setError(null);setCompareMode(false);changeRef("");setSafe(false);
+    setScale(s.scale??2);setRatio(s.expand?"custom":3/4);
+    if(s.expand)setCustom(s.expand);
+    if(!meta.mask||!EDIT_META[operation(s)].mask){maskRef.current?.clear();setStrokes(0)}
+  }
+  function choose(k:Choice){
+    if(busy||follow)return;
+    if(k==="inspiration"||k==="library"||k==="layers"||k==="send"){show(k);return}
+    queue([]);resume.current=null;activate(defaults(k));
+  }
+  function complete(t:TaskView){
+    select(t,t.results[draft.outputIndex??0]??t.results[0]);
+    if(resume.current){
+      const next=resume.current;resume.current=null;
+      activate(next.step);changeRef(next.ref);return;
     }
-    const body = {
-      source: { kind: current.kind, id: current.id, ...(current.kind === "product" ? { image: current.image ?? "original" } : {}) },
-      op,
-      providerId: model.providerId,
-      modelId: model.id,
-      prompt: meta.prompt === "none" ? undefined : prompt.trim() || undefined,
-      count: n,
-      ...(op === "outpaint" ? { expand } : {}),
-      ...(op === "upscale" ? { scale } : {}),
-    };
-    const form = new FormData();
-    form.set("body", JSON.stringify(body));
-    if (mask) form.set("mask", mask, "mask.png");
-    setBusy(true);
-    const res = await apiForm<{ task: TaskView }>("/api/edits", form);
-    setBusy(false);
-    if (!res.ok) return setError(res.error);
-    setVersions((list) => [...list, res.data.task]);
-    setFollow(res.data.task.id);
-    toast.success(`已提交「${meta.label}」任务`);
-    if (meta.mask) maskRef.current?.clear();
-    router.refresh();
+    if(pendingSteps.length){
+      if(t.results.length>1&&draft.outputIndex===undefined){toast.success("选好版本后继续下一步");return}
+      activate(pendingSteps[0]!);queue(pendingSteps.slice(1));
+    }
+  }
+  async function start(plan:Step[],auto:boolean,bindings:import("./process").Bindings={}){
+    show(undefined);queue([]);setError(null);setPrompts({});setCount(1);
+    if(!auto){activate(plan[0]!);queue(plan.slice(1));return}
+    setBusy(true);setRunning(true);stopped.current=false;
+    try{
+      await runSeries(current,plan,models,(t,index)=>{
+        setVersions(list=>[...list,t]);select(t,t.results[index]);
+      },()=>stopped.current,bindings);
+    }catch(e){setError((e as Error).message)}
+    finally{for(const item of Object.values(bindings))if(item.url)URL.revokeObjectURL(item.url);setBusy(false);setRunning(false);router.refresh()}
+  }
+  async function isolate(){
+    setBusy(true);setError(null);
+    try{
+      const t=await submitStep(current,defaults("cutout"),models);
+      resume.current={step:draft,ref:reference};
+      setVersions(list=>[...list,t]);setFollow(t.id);
+    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  }
+  async function submit(exportOnly=false) {
+    if(busy||follow||(!local&&!model))return;
+    setError(null);setBusy(true);
+    try{
+      const mask=meta.mask?await maskRef.current?.toBlob():null;
+      if(meta.mask&&!mask)throw Error("请先在画面上涂抹需要修改的区域");
+      const s={...draft,...(draft.tool==="outpaint"?{expand}:{}),...(op==="upscale"?{scale}:{})};
+      const t=await submitStep(current,s,model?[model]:[],reference,needPrompt?prompt:"",mask,pendingSteps.length?1:n);
+      setVersions(list=>[...list,t]);
+      if(local){
+        if(exportOnly)await downloadAll(t);
+        else{complete(t);toast.success("已保存 "+t.results.length+" 张 · 原图已保留")}
+
+      }else{setFollow(t.id);toast.success("已提交「"+meta.label+"」任务")}
+      if(meta.mask)maskRef.current?.clear();
+      router.refresh();
+    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
   }
 
   // 快捷键：[ ] 调笔刷，B / E 切换画笔和橡皮，Ctrl/⌘ + Z 撤销涂抹
@@ -292,19 +359,21 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
     const onUp = (e: KeyboardEvent) => {
       if (e.code === "Space") setPeeking(false);
     };
+    const endPeek = () => setPeeking(false);
+    window.addEventListener("blur", endPeek);
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);
     return () => {
+      window.removeEventListener("blur", endPeek);
       window.removeEventListener("keydown", onDown);
       window.removeEventListener("keyup", onUp);
     };
   }, [sourceOfCurrent]);
 
-  const shown = peeking && sourceOfCurrent ? sourceOfCurrent : current;
-  const activeCompare = compareMode && !peeking && sourceOfCurrent ? sourceOfCurrent : null;
+  const activeCompare = compareMode && !peeking ? compareImage : null;
   const stageMode = peeking || activeCompare ? "view" : meta.mask ? "mask" : op === "outpaint" ? "outpaint" : "view";
   const canSubmit =
-    !!model && !busy && (!meta.mask || strokes > 0) && (meta.prompt !== "required" || !!prompt.trim()) && (op !== "outpaint" || !expandIsEmpty(expand));
+    !busy && !follow && !compareMode && !peeking && (local || (!!model && (!meta.mask || strokes > 0) && (!needPrompt || meta.prompt !== "required" || !!prompt.trim()) && (op !== "outpaint" || !expandIsEmpty(expand))));
   const bigUpscale = op === "upscale" && W && Math.max(W, H) * scale > MAX_UPSCALE_SIDE;
   const isStarred = current.kind === "result" && starredIds.has(current.id);
 
@@ -338,11 +407,10 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
 
   return (
     <main
-      className="dot-grid flex min-w-0 shrink-0 flex-col overflow-hidden"
-      style={{ height: "calc(100dvh - var(--shell-top, 48px))" }}
+      className="edit-workspace dot-grid flex min-w-0 shrink-0 flex-col overflow-hidden"
     >
       {/* 1. 顶部轻磨砂玻璃栏（对齐原型与画布统一顶栏） */}
-      <header className="glass-sm z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-x-0 border-t-0 px-4 md:px-6">
+      <header className="edit-header z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-line bg-bg/75 px-2 backdrop-blur-md md:px-5">
         <div className="flex min-w-0 items-center gap-2.5 text-xs">
           {returnTo ? (
             <Link
@@ -350,7 +418,7 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
               className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-pill px-3 font-medium text-fg transition-colors hover:bg-hover"
             >
               <ArrowLeft className="size-3.5" strokeWidth={1.85} />
-              <span className="max-w-[180px] truncate">
+              <span className="max-w-[min(24vw,180px)] truncate">
                 {origin?"返回"+origin:isBatchReturn ? `返回批次「${returnTitle}」` : `返回画布「${returnTitle}」`}
               </span>
             </Link>
@@ -364,55 +432,73 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
             </Link>
           )}
           <span className="h-4 w-px shrink-0 bg-line" />
-          <span className="truncate font-semibold text-fg">{current.label}</span>
+          <span className="truncate font-medium text-fg max-sm:hidden">{current.label}</span>
           {W > 0 && (
-            <span className="hidden shrink-0 rounded-full bg-pill px-2 py-0.5 text-[11px] text-fg-3 tabular-nums sm:inline">
+            <span className="hidden shrink-0 text-[11px] text-fg-3 tabular-nums lg:inline">
               {W} × {H}
-            </span>
-          )}
-          {returnTo && (
-            <span className="hidden shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-text sm:inline">
-              {origin?"来自"+origin:isBatchReturn ? "来自批量" : "来自画布"}
             </span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 text-xs">
-          <button
+        <div className="edit-actions flex shrink-0 items-center gap-1 text-xs">
+          {sourceOfCurrent && <button
             type="button"
-            disabled={!sourceOfCurrent}
             onClick={() => setCompareMode((v) => !v)}
             aria-pressed={compareMode}
-            title={sourceOfCurrent ? "点击开启/关闭分屏拉杆对比（也可按住空格键快速闪切原图）" : "生成精修版本后，可分屏对比精修前后效果"}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+            aria-label={compareMode ? "退出对比" : "对比" + compareLabel}
+            title={`分屏对比${compareLabel} · 按住空格快速查看`}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-full px-2 font-medium transition-colors ${
               compareMode ? "bg-pill-active text-fg ring-1 ring-cta-bg/50" : "text-fg-2 hover:bg-hover hover:text-fg"
             }`}
           >
             <SplitSquareHorizontal className="size-3.5" strokeWidth={1.75} />
-            <span className="max-sm:hidden">{compareMode ? "退出对比" : "对比原图"}</span>
-          </button>
+            <span className="edit-compare-label max-sm:hidden">{compareMode ? "退出对比" : "对比" + compareLabel}</span>
+          </button>}
+          {(!follow&&(hasPrevious||versions.some(t=>t.results.some(r=>r.id!==current.id)))) && (
+            <Popover.Root>
+              <Popover.Trigger aria-label="选择对比版本" className="grid size-7 place-items-center rounded-full hover:bg-hover">
+                <ChevronDown size={14} />
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content align="end" sideOffset={8} className="glass thin-scroll z-50 max-h-80 w-48 overflow-auto rounded-2xl p-1.5 text-xs text-fg">
+                  {["上一步", "最初原图"].map((label, i) => (
+                    <Popover.Close key={label} className="flex h-9 w-full items-center justify-between rounded-xl px-3 hover:bg-hover"
+                      onClick={() => { compareTo(undefined);setCompareRoot(i === 1); setCompareMode(true); }}>
+                      {label}{compareRoot === (i === 1) && <Check size={14} />}
+                    </Popover.Close>
+                  ))}
+                  {versions.flatMap((v,i)=>v.results.filter(r=>r.id!==current.id).map(r=><Popover.Close key={r.id} onClick={()=>{compareTo(r);setCompareMode(true)}} className="flex h-10 w-full items-center gap-2 rounded-xl px-2 hover:bg-hover"><img src={r.url} alt="" className="size-7 rounded object-cover"/>{i+1} · {taskLabel(v)}</Popover.Close>))}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          )}
 
           {current.kind === "result" && (
             <button
               type="button"
               onClick={() => void toggleStarCurrent()}
               title={isStarred ? "取消精选" : "标星保存到资产精选"}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 font-medium transition-colors ${
+              className={`grid size-8 place-items-center rounded-full transition-colors ${
                 isStarred ? "bg-accent-soft text-accent-text" : "text-fg-2 hover:bg-hover hover:text-fg"
               }`}
             >
               <Star className={`size-3.5 ${isStarred ? "fill-current" : ""}`} strokeWidth={1.8} />
-              <span className="max-sm:hidden">{isStarred ? "已精选" : "存精选"}</span>
+              <span className="sr-only">{isStarred ? "已精选" : "存精选"}</span>
             </button>
           )}
 
+          {currentTask?.provider==="local"&&currentTask.results.length>1&&<button className="lib-btn" onClick={()=>void downloadAll(currentTask)}>下载全部</button>}
+          <Popover.Root><Popover.Trigger disabled={busy||!!follow} aria-label="更多操作" className="grid size-8 place-items-center rounded-full hover:bg-hover"><Ellipsis size={16}/></Popover.Trigger><Popover.Portal><Popover.Content sideOffset={8} align="end" className="glass z-50 w-48 rounded-2xl p-2 text-xs text-fg">
+            {(["skill","flow","library","inspiration","layout","send"] as const).map(k=><Popover.Close key={k} disabled={(k==="skill"||k==="flow")&&!steps.length} className="block h-9 w-full rounded-xl px-3 text-left hover:bg-hover disabled:opacity-40" onClick={()=>show(k)}>{titles[k]}</Popover.Close>)}
+          </Popover.Content></Popover.Portal></Popover.Root>
           <a
             href={current.url}
             download
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-pill px-3 font-medium text-fg transition-colors hover:bg-hover"
+            title="下载成图"
+            className="grid size-8 place-items-center rounded-full text-fg-2 transition-colors hover:bg-hover hover:text-fg"
           >
             <Download className="size-3.5" strokeWidth={1.8} />
-            <span className="max-sm:hidden">下载成图</span>
+            <span className="sr-only">下载成图</span>
           </a>
 
           {returnTo && (
@@ -420,109 +506,46 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
               type="button"
               disabled={busy||!!follow}
               onClick={()=>void applyAndReturnToCanvas()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-cta-bg px-3.5 font-semibold text-cta-fg transition-opacity hover:opacity-90"
+              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 font-semibold transition-colors disabled:opacity-45 ${current.id !== source.id ? "bg-cta-bg text-cta-fg" : "bg-pill text-fg-2 hover:bg-hover"}`}
             >
               <Check className="size-3.5" strokeWidth={2.2} />
-              <span>{origin?"完成并返回"+origin:isBatchReturn ? "完成并返回批次" : "完成并带回画布"}</span>
+              <span>完成并{!origin && !isBatchReturn ? "带回" : "返回"}<span className="max-lg:sr-only">{origin ?? (isBatchReturn ? "批次" : "画布")}</span></span>
             </button>
           )}
         </div>
       </header>
 
-      {/* 移动端紧凑横向工具条 */}
-      <div
-        role="radiogroup"
-        aria-label="精修工具"
-        className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-sidebar/80 px-3 py-2 backdrop-blur-sm md:hidden"
-      >
-        {OPS.map(({ op: itemOp, short, icon: OpIcon }) => {
-          const available = models.some((m) => m.editOps.includes(itemOp));
-          const active = op === itemOp;
-          return (
-            <button
-              key={itemOp}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              onClick={() => {
-                setOp(itemOp);
-                setError(null);
-              }}
-              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors ${
-                active ? "bg-pill-active text-fg" : available ? "text-fg-2 hover:bg-hover" : "text-fg-3 opacity-45"
-              }`}
-            >
-              <OpIcon className="size-3.5" strokeWidth={1.75} />
-              <span>{short}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 2. 中央暗房舞台（左侧悬浮图标轨移入展开文字 + 视觉居中画布 + 底部悬浮上下文操作台） */}
+      {action&&book&&<Methods key={action} action={action} steps={action==="skill"?steps.slice(-1):steps} models={models} image={current} root={root} close={()=>show(undefined)} start={start} initial={action==="library"?skillId??undefined:undefined} cutout={async()=>{
+        await runSeries(current,[defaults("cutout")],models,t=>{setVersions(v=>[...v,t]);select(t,t.results[0])},()=>false);
+        router.refresh();
+      }}/>}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {/* 左侧悬浮 7 工具玻璃轨（与画布完全一致：平时仅图标，移入整条统一展开名称） */}
-        <div
-          role="radiogroup"
-          aria-label="精修操作"
-          className="hover-rail-wrap glass-sm absolute top-1/2 left-4 z-30 hidden -translate-y-1/2 flex-col gap-1 rounded-2xl p-1.5 text-xs md:flex"
-        >
-          {OPS.map(({ op: itemOp, short, icon: OpIcon }) => {
-            const available = models.some((m) => m.editOps.includes(itemOp));
-            const active = op === itemOp;
-            return (
-              <button
-                key={itemOp}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                aria-label={EDIT_META[itemOp].label}
-                onClick={() => {
-                  setOp(itemOp);
-                  setError(null);
-                }}
-                title={available ? `${EDIT_META[itemOp].label}：${EDIT_META[itemOp].hint}` : `${EDIT_META[itemOp].label}（暂无可用模型）`}
-                className={`group flex h-9 items-center rounded-xl font-medium transition-colors ${
-                  active
-                    ? "bg-pill-active text-fg shadow-xs"
-                    : available
-                      ? "text-fg-3 hover:bg-hover hover:text-fg"
-                      : "text-fg-3 opacity-40 hover:bg-hover"
-                }`}
-              >
-                <span className="grid size-9 shrink-0 place-items-center">
-                  <OpIcon className="size-4" strokeWidth={1.75} />
-                </span>
-                <span className={`hover-rail-label text-xs ${active ? "font-semibold text-fg" : "group-hover:font-semibold group-hover:text-fg"}`}>
-                  {short}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* 画布容器：左右对称留白 80px，视觉绝对居中 */}
-        <div className="flex min-h-0 flex-1 px-4 pt-3 pb-2 md:px-20">
+        <Rail area={area} ops={OPS} models={models} active={draft.tool} choose={choose}/>
+        <div ref={setArea} className="relative flex min-h-0 flex-1 px-1 md:px-18">
+          {local&&!viewing&&!activeCompare&&!peeking?<Preview isolate={!busy&&!follow&&models.some(m=>m.editOps.includes("cutout"))?isolate:undefined} image={current} step={draft} reference={reference} safe={safe}/>:
           <Stage
-            key={current.url}
-            image={shown}
+            key={current.id}
+            image={current}
+            peekImage={peeking ? compareImage : null}
+            compareLabel={compareLabel}
+            showHint={!hasPainted}
             compareImage={activeCompare}
             mode={stageMode}
             expand={expand}
             tool={tool}
             brushSize={brush}
-            onStrokes={setStrokes}
+            onStrokes={(n) => { setStrokes(n); if (n) setHasPainted(true); }}
             maskRef={maskRef}
-            busy={busy}
-          />
+            busy={busy||!!follow}
+          />}
         </div>
 
         {/* 底部悬浮上下文操作台（与画布同源居中对齐） */}
-        <div className="flex shrink-0 flex-col items-center gap-2 px-4 pt-1 pb-4 md:px-20">
-          {(error || !model) && (
+        <div className="edit-dock flex shrink-0 flex-col items-center justify-end gap-2 px-2 pb-3 md:px-14">
+          {(error || (!local&&!model)) && (
             <div
               role="alert"
-              className="glass-sm max-w-[680px] rounded-full border-danger-line/60 px-4 py-1.5 text-center text-xs text-danger"
+              className="glass-sm max-w-[680px] rounded-2xl border-danger-line/60 px-4 py-1.5 text-center text-xs text-danger"
             >
               {error ??
                 (op === "cutout"
@@ -531,12 +554,22 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
             </div>
           )}
 
-          <div className="dock-surface glass w-full max-w-[748px] rounded-[22px] p-3 text-xs text-fg">
+          <div className="dock-surface glass w-full max-w-[820px] rounded-[22px] p-2.5 text-xs text-fg">
+            {currentTask?.edit?.op==="cutout"&&op==="cutout"&&<button className="lib-btn" onClick={()=>choose("background")}>设置背景</button>}
+            {running&&<button className="lib-btn" onClick={()=>{stopped.current=true}}>当前步骤完成后停止</button>}
+            {pendingSteps.length>0&&<div className="mb-2 flex items-center gap-3 text-fg-2">还剩 {pendingSteps.length} 步 · 下一步 {names[pendingSteps[0]!.tool]}<button onClick={()=>{activate(pendingSteps[0]!);queue(pendingSteps.slice(1))}}>使用当前版本继续</button><button onClick={()=>queue([])}>退出流程</button></div>}
+            {local&&viewing?<div className="flex flex-wrap items-center gap-2">
+              <b className="px-2">{current.label}</b><span className="mr-auto text-fg-3">{W} × {H} · 当前版本</span>
+              <button className="lib-btn" onClick={()=>activate(defaults(draft.tool))}>继续{meta.label}</button>
+
+            </div>:<>
+            {!OPS.some(o=>o.op===draft.tool)&&<Controls key={draft.tool} s={draft} set={v=>{setDraft(v);setError(null)}} reference={reference} changeRef={changeRef} safe={safe} setSafe={setSafe}/>}
+            {local?<div className="flex flex-wrap items-center gap-2"><b className="px-2">{meta.label}</b><span className="mr-auto text-fg-3">本地处理 · 免扣点</span>{draft.tool==="match"&&<Protection s={draft} set={setDraft}/>}<button className="lib-btn" onClick={()=>activate(defaults(draft.tool))}>重置</button>{draft.tool==="adapt"&&<button className="lib-btn" disabled={!canSubmit} onClick={()=>void submit(true)}>保存并打包下载</button>}<button className="lib-btn primary" disabled={!canSubmit} onClick={()=>void submit()}>{busy?"处理中…":"应用"+meta.label}</button></div>:<>
             {/* Zone 1：需要提示词时显示无边框多行输入框（局部重绘 / 一句话改图 / 扩图可选） */}
-            {meta.prompt !== "none" && (
+            {needPrompt && (
               <div className="mb-2.5 border-b border-line pb-2">
                 <textarea
-                  rows={op === "instruct" ? 2 : 1}
+                  rows={1}
                   value={prompt}
                   onChange={(e) => setPrompts((p) => ({ ...p, [op]: e.target.value }))}
                   maxLength={800}
@@ -553,8 +586,9 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
             )}
 
             {/* Zone 2：当前工具核心控制条 + 向上 Radix 模型/张数弹层 + 点数 + 纯白主 CTA */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="edit-controls flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
+                {!["cutout","upscale"].includes(draft.tool)&&<Protection s={draft} set={setDraft}/>}
                 {/* 涂抹类工具（消除 / 局部重绘） */}
                 {meta.mask && (
                   <>
@@ -618,7 +652,7 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
                 )}
 
                 {/* 扩图比例与自定义四边延展 Popover */}
-                {op === "outpaint" && (
+                {draft.tool === "outpaint" && (
                   <>
                     <div className="inline-flex items-center gap-0.5 rounded-full bg-pill p-0.5" role="radiogroup" aria-label="扩图比例">
                       {RATIOS.map((r) => (
@@ -729,10 +763,12 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
                 {/* 去字 / 抠图简洁说明 */}
                 {(op === "remove_text" || op === "cutout") && (
                   <span className="px-1 text-fg-2">
-                    {op === "remove_text" ? "自动识别并无痕擦除画面中的文字与贴纸" : "本机智能抠出透明商品主体，不消耗额度"}
+                    {op === "remove_text" ? draft.protect?.includes("包装文字与 Logo")?"去除背景文字，保留包装标识":"去除画面文字与贴纸" : "本机智能抠出透明商品主体，不消耗额度"}
                   </span>
                 )}
 
+              </div>
+              <div className="ml-auto flex min-w-0 items-center gap-1.5">
                 {/* 精修模型（多模型时可向上展开 Radix Popover 切换；单模型时展示静默模型标签） */}
                 {candidates.length > 1 ? (
                   <Popover.Root open={modelOpen} onOpenChange={setModelOpen}>
@@ -742,7 +778,7 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
                         className="inline-flex h-7.5 items-center gap-1 rounded-full bg-pill px-2.5 text-[11.5px] font-medium text-fg transition-colors hover:bg-hover"
                       >
                         <Sparkles className="size-3 shrink-0 text-accent" strokeWidth={2} />
-                        <span className="max-w-[128px] truncate">{model?.name ?? "选择模型"}</span>
+                        <span className="max-w-[128px] truncate max-sm:max-w-16" title={model?.name}>{model?.name ?? "选择模型"}</span>
                         <ChevronDown className="size-3 opacity-60" />
                       </button>
                     </Popover.Trigger>
@@ -779,9 +815,9 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
                     </Popover.Portal>
                   </Popover.Root>
                 ) : model ? (
-                  <span className="inline-flex h-7.5 items-center gap-1 rounded-full bg-pill px-2.5 text-[11.5px] text-fg-2" title={model.name}>
-                    <Sparkles className="size-3 shrink-0 text-accent" strokeWidth={2} />
-                    <span className="max-w-[104px] truncate">{model.name}</span>
+                  <span className="inline-flex h-7 items-center gap-1 px-1 text-[11px] text-fg-3" title={model.name}>
+                    <Sparkles className="size-3 shrink-0" />
+                    <span className="edit-single-model max-w-40 truncate">{model.name}</span>
                   </span>
                 ) : null}
 
@@ -821,32 +857,26 @@ function Editor({ source, history, models }: { source: EditImageView; history: E
                     </Popover.Portal>
                   </Popover.Root>
                 )}
-              </div>
-
-              {/* 右侧消耗与纯白执行 CTA */}
-              <div className="ml-auto flex items-center gap-2.5">
-                {model && (
-                  <span className="text-[11.5px] text-fg-3 tabular-nums">
-                    {cost ? `✦ ${cost} 点` : "免扣点"}
-                  </span>
-                )}
                 <button
                   type="button"
+                  aria-label={busy ? "提交中…" : `开始${meta.label}`}
+                  aria-description={model ? (cost ? `消耗 ${cost} 点` : "免费") : undefined}
                   disabled={!canSubmit}
                   onClick={() => void submit()}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-cta-bg px-4 text-xs font-semibold text-cta-fg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-cta-bg px-4 text-xs font-semibold text-cta-fg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {busy ? <Loader2 className="size-3.5 animate-spin" /> : <ActiveOpIcon className="size-3.5" strokeWidth={2} />}
                   <span>{busy ? "提交中…" : `开始${meta.label}`}</span>
+                  {model && <span className="whitespace-nowrap text-[11px] font-medium tabular-nums opacity-75">{cost ? `✦ ${cost}` : "免费"}</span>}
                 </button>
               </div>
-            </div>
+            </div></>}</>}
           </div>
         </div>
       </div>
 
       {/* 3. 底部紧凑版本胶片链（纯白高对比当前态） */}
-      <Versions root={root} versions={versions} current={current} onSelect={select} />
+      {versions.length > 0 && <Versions root={root} versions={versions} current={current} onSelect={(t,r)=>{if(!busy&&!follow)select(t,r)}} />}
     </main>
   );
 }
@@ -897,7 +927,7 @@ function Versions({
       </button>
 
       {versions.map((t) => {
-        const label = EDIT_META[t.edit?.op ?? "instruct"].label;
+        const label = taskLabel(t);
         if (isActive(t)) {
           return (
             <div

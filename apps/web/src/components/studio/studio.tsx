@@ -32,7 +32,7 @@ import { CaseWall, FlowDialog } from "../library/wall";
 import { HomeSkills, QuickSkills, SkillChip } from "../library/skills";
 import { blank, SkillForm } from "../library/forms";
 import { useLibrary } from "../library/context";
-import { fields, renderPrompt, type Skill } from "@/lib/library";
+import { fields, recommended, renderPrompt, type Skill } from "@/lib/library";
 import type { Selection } from "../library/generator";
 import { nearestRatio } from "./first-frame-picker";
 import { groupFeedTasks } from "@/lib/feed";
@@ -122,7 +122,17 @@ export function Studio(props: {
   const [tune,setTune]=useState(false);
   const [workflow,setWorkflow]=useState<WorkflowView>();
   const [undo,setUndo]=useState<(()=>void)>();
-  const {save}=useLibrary();
+  const { save, data: library, caseReturn } = useLibrary();
+  const [ranking, setRanking] = useState(() => {
+    if (typeof window !== "undefined" && caseReturn.current?.id === new URLSearchParams(location.search).get("case")) {
+      return caseReturn.current.ranking;
+    }
+  });
+  useEffect(() => {
+    if (homeSubView === "discover" && !ranking && library?.cases.length) {
+      setRanking(new Map(recommended(library.cases).map((c, i) => [c.result, i])));
+    }
+  }, [library, ranking, homeSubView]);
 
   // 图片模式灵活参考来源：支持「不选图（默认自由生成）」「商品库 SKU」「临时上传图（免建档）」
   const [productId, setProductId] = useState<string | undefined>(undefined);
@@ -162,13 +172,13 @@ export function Studio(props: {
   const feedTasks = useMemo(() => groupFeedTasks(tasks), [tasks]);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingRef, setUploadingRef] = useState(false);
-  const [recentCanvases, setRecentCanvases] = useState<{ id: string; name: string; nodes: number; updatedAt: string }[]>([]);
+  const [recentCanvases, setRecentCanvases] = useState<{ id: string; name: string; cover?:string|null; nodes: number; updatedAt: string }[]>([]);
   const [teamWorkflows, setTeamWorkflows] = useState<WorkflowView[]>([]);
   const [launchingCanvas, setLaunchingCanvas] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
-  const ambientRef = useRef<HTMLDivElement>(null);
+  const heroRef = useRef<HTMLElement>(null);
   const handoffToastRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -282,6 +292,8 @@ export function Studio(props: {
     };
   }, []);
 
+  const carryRefs=mediaMode!=="video"?[]:videoMode==="omni_ref"?omniRefs:[videoStart,videoMode==="first_last"?videoEnd:null].filter((v):v is VideoSlotItem=>!!v);
+  const carryCanvas=!!(userPrompt.trim() || skill || templateId || (mediaMode==="video" ? carryRefs.length : productId || uploadedRef));
   async function launchNewCanvas(key: string, name = "未命名画布") {
     if (launchingCanvas) return;
     setLaunchingCanvas(key);
@@ -295,6 +307,32 @@ export function Studio(props: {
       if (!res.ok || !json.id) {
         toast.error(json.error ?? "创建画布失败");
         return;
+      }
+      if (carryCanvas && key==="carry") {
+        const video=mediaMode==="video";
+        const pid=video?undefined:productId;
+        const sources=[
+          ...(pid?[{type:"product",port:"product",data:{productId:pid}}]:[]),
+          ...(templateId && template && (template.tool==="video")===video?[{type:"template",port:"template",data:{templateId}}]:[]),
+          ...(!video && uploadedRef?[{type:"image",port:"image",data:{ref:{kind:"upload",id:uploadedRef.id,url:uploadedRef.url}}}]:[]),
+          ...carryRefs.map(r=>r.ref.kind==="product"?{type:"product",port:"product",data:{productId:r.ref.id}}:{type:"image",port:"image",data:{ref:{...r.ref,url:r.url}}}),
+        ];
+        let linkedFrame=false;
+        const graph={
+          nodes:[...sources.map((s,i)=>({id:"input"+i,type:s.type,position:{x:0,y:i*374},data:s.data})),
+            {id:"creation",type:video?"video":"generate",position:{x:340,y:0},data:{
+              prompt:userPrompt,ratio,count:video?videoCount:count,taskIds:[],duration,audio,
+              modelKey:activeModel?modelKeyOf(activeModel):undefined,skill:skill?{name:skill.name,prompt:renderPrompt(skill)}:undefined}}],
+          edges:sources.flatMap((s,i)=>{
+            if(video && s.port!=="template"){
+              if(linkedFrame)return [];
+              linkedFrame=true;
+            }
+            return [{id:"link"+i,source:"input"+i,target:"creation",sourceHandle:s.port,targetHandle:s.port}];
+          })
+        };
+        const saved=await fetch(`/api/canvases/${json.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({graph})});
+        if(!saved.ok){toast.error("画布已创建，创作内容未能带入");return;}
       }
       router.push(`/canvas/${json.id}`);
     } finally {
@@ -571,13 +609,19 @@ export function Studio(props: {
     setAssistPopOpen(false);
   }
 
-  // 挂载顶栏左侧槽位（创作与案例 | 生成记录）与滚动悬浮回顶胶囊
   useEffect(() => {
     setTopbarSlot(document.getElementById("shell-topbar-left"));
-    const onScroll = () => setShowMiniDock(window.scrollY > 340);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
   }, []);
+
+  useEffect(() => {
+    const hero = heroRef.current;
+    if (!hero) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry) setShowMiniDock(!entry.isIntersecting && entry.boundingClientRect.bottom <= 48);
+    }, { rootMargin: "-48px 0px 0px" });
+    observer.observe(hero);
+    return () => observer.disconnect();
+  }, [homeSubView]);
 
   const productMap = useMemo(() => new Map(props.products.map((p) => [p.id, p])), [props.products]);
   const templateMap = useMemo(() => new Map(props.templates.map((t) => [t.id, t])), [props.templates]);
@@ -800,30 +844,11 @@ export function Studio(props: {
   return (
     <main
       className="relative flex min-w-0 flex-1 flex-col overflow-x-clip px-4 pt-3 pb-28 md:px-10"
-      onPointerMove={(e) => {
-        const amb = ambientRef.current;
-        if (!amb) return;
-        const rect = amb.getBoundingClientRect();
-        if (e.clientY - rect.top > rect.height) return;
-        amb.style.setProperty("--mx", `${(e.clientX - rect.left).toFixed(1)}px`);
-        amb.style.setProperty("--my", `${(e.clientY - rect.top).toFixed(1)}px`);
-      }}
     >
       {/* 顶栏左侧「创作与案例 | 生成记录」双子视图切换（Portal 到 AppShell 顶栏左侧） */}
       {topbarSlot ? createPortal(subViewTabs, topbarSlot) : <div className="mb-3 flex">{subViewTabs}</div>}
 
-      {/* 微动效影棚光影（仅在创作与案例子视图出现，在下方案例墙前自然消融） */}
-      {homeSubView === "discover" && (
-        <div ref={ambientRef} className="hero-ambient" aria-hidden="true">
-          <div className="hero-topline" />
-          <div className="hero-grid" />
-          <div className="hero-beam" />
-          <div className="hero-orb-key" />
-          <div className="hero-orb-fill" />
-          <div className="hero-orb-rim" />
-          <div className="hero-cursor-glow" />
-        </div>
-      )}
+      {homeSubView === "discover" && <div className="studio-light" aria-hidden="true" />}
 
       {homeSubView === "feed" ? (
         <div className="relative z-10 w-full pt-2">
@@ -856,11 +881,10 @@ export function Studio(props: {
           />
         </div>
       ) : (
-      <div className="relative z-10 flex w-full flex-col gap-5">
-        {/* ==================== HERO 创作区 ==================== */}
-        <section className={heroMode === "gen" ? "space-y-4 pt-1 [@media(max-height:780px)]:space-y-3" : "space-y-6 pt-3"}>
-          <div className="space-y-3 text-center">
-            <div className="inline-flex items-center rounded-full border border-border-strong bg-pill p-1 text-xs">
+      <div className="studio-discover relative z-10 flex w-full flex-col">
+        <section ref={heroRef} className="studio-hero">
+          <div className="text-center">
+            <div className="inline-flex items-center rounded-full border border-border bg-pill p-1 text-xs">
               <button
                 type="button"
                 onClick={() => setHeroMode("gen")}
@@ -881,7 +905,7 @@ export function Studio(props: {
               </button>
             </div>
 
-            <h1 className="hero-title pt-1 text-2xl font-semibold tracking-tight md:text-[30px]">
+            <h1 className="hero-title font-medium tracking-tight">
               {heroMode === "gen" ? "选定商品，所想即成片" : "编排工作流，让爆款可复刻"}
             </h1>
           </div>
@@ -890,7 +914,6 @@ export function Studio(props: {
             <div className="mx-auto w-full max-w-[920px] space-y-2.5">
               {/* LibTV × 即梦 2-Zone 极简创作框 */}
               <div className="dock-surface relative rounded-[24px] p-3.5 text-left">
-                <div className="dock-glint" aria-hidden="true" />
 
                 <input
                   ref={fileInputRef}
@@ -1380,7 +1403,7 @@ export function Studio(props: {
                 )}
 
                 {/* 下区：单行极简工具栏 */}
-                <div className="@container mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
+                <div className="studio-tools @container mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {/* 2 档媒介切换：图片 | 视频 */}
                     <div className="inline-flex items-center rounded-xl border border-border bg-pill p-0.5 text-xs">
@@ -1920,7 +1943,7 @@ export function Studio(props: {
 
                     <span className="mx-0.5 h-4 w-px bg-line" />
                     <span className="inline-flex items-center gap-1 px-1 text-xs tabular-nums text-fg-2" title="本次预计消耗额度">
-                      <Sparkles className="size-3 text-accent" strokeWidth={2} />
+                      <Sparkles className="size-3 text-fg-3" strokeWidth={2} />
                       {cost}
                     </span>
 
@@ -1952,8 +1975,8 @@ export function Studio(props: {
           ) : (
             /* 画布与工作流起步条（100% 真实画布 + 已发布工作流驱动，零假卡、零批量矩阵混入） */
             (() => {
-              const shownCanvases = recentCanvases.slice(0, teamWorkflows.length > 0 ? 2 : 3);
-              const wfSlots = Math.max(0, 3 - shownCanvases.length);
+              const shownCanvases = recentCanvases.slice(0, (teamWorkflows.length > 0 ? 2 : 3) - Number(carryCanvas));
+              const wfSlots = Math.max(0, 3 - shownCanvases.length - Number(carryCanvas));
               const shownWorkflows = teamWorkflows.slice(0, wfSlots);
               const hasRoomForAll = shownCanvases.length + shownWorkflows.length < 3;
               return (
@@ -1972,6 +1995,11 @@ export function Studio(props: {
                     </span>
                   </button>
 
+                  {carryCanvas && <button disabled={!!launchingCanvas} className="surface-card pressable flex h-36 flex-col items-start justify-between rounded-2xl border border-border bg-card p-4 text-left" onClick={()=>void launchNewCanvas("carry",product?.name?.slice(0,55)||"创作画布")}>
+                    <span className="line-clamp-2 text-xs text-fg-2">{userPrompt || skill?.name || product?.name || "当前素材"}</span>
+                    {carryRefs.length>1 && <span className="text-xs text-fg-3">仅连接首帧，其余素材单独放置</span>}
+                    <span className="text-sm font-medium">带入当前创作 →</span>
+                  </button>}
                   {shownCanvases.map((c) => (
                     <Link
                       key={c.id}
@@ -1979,7 +2007,7 @@ export function Studio(props: {
                       className="surface-card pressable flex h-36 flex-col justify-between rounded-2xl border border-border bg-card p-3.5 text-left"
                     >
                       <div className="flex w-full items-center justify-between text-xs">
-                        <span className="rounded-md bg-pill-active px-2 py-0.5 font-medium text-fg">已有画布</span>
+                        {c.cover?<img src={c.cover} alt="" className="h-14 w-20 rounded-lg object-cover"/>:<span className="rounded-md bg-pill-active px-2 py-0.5 font-medium text-fg">已有画布</span>}
                         <span className="text-[11px] text-fg-3 tabular-nums">{c.nodes} 节点</span>
                       </div>
                       <div className="w-full">
@@ -2033,31 +2061,36 @@ export function Studio(props: {
           )}
         </section>
 
-        <HomeSkills catalog={props} productId={isVideo ? videoStart?.productId : productId}
+        <HomeSkills workflow={teamWorkflows[0]} ranking={ranking} catalog={props} productId={isVideo ? videoStart?.productId : productId}
           apply={applySkill} onTask={() => void refresh()} />
 
-        <CaseWall catalog={props} workflows={teamWorkflows} productId={isVideo?videoStart?.productId:productId}
+        <CaseWall ranking={ranking} rerank={() => setRanking(undefined)} catalog={props} workflows={teamWorkflows} productId={isVideo?videoStart?.productId:productId}
           apply={applySkill} onTask={()=>void refresh()}/>
       </div>
       )}
 
-      {/* 滚动后底部悬浮回顶浮岛 */}
-      {homeSubView === "discover" && showMiniDock && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4">
-          <div className="fade-in pointer-events-auto flex items-center gap-2.5 rounded-full border border-border bg-elevated/92 py-1.5 pr-2 pl-3.5 text-xs shadow-float backdrop-blur-md">
-            <Sparkles className="size-3.5 text-accent" strokeWidth={2} />
-            <span className="text-fg-2">
-              {product ? `当前商品：${product.name.slice(0, 14)}` : "随时发起新主图"}
-            </span>
-            <span className="h-3.5 w-px bg-line" />
-            <button
-              type="button"
-              onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-              className="pressable inline-flex h-7 items-center gap-1 rounded-full bg-cta-bg px-3 font-semibold text-cta-fg hover:brightness-95"
-            >
-              回到创作浮岛 ↑
-            </button>
-          </div>
+      {homeSubView === "discover" && (
+        <div className="studio-return pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4" data-visible={showMiniDock}>
+          <button
+            type="button"
+            disabled={!showMiniDock}
+            className="flex items-center gap-2 rounded-full border border-border-strong bg-elevated/95 px-4 py-2.5 text-xs font-medium shadow-float backdrop-blur-md hover:bg-panel"
+            onClick={() => {
+              window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+              promptRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            {heroMode === "gen" && promptProduct ? (
+              <>
+                <ProductThumb product={promptProduct} checker={false} className="size-5 rounded-md" />
+                <span className="max-w-[35vw] truncate border-r border-line pr-3 text-fg-2 sm:max-w-48">{promptProduct.name}</span>
+                继续创作
+              </>
+            ) : (
+              <><Sparkles className="size-3.5 text-accent" />回到创作</>
+            )}
+            <ArrowUp className="size-3.5" />
+          </button>
         </div>
       )}
 

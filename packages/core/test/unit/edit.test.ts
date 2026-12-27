@@ -210,3 +210,12 @@ describe("编辑的图像处理", () => {
     expect([wide.width, wide.height]).toEqual([out2.edit.width, Math.round(out2.edit.height * 1.5)]);
   });
 });
+
+it("智能打光只按指定画幅居中裁切，消除和去文字仅接收结构化保护项",async()=>{
+  const src=await solid(800,600,"#805030");
+  const prep=await prepareEdit({op:"instruct",studio:{tool:"light",ratio:"4:5"}},src);
+  const [f]=await prep.finish([{data:src,mime:"image/png",width:800,height:600}]);
+  expect(await imageSize(f!.data)).toEqual({width:480,height:600});
+  expect(editPrompt("remove_text","",["包装文字与 Logo"])).toContain("保留包装");
+  expect(editPrompt("erase","其他指令")).not.toContain("其他指令");
+});

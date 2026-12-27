@@ -1,5 +1,7 @@
 "use client";
 
+import { useConsole } from "./console-state";
+
 import * as Popover from "@radix-ui/react-popover";
 import { EDIT_META, editOpsFor } from "@feiai/core/edit-ops";
 import {
@@ -20,6 +22,7 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import {Vision} from "../edit/vision";
 import { api } from "@/lib/client";
 import { toast } from "../toast";
 import { ConfirmDialog, ErrorNote, Field, SlideDrawer, btnPrimary, btnSecondary, btnSmall, inputCls } from "../ui";
@@ -123,19 +126,15 @@ export function Channels({
   hideAddButton?: boolean;
 }) {
   const router = useRouter();
-  const [selectedId, setSelectedId] = useState<string>(() =>
-    initialChannelId && channels.some((c) => c.id === initialChannelId) ? initialChannelId : (channels[0]?.id ?? ""),
-  );
+  const { channel: selectedId, setChannel: setSelectedId } = useConsole();
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [confirmDel, setConfirmDel] = useState<ConfirmAction>(null);
   const [error, setError] = useState<string | null>(null);
   const [tests, setTests] = useState<Record<string, TestResult | "busy">>({});
 
   useEffect(() => {
-    if (initialChannelId && channels.some((c) => c.id === initialChannelId)) {
-      setSelectedId(initialChannelId);
-    }
-  }, [initialChannelId, channels]);
+    if (initialChannelId) setSelectedId(initialChannelId);
+  }, [initialChannelId, setSelectedId]);
 
   useEffect(() => {
     if (createSignal && createSignal > 0) {
@@ -174,6 +173,7 @@ export function Channels({
 
   return (
     <div className="space-y-4">
+      <Vision/>
       {!secretReady && (
         <div role="alert" className="flex items-start gap-2.5 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-xs text-danger">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -215,6 +215,7 @@ export function Channels({
                 <button
                   key={ch.id}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => setSelectedId(ch.id)}
                   className={`flex w-full flex-col gap-1.5 rounded-2xl border p-3.5 text-left transition-all ${
                     selected

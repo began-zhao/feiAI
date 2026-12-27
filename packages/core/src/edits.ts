@@ -11,6 +11,7 @@ import { imageSize } from "./edit/image";
 import { EDIT_META, MIN_EDIT_SIDE, MAX_EDIT_SIDE, type EditOp } from "./edit/ops";
 import { listModels } from "./providers/registry";
 import { getStorage } from "./storage";
+import { findAigcLabel } from "./aigc";
 import { AppError, buildEditSpec } from "./task-spec";
 import { enqueueTasks } from "./tasks";
 import type { CreateEditBody } from "./validation";
@@ -22,13 +23,14 @@ export const MAX_MASK_BYTES = 5 * 1024 * 1024;
 export interface EditSource {
   key: string;
   resultId?: string;
+  generated?: boolean;
   productId?: string;
   width: number;
   height: number;
 }
 
 /** 找到原图并读出尺寸。作品库的结果团队内都能编辑；上传的图只能用自己的。 */
-export async function resolveEditSource(userId: string, source: CreateEditBody["source"]): Promise<EditSource> {
+export async function resolveEditSource(userId: string, source: CreateEditBody["source"], local = false): Promise<EditSource> {
   const db = getDb();
   let key: string | null | undefined;
   let resultId: string | undefined;
@@ -62,9 +64,9 @@ export async function resolveEditSource(userId: string, source: CreateEditBody["
   } catch {
     throw new AppError("invalid", "图片文件无法识别");
   }
-  if (Math.min(size.width, size.height) < MIN_EDIT_SIDE) throw new AppError("invalid", `图片太小了，边长至少 ${MIN_EDIT_SIDE} 像素`);
+  if (!local && Math.min(size.width, size.height) < MIN_EDIT_SIDE) throw new AppError("invalid", `图片太小了，边长至少 ${MIN_EDIT_SIDE} 像素`);
   if (Math.max(size.width, size.height) > MAX_EDIT_SIDE) throw new AppError("invalid", `图片太大了，边长不能超过 ${MAX_EDIT_SIDE} 像素`);
-  return { key, resultId, productId, ...size };
+  return { key, resultId, productId, ...size, generated: local && !!findAigcLabel(file.data) };
 }
 
 /** 保存蒙版：铺黑底转灰度，缩放到原图尺寸。白色（> 50%）是要改的区域。 */
@@ -115,6 +117,7 @@ export async function createEditTask(
     expand: body.expand,
     scale: body.scale,
     userPrompt: body.prompt,
+    protect: body.studio?.protect,
     count: body.count,
     width: source.width,
     height: source.height,
@@ -122,6 +125,7 @@ export async function createEditTask(
   buildEditSpec({ ...args, maskKey: meta.mask ? "pending" : undefined }, models);
   const maskKey = meta.mask ? await saveMask(userId, mask!, source.width, source.height) : undefined;
   const spec = buildEditSpec({ ...args, maskKey }, models);
+  if (body.studio) spec.input.edit!.studio = body.studio;
   const [task] = await getDb().transaction((tx) => enqueueTasks(tx, userId, [spec], opts));
   return task!;
 }

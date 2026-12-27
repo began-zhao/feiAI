@@ -22,7 +22,7 @@ test("工作台生成：先扣额度，出图后显示在最前面", async ({ de
   await page.getByRole("button", { name: new RegExp(product.sku) }).first().click();
 
   await page.getByRole("button", { name: "风格" }).click();
-  await page.getByRole("button", { name: scene.name }).first().click();
+  await page.getByTitle(scene.name,{exact:true}).first().click();
 
   await page.getByRole("button", { name: /\d+:\d+ · \d+张/ }).click();
   await page.getByRole("button", { name: "2 张" }).click();
@@ -41,7 +41,7 @@ test("工作台生成：先扣额度，出图后显示在最前面", async ({ de
 test("图生视频：有封面，文件支持 Range 读取", async ({ demo }) => {
   await demo.open("/studio");
   const sd = await demo.pageData("studio");
-  const product = sd.products.find((p: any) => p.sku === "DEMO-1023");
+  const product = sd.products.find((p: any) => p.imageUrl);
   const tpl = sd.templates.find((t: any) => t.tool === "video");
   const model = sd.models.find((m: any) => m.tools.includes("video"));
   const res = await demo.api("/api/tasks", {

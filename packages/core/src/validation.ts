@@ -31,6 +31,30 @@ export const createTaskSchema = z.object({
 const ratio = z.number().min(0).max(1);
 
 /** 图片编辑。蒙版（消除、局部重绘）作为文件和这些字段一起提交。 */
+const pct = z.number().min(0).max(100);
+const color = z.string().regex(/^#[0-9a-f]{6}$/i);
+export const localOps = ["crop","adjust","adapt","grid","background","shadow","match","replace"] as const;
+const studioRatio=z.string().regex(/^(?:[1-9]\d?|100):(?:[1-9]\d?|100)$/);
+export const studioStep = z.object({
+  outputIndex: z.int().min(0).max(35).optional(),
+  tool: z.enum([...localOps,"erase","inpaint","outpaint","upscale","instruct","remove_text","cutout","repair","light"]),
+  ratio: z.union([studioRatio,z.literal("原图")]).optional(),
+  sizes: z.array(studioRatio).min(1).max(7).optional(),
+  rotate: z.int().min(0).max(3).optional(), flip:z.boolean().optional(), flipY:z.boolean().optional(),
+  x:pct.optional(), y:pct.optional(), zoom:z.number().min(10).max(300).optional(),
+  cols:z.int().min(1).max(10).optional(), rows:z.int().min(1).max(10).optional(),
+  brightness:pct.optional(), contrast:pct.optional(), saturation:pct.optional(), warmth:pct.optional(), sharpen:pct.optional(),
+  color:color.optional(), endColor:color.optional(), strength:pct.optional(), soft:pct.optional(),
+  direction:z.number().min(-180).max(180).optional(), tone:pct.optional(),
+  fill:z.enum(["透明","白色","纯色","渐变","上传背景","AI 场景"]).optional(),
+  fit:z.enum(["裁剪","留白","扩图"]).optional(),
+  scene:z.enum(["柔光展台","日落窗景","林间晨光","自定义"]).optional(),
+  style:z.enum(["自然商业摄影","极简棚拍","暖调静物","接触阴影","投影","悬浮","倒影","柔光棚拍","自然窗光","高级轮廓光","硬光阴影","金属质感","通透逆光","暗调聚光","污点","划痕","褶皱","反光"]).optional(),
+  protect:z.array(z.enum(["主体","包装文字与 Logo","原色","结构"])).max(4).optional(),
+  scale:z.int().min(2).max(4).optional(),
+  expand:z.object({top:ratio,bottom:ratio,left:ratio,right:ratio}).optional(),
+});
+export type StudioStep = z.infer<typeof studioStep>;
 export const createEditSchema = z.object({
   source: z.object({
     kind: z.enum(["result", "upload", "product"]),
@@ -38,6 +62,7 @@ export const createEditSchema = z.object({
     /** 商品：编辑原图还是透明图 */
     image: z.enum(["original", "cutout"]).optional(),
   }),
+  studio: studioStep.optional(),
   op: z.enum(["cutout", "erase", "inpaint", "outpaint", "upscale", "instruct", "remove_text"]),
   providerId: z.string().min(1),
   modelId: z.string().min(1),
@@ -45,9 +70,12 @@ export const createEditSchema = z.object({
   count: z.number().int().min(1).max(4).default(1),
   expand: z.object({ top: ratio, bottom: ratio, left: ratio, right: ratio }).optional(),
   scale: z.number().int().min(2).max(4).optional(),
-});
+}).refine(({op,studio:s})=>!s||op===(s.tool==="repair"?"inpaint":s.tool==="light"||s.tool==="background"&&s.fill==="AI 场景"?"instruct":s.tool==="adapt"&&s.fit==="扩图"?"outpaint":s.tool),"步骤与编辑操作不匹配");
 export type CreateEditBody = z.infer<typeof createEditSchema>;
 
+export const referenceAngles=["正面","侧面","45°","俯视","特写"] as const;
+export const referenceSchema=z.object({angle:z.enum(referenceAngles),result:z.uuid().optional(),confirmed:z.literal("yes").optional()})
+  .refine(r=>!r.result||r.confirmed==="yes","请先核对商品外观与包装");
 export const createProductSchema = z.object({
   sku: z
     .string()
@@ -205,6 +233,7 @@ export const exportOptionsSchema = z.object({
 export type ExportOptions = z.infer<typeof exportOptionsSchema>;
 
 export const exportAssetsSchema = exportOptionsSchema.extend({
+  folders: z.record(z.uuid(), z.string().trim().min(1).max(120).refine(s => !/^\.+$/.test(s) && !/[\\/]/.test(s))).optional(),
   resultIds: z.array(z.uuid("id 无效")).min(1, "请至少选择一张图").max(500, "一次最多导出 500 张"),
 });
 
@@ -212,7 +241,7 @@ export const assetQuerySchema = z.object({
   scope: z.enum(["mine", "team"]).default("mine"),
   tool: z.enum(["scene", "white_bg", "free", "edit", "video"], "未知的类型").optional(),
   /** 默认只返回图片（画布、排版里选图用）；作品库传 all */
-  media: z.enum(["image", "video", "all"]).default("image"),
+  media: z.enum(["image", "video", "audio", "all"]).default("image"),
   q: z.string().trim().max(100).optional(),
   picked: z.enum(["1"]).optional(),
   cursor: z.string().max(100).optional(),
@@ -222,7 +251,10 @@ export const assetQuerySchema = z.object({
 
 const uuid = z.uuid("id 无效");
 const pos = z.object({ x: z.number().finite(), y: z.number().finite() });
-const nodeBase = { id: z.string().min(1).max(64), position: pos };
+const nodeBase = {
+  groupId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).optional(),
+  groupColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  label: z.string().max(60).optional(), section: z.string().max(60).optional(), id: z.string().min(1).max(64), position: pos };
 const promptText = z.string().max(2000, "提示词最多 2000 字");
 
 /** 按节点类型校验 data，保证存下来和拿去运行的图结构都是对的。多余字段会被丢掉。 */
@@ -232,8 +264,14 @@ const graphNode = z.discriminatedUnion("type", [
   z.object({ ...nodeBase, type: z.literal("prompt"), data: z.object({ text: promptText }) }),
   z.object({
     ...nodeBase,
+    type:z.literal("media"), data:z.object({id:uuid,source:uuid.optional(),node:z.string().max(64).optional()})
+  }),
+  z.object({
+    ...nodeBase,
     type: z.literal("image"),
     data: z.object({
+      derived: z.object({ node: z.string().min(1).max(64), result: uuid.optional() }).optional(),
+      binding: z.object({angle:z.enum(referenceAngles),productId:uuid.optional(),id:uuid.optional()}).optional(),
       ref: z.object({ kind: z.enum(["result", "upload"]), id: uuid, url: z.string().max(500).optional() }).optional(),
     }),
   }),
@@ -241,6 +279,7 @@ const graphNode = z.discriminatedUnion("type", [
     ...nodeBase,
     type: z.literal("generate"),
     data: z.object({
+      skill: z.object({ name: z.string().max(160), prompt: promptText }).optional(),
       prompt: promptText.optional(),
       modelKey: z.string().max(200).optional(),
       ratio: z.enum(["1:1", "3:4", "9:16", "16:9"]),
@@ -255,6 +294,7 @@ const graphNode = z.discriminatedUnion("type", [
     type: z.literal("edit"),
     data: z.object({
       op: z.enum(["outpaint", "upscale", "instruct", "remove_text", "cutout"]),
+      skill: z.object({ name: z.string().max(160), prompt: promptText }).optional(),
       prompt: promptText.optional(),
       modelKey: z.string().max(200).optional(),
       count: z.number().int().min(1).max(4),
@@ -271,6 +311,7 @@ const graphNode = z.discriminatedUnion("type", [
     ...nodeBase,
     type: z.literal("video"),
     data: z.object({
+      skill: z.object({ name: z.string().max(160), prompt: promptText }).optional(),
       prompt: promptText.optional(),
       modelKey: z.string().max(200).optional(),
       ratio: z.enum(["1:1", "3:4", "9:16", "16:9"]),
@@ -285,6 +326,8 @@ const graphNode = z.discriminatedUnion("type", [
   z.object({ ...nodeBase, type: z.literal("export"), data: z.object({}) }),
 ], { error: "未知的节点类型" });
 const graphEdge = z.object({
+  subjectId: uuid.optional(),
+  purpose: z.enum(["商品主体", "风格", "构图", "场景"]).optional(),
   id: z.string().min(1).max(160),
   source: z.string().min(1).max(64),
   target: z.string().min(1).max(64),
@@ -301,6 +344,7 @@ export const canvasGraphSchema = z.object({
 /** 运行画布：mode 见 @feiai/core/canvas-graph 的 RunMode。 */
 export const runCanvasSchema = z.object({
   graph: canvasGraphSchema,
+  expected: z.object({ ids: z.array(z.string()).max(300), cost: z.number().int().nonnegative() }).optional(),
   mode: z.enum(["nodes", "changed", "all"]),
   nodeIds: z.array(z.string().min(1).max(64)).max(300).default([]),
 });
@@ -352,6 +396,7 @@ export const workflowFormSchema = z.object({
 });
 
 export const publishWorkflowSchema = z.object({
+  groupId: nodeBase.groupId,
   name: z.string().trim().min(1, "请填写工作流名称").max(40),
   description: z.string().trim().max(200).default(""),
   graph: canvasGraphSchema,

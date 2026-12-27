@@ -7,6 +7,8 @@ import { toTaskView } from "@/lib/views";
 /**
  * 提交图片编辑（multipart）：body 是参数 JSON，mask 是蒙版 PNG（消除、局部重绘时必传，白色是要改的区域）。
  */
+export const GET=route(async()=>Response.json({balance:(await apiUser()).creditBalance}));
+
 export const POST = route(async (req: Request) => {
   const user = await apiUser();
   const form = await req.formData();

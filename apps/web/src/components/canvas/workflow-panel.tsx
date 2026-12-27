@@ -43,6 +43,9 @@ const smallInput =
  */
 export function WorkflowPanel({
   graph,
+  canvasId,
+  dependencies,
+  previews,
   lookups,
   templateById,
   draft,
@@ -56,6 +59,9 @@ export function WorkflowPanel({
   onClose,
   onLocate,
 }: {
+  canvasId: string;
+  dependencies: string[];
+  previews: import("./results").Work[];
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
   lookups: Lookups;
   templateById: Map<string, TemplateView>;
@@ -104,7 +110,8 @@ export function WorkflowPanel({
     const n = byId.get(id);
     if (!n) return "";
     if (isGen(n)) return names.get(id) ?? NODE_META[n.type].label;
-    if (n.type === "template") return `${NODE_META.template.label}${n.data.templateId ? ` · ${templateById.get(n.data.templateId)?.name ?? "已删除"}` : ""}`;
+    if (n.type === "template")
+      return `${NODE_META.template.label}${n.data.templateId ? ` · ${templateById.get(n.data.templateId)?.name ?? "已删除"}` : ""}`;
     if (n.type === "prompt") return `${NODE_META.prompt.label}${n.data.text.trim() ? ` · ${n.data.text.trim().slice(0, 10)}` : ""}`;
     return NODE_META[n.type].label;
   };
@@ -129,15 +136,33 @@ export function WorkflowPanel({
           {published ? `工作流 v${published.version}` : "发布为工作流"}
           {published && dirty && <span className="ml-2 align-middle text-[11px] font-normal text-accent-text">有未发布修改</span>}
         </h2>
-        <button type="button" onClick={onClose} aria-label="关闭发布面板" className="grid size-7 place-items-center rounded-lg text-fg-2 hover:bg-hover hover:text-fg">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="关闭发布面板"
+          className="grid size-7 place-items-center rounded-lg text-fg-2 hover:bg-hover hover:text-fg"
+        >
           <X className="size-4" strokeWidth={1.75} />
         </button>
       </div>
 
       <div className="thin-scroll flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4">
+        {dependencies.length > 0 && (
+          <div className="rounded-xl bg-pill p-3 text-xs leading-5">
+            自动带入上游 · {dependencies.length}
+            <p className="text-fg-2">{dependencies.join("、")}</p>
+          </div>
+        )}
+        {previews.length > 0 && (
+          <div className="flex gap-2">
+            {previews.map((r) => (
+              <img key={r.id} className="size-12 rounded-xl object-cover" alt={r.label} src={r.posterUrl ?? r.url} />
+            ))}
+          </div>
+        )}
         <p className="text-xs leading-relaxed text-fg-3">
           团队成员可在「批量生产」中复用此链路：画布中的
-          <b className="font-medium text-fg-2"> 商品节点会自动替换为批量勾选的每个 SKU</b>，输出结果直接进入审核矩阵。
+          <b className="font-medium text-fg-2"> 商品节点会自动替换为批量勾选的每个 SKU</b>，输出结果直接进入选图页。
         </p>
 
         <div className="flex flex-col gap-3">
@@ -171,7 +196,7 @@ export function WorkflowPanel({
         <section>
           <h3 className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-fg">
             <Layers className="size-3.5 text-fg-2" strokeWidth={1.75} />
-            输出列 <span className="font-normal text-fg-3">对应审核矩阵的列</span>
+            输出内容 <span className="font-normal text-fg-3">对应选图页的列</span>
           </h3>
           {generates.length === 0 ? (
             <p className="text-xs text-fg-3">还没有生成或视频节点</p>
@@ -287,15 +312,16 @@ export function WorkflowPanel({
           </ul>
         ) : (
           <p className="mb-3 text-xs text-fg-2">
-            单 SKU 预估：{plan.run.length} 步 · {[plan.images && `${plan.images} 张图`, plan.videos && `${plan.videos} 条视频`].filter(Boolean).join(" · ")} · 约{" "}
+            单 SKU 预估：{plan.run.length} 步 ·{" "}
+            {[plan.images && `${plan.images} 张图`, plan.videos && `${plan.videos} 条视频`].filter(Boolean).join(" · ")} · 约{" "}
             <b className="font-semibold text-fg tabular-nums">{plan.cost}</b> 点
           </p>
         )}
         <ErrorNote>{error}</ErrorNote>
-        {done && published ? (
+        {(done || upToDate) && published ? (
           <div role="status" className="mb-2.5 rounded-xl bg-success-soft px-3 py-2 text-xs text-success-text">
             已发布 v{published.version}。
-            <Link href={`/batch/new?workflow=${published.id}`} className="ml-1 font-semibold underline-offset-2 hover:underline">
+            <Link href={`/batch/new?workflow=${published.id}&canvas=${canvasId}`} className="ml-1 font-semibold underline-offset-2 hover:underline">
               去批量生产 →
             </Link>
           </div>

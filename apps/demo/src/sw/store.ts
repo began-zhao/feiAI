@@ -25,6 +25,7 @@ export interface PoolItem {
 }
 
 export interface DemoState {
+  productRefs?:Record<string,import("@/lib/types").ProductReference[]>;
   data: DemoDataset;
   books?: import("@/lib/library").Books;
   /** 预置结果池（载入数据集时算好，之后不变） */
@@ -76,8 +77,39 @@ function buildPool(d: DemoDataset): PoolItem[] {
   return pool;
 }
 
+function normalizeSamples(data: DemoDataset, pool?: PoolItem[]) {
+  const cutout = data.models.find(m => m.editOps?.includes("cutout"));
+  if (!cutout || cutout.creditsPerImage > 0) {
+    if (cutout) cutout.editOps = cutout.editOps?.filter(op => op !== "cutout");
+    data.models.push({...data.models[0]!,providerId:"local",providerName:"浏览器演示",name:"本地抠图 · 演示",id:"demo-cutout",tools:["edit"],editOps:["cutout"],creditsPerImage:0});
+  }
+  // 修正旧样例中香薰蜡烛误用的水杯视频，保留本地精选和批次。
+  const candle = data.results.find(r => r.id === "70000001-1111-4111-8111-000000000035");
+  if (candle?.storageKey === "results/60000001-1111-4111-8111-000000000098/0.webm") {
+    const task = data.tasks.find(t => t.id === candle.taskId);
+    const cachedVideo = pool?.find(v => v.productId === task?.input.productId && v.storageKey === candle.storageKey);
+    candle.storageKey = "batch-samples/candle.webm";
+    candle.posterKey = "batch-samples/candle.webp";
+    if (cachedVideo) {
+      cachedVideo.storageKey = candle.storageKey;
+      cachedVideo.posterKey = candle.posterKey;
+    }
+  }
+  // 早期样例记录的是任务预设的 5 秒，剪辑边界应与交付的视频文件一致。
+  for (const item of [...data.results, ...(pool ?? [])]) {
+    if (item.type !== "video" || !item.storageKey) continue;
+    if (/^samples\/move-(0|2|3|4|7|12|17|23|26)\.mp4$/.test(item.storageKey)) item.durationMs = 6000;
+    if (item.storageKey === "results/60000001-1111-4111-8111-000000000098/0.webm") item.durationMs = 2000;
+  }
+  // 旧演示数据和浏览器中已保存的副本使用逗号分隔主辅色。
+  for (const t of data.templates) {
+    if (t.swatch?.includes(",")) t.swatch = t.swatch.replace(",", "/");
+  }
+}
+
 async function seed(): Promise<DemoState> {
   const data = await fetchJson<DemoDataset>("/demo/data.json");
+  normalizeSamples(data);
   await files.clear();
   return { data, books:data.books, pool: buildPool(data), clock: Date.now(), finishAt: {}, counters: {} };
 }
@@ -85,6 +117,7 @@ async function seed(): Promise<DemoState> {
 async function load(): Promise<DemoState> {
   if (cached && checked) return cached;
   const saved = cached ?? (await kv.get<DemoState>(STATE_KEY)) ?? null;
+  if (saved) normalizeSamples(saved.data, saved.pool);
   let state = saved;
   if (!checked) {
     try {

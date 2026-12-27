@@ -1,4 +1,4 @@
-import { eq, getDb, results, tasks } from "@feiai/db";
+import { eq, getDb, results, tasks,products,productReferences } from "@feiai/db";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { GraphEdge, GraphNode } from "../../src/canvas/graph";
 import {
@@ -24,7 +24,13 @@ beforeEach(async () => {
   s = await seed();
 });
 
-const edge = (source: string, target: string, port: string): GraphEdge => ({ id: `${source}-${target}`, source, target, sourceHandle: port, targetHandle: port });
+const edge = (source: string, target: string, port: string): GraphEdge => ({
+  id: `${source}-${target}`,
+  source,
+  target,
+  sourceHandle: port,
+  targetHandle: port,
+});
 
 /** 商品 + 场景模板 → g1（2 张）→ g2（g1 的图当参考，加一句描述） */
 function chain(productId: string, templateId: string, g1Prompt = "") {
@@ -38,6 +44,23 @@ function chain(productId: string, templateId: string, g1Prompt = "") {
 }
 
 describe("画布", () => {
+  it("范围和报价变化不会扣费，仅运行指定分支和缺失的上游", async () => {
+    const canvas = await createCanvas(s.admin.id, "分组");
+    const graph = chain(s.p1.id, s.scene.id);
+    graph.nodes.push({
+      id: "other",
+      type: "generate",
+      position: { x: 0, y: 450 },
+      data: { prompt: "另一个分支", ratio: "1:1", count: 1, taskIds: [] },
+    });
+    const submit = (ids: string[], cost: number) => runCanvas(s.admin.id, canvas.id, graph, "changed", ["g2"], { ids, cost });
+    await expect(submit(["g2"], 8)).rejects.toThrow("费用已变化");
+    await expect(submit(["g1", "g2"], 20)).rejects.toThrow("费用已变化");
+    expect(await balance(s.admin.id)).toBe(1000);
+    const run = await submit(["g1", "g2"], 24);
+    expect(run.runs.map((r) => r.nodeId)).toEqual(["g1", "g2"]);
+    expect(await balance(s.admin.id)).toBe(976);
+  });
   it("上游失败后漏掉通知，重复检查也只给下游退一次额度", async () => {
     const canvas = await createCanvas(s.admin.id, "测试");
     const run = await runCanvas(s.admin.id, canvas.id, chain(s.p1.id, s.scene.id), "all");
@@ -90,7 +113,9 @@ describe("画布", () => {
     await drain();
     for (const r of first.runs) (g.nodes.find((n) => n.id === r.nodeId)!.data as { taskIds: string[] }).taskIds.push(r.taskId);
 
-    await getDb().update(tasks).set({ input: { ...(await taskRow(first.runs[0]!.taskId)).input, sig: "legacy" } })
+    await getDb()
+      .update(tasks)
+      .set({ input: { ...(await taskRow(first.runs[0]!.taskId)).input, sig: "legacy" } })
       .where(eq(tasks.id, first.runs[0]!.taskId));
     await expect(runCanvas(s.admin.id, canvas.id, g, "changed")).rejects.toThrow("所有生成节点都是最新的");
     (g.nodes.find((n) => n.id === "g2")!.data as { prompt: string }).prompt = "换成雪景";
@@ -149,7 +174,9 @@ describe("批量生产（商品 × 模板）", () => {
 
   it(`单个批次最多 ${MAX_BATCH_IMAGES} 张`, async () => {
     const many = Array.from({ length: 60 }, () => crypto.randomUUID());
-    await expect(make({ productIds: many, templateIds: [s.scene.id, s.scene2.id, s.white.id, s.push.id], countPerItem: 2 })).rejects.toThrow(/最多 400 张/);
+    await expect(make({ productIds: many, templateIds: [s.scene.id, s.scene2.id, s.white.id, s.push.id], countPerItem: 2 })).rejects.toThrow(
+      /最多 400 张/,
+    );
   });
 
   it("重跑一格、挑图、打包", async () => {
@@ -187,6 +214,41 @@ describe("批量生产（商品 × 模板）", () => {
 });
 
 describe("工作流", () => {
+  it("角度跟随 SKU，缺图整批拒绝且不扣费", async()=>{
+    const db=getDb();
+    const canvas=await createCanvas(s.admin.id,"角度");
+    const g=chain(s.p1.id,s.scene.id);
+    const add=async(p:typeof s.p1)=>(await db.insert(productReferences).values({productId:p.id,angle:"正面",storageKey:p.originalImageKey!,addedBy:s.admin.id}).returning())[0]!;
+    const a=await add(s.p1);
+    g.nodes.push({id:"angle",type:"image",position:{x:0,y:220},data:{binding:{angle:"正面",id:a.id,productId:s.p1.id}}});
+    g.edges.push({...edge("angle","g1","image"),purpose:"商品主体"});
+    const wf=await publishWorkflow(s.admin.id,canvas.id,{name:"角度",description:"",graph:g,form:{outputs:[{node:"g1",label:"主图"}],fields:[]}});
+    const run=()=>createWorkflowBatch({userId:s.admin.id,name:"测试",workflowId:wf.id,productIds:[s.p1.id,s.p2.id],values:{}});
+    await expect(run()).rejects.toThrow(/BAG-2.*正面参考图/);
+    expect(await balance(s.admin.id)).toBe(1000);
+    const b=await add(s.p2);
+    const batch=await run();
+    const rows=await db.select().from(tasks).where(eq(tasks.batchId,batch.id));
+    for(const r of [a,b]){
+      const t=rows.find(t=>t.input.productId===r.productId&&t.input.nodeId==="g1");
+      expect(t?.input.refPlan).toContainEqual({referenceId:r.id,key:r.storageKey});
+    }
+    expect(await balance(s.admin.id)).toBe(952);
+  });
+  it("100 个 SKU 全量预检与实际排队和点数一致",async()=>{
+    const ids=(await getDb().insert(products).values(Array.from({length:100},(_,i)=>({sku:"LOAD-"+i,name:"测试 "+i,createdBy:s.admin.id,originalImageKey:s.p1.originalImageKey}))).returning({id:products.id})).map(r=>r.id);
+    const canvas=await createCanvas(s.admin.id,"批量100");
+    const g=chain(s.p1.id,s.scene.id);
+    g.nodes.pop();g.edges.pop();
+    const n=g.nodes[2]!;
+    if(n.type==="generate")n.data.count=1;
+    const wf=await publishWorkflow(s.admin.id,canvas.id,{name:"百款",description:"",graph:g,form:{outputs:[{node:"g1",label:"主图"}],fields:[]}});
+    const batch=await createWorkflowBatch({userId:s.admin.id,name:"百款",workflowId:wf.id,productIds:ids,values:{}});
+    const rows=await getDb().select().from(tasks).where(eq(tasks.batchId,batch.id));
+    expect(new Set(rows.map(t=>t.input.productId))).toEqual(new Set(ids));
+    expect(rows).toHaveLength(100);
+    expect(await balance(s.admin.id)).toBe(200);
+  });
   async function publish() {
     const canvas = await createCanvas(s.admin.id, "两步出图");
     const g = chain(s.p1.id, s.scene.id);
@@ -200,7 +262,13 @@ describe("工作流", () => {
 
   it("发布后其他成员可以拿去批量：每个商品整张图跑一遍，中间步骤不进矩阵", async () => {
     const wf = await publish();
-    const batch = await createWorkflowBatch({ userId: s.member.id, name: "夜景素材", workflowId: wf.id, productIds: [s.p1.id, s.p2.id], values: { "t.templateId": s.scene2.id } });
+    const batch = await createWorkflowBatch({
+      userId: s.member.id,
+      name: "夜景素材",
+      workflowId: wf.id,
+      productIds: [s.p1.id, s.p2.id],
+      values: { "t.templateId": s.scene2.id },
+    });
     const rows = await getDb().select().from(tasks).where(eq(tasks.batchId, batch.id));
     expect(rows).toHaveLength(4);
     expect(rows.filter((t) => t.status === "blocked")).toHaveLength(2);
@@ -221,6 +289,27 @@ describe("工作流", () => {
     const base = { userId: s.member.id, name: "x", workflowId: wf.id, productIds: [s.p1.id] };
     await expect(createWorkflowBatch({ ...base, values: { "t.templateId": 123 } })).rejects.toThrow("「场景」的值不对");
     await expect(createWorkflowBatch({ ...base, productIds: [crypto.randomUUID()], values: {} })).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("分组发布只包含上游，重命名只更新同一分组，原工作流仍可用于批次", async () => {
+    const w = await publish();
+    const graph = chain(s.p1.id, s.scene.id);
+    const save = (groupId: string, name: string) =>
+      publishWorkflow(s.admin.id, w.canvasId!, {
+        groupId,
+        name,
+        description: "",
+        graph: { ...graph, nodes: graph.nodes.map((n) => ({ ...n, groupId: n.id === "g1" ? "a" : n.id === "g2" ? "b" : undefined })) },
+        form: { outputs: [{ node: groupId === "a" ? "g1" : "g2", label: "成图" }], fields: [] },
+      });
+    const a = await save("a", "早春");
+    const b = await save("b", "夜景");
+    expect(a.graph.nodes.map((n) => n.id)).not.toContain("g2");
+    expect(b.graph.nodes.map((n) => n.id)).toContain("g1");
+    expect(new Set([w.id, a.id, b.id]).size).toBe(3);
+    expect(await save("a", "初夏")).toMatchObject({ id: a.id, version: 2 });
+    const batch = await createWorkflowBatch({ userId: s.member.id, name: "旧版", workflowId: w.id, productIds: [s.p1.id], values: {} });
+    expect(batch.workflowId).toBe(w.id);
   });
 
   it("再次发布同一个画布：版本号加一", async () => {

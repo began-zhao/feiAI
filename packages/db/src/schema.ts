@@ -22,7 +22,7 @@ export const taskStatus = pgEnum("task_status", ["blocked", "queued", "running",
 export const creditReason = pgEnum("credit_reason", ["grant", "reserve", "refund", "adjust"]);
 /** 工作台里的工具，对应左侧工具格。edit：图片编辑（消除、重绘、扩图、放大……），具体操作在 input.edit.op。 */
 export const toolKind = pgEnum("tool_kind", ["scene", "white_bg", "model", "video", "copy", "free", "edit"]);
-export const resultType = pgEnum("result_type", ["image", "video", "text"]);
+export const resultType = pgEnum("result_type", ["image", "video", "text", "audio"]);
 /**
  * 商品透明图的状态。none：没有图或没开自动抠图；pending / running：排队、处理中（worker 用本地模型抠图）；
  * done：自动抠图完成；failed：失败（cutoutError 有原因）；manual：用户自己上传的透明图，换原图前不会被覆盖。
@@ -190,8 +190,8 @@ export const batches = pgTable(
 
 /** 画布的图结构，由前端定义，后端只做大小和基本形状校验后原样保存。 */
 export type CanvasGraph = {
-  nodes: { id: string; type: string; position: { x: number; y: number }; data: Record<string, unknown> }[];
-  edges: { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }[];
+  nodes: { id: string; type: string; label?: string; section?: string; groupId?: string; groupColor?: string; position: { x: number; y: number }; data: Record<string, unknown> }[];
+  edges: { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null; purpose?: "商品主体" | "风格" | "构图" | "场景" }[];
   viewport?: { x: number; y: number; zoom: number };
 };
 
@@ -216,7 +216,7 @@ export type WorkflowFormData = {
 
 /**
  * 工作流：从画布发布、团队共享的流程（借鉴 InvokeAI 的工作流 + 表单）。
- * 一个画布最多对应一个工作流，在画布里再次发布会覆盖并升级版本号。
+ * 整张画布使用空作用域，每个分组独立发布。
  */
 export const workflows = pgTable(
   "workflows",
@@ -226,6 +226,7 @@ export const workflows = pgTable(
     canvasId: uuid("canvas_id").references(() => canvases.id, { onDelete: "set null" }),
     name: text("name").notNull(),
     description: text("description").notNull().default(""),
+    scope: text("scope").notNull().default(""),
     /** 去掉运行记录的图 */
     graph: jsonb("graph").$type<CanvasGraph>().notNull(),
     form: jsonb("form").$type<WorkflowFormData>().notNull(),
@@ -234,7 +235,7 @@ export const workflows = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("workflows_canvas_idx").on(t.canvasId).where(sql`${t.canvasId} is not null`),
+    uniqueIndex("workflows_canvas_scope_idx").on(t.canvasId, t.scope),
     index("workflows_updated_idx").on(t.updatedAt),
   ],
 );
@@ -319,6 +320,7 @@ export type VideoMode = "first_frame" | "first_last" | "text_to_video" | "omni_r
 type StudioFrame = { kind: "result" | "upload" | "product"; id: string };
 
 export type TaskInput = {
+  mediaEdit?:{operation:string;from:number;to:number};
   /** 工作台保留可重新校验的素材引用，复用时不能直接提交存储路径。 */
   frames?: { firstFrame?: StudioFrame; lastFrame?: StudioFrame; references?: StudioFrame[] };
   prompt: string;
@@ -355,6 +357,7 @@ export type EditOp = "cutout" | "erase" | "inpaint" | "outpaint" | "upscale" | "
 
 /** 编辑任务的参数。原图是 referenceImageKeys 的第一张。 */
 export type TaskEdit = {
+  studio?: Record<string, unknown>;
   op: EditOp;
   /** 蒙版（灰度 PNG，白色是要改的区域），消除和局部重绘用 */
   maskKey?: string;
@@ -370,7 +373,7 @@ export type TaskEdit = {
 };
 
 export type TaskRefSlot =
-  | { key: string; resultId?: string; uploadId?: string; product?: true }
+  | { key: string; resultId?: string; uploadId?: string; referenceId?: string; product?: true }
   | { task: string };
 
 export const tasks = pgTable(
@@ -447,6 +450,16 @@ export const results = pgTable(
 export type User = typeof users.$inferSelect;
 export type Product = typeof products.$inferSelect;
 export type Template = typeof templates.$inferSelect;
+export const productReferences = pgTable("product_references", {
+  id:id(),
+  productId:uuid("product_id").notNull().references(()=>products.id,{onDelete:"cascade"}),
+  angle:text("angle").notNull(),
+  storageKey:text("storage_key").notNull(),
+  resultId:uuid("result_id").references(()=>results.id,{onDelete:"cascade"}),
+  addedBy:uuid("added_by").notNull().references(()=>users.id),
+  createdAt:createdAt(),
+},t=>[uniqueIndex("product_ref_result_idx").on(t.productId,t.resultId)]);
+
 export type Task = typeof tasks.$inferSelect;
 export type Batch = typeof batches.$inferSelect;
 export type Canvas = typeof canvases.$inferSelect;

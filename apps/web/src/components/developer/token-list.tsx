@@ -6,7 +6,7 @@ import { useState } from "react";
 import { api } from "@/lib/client";
 import type { AdminApiTokenView, ApiTokenView } from "@/lib/types";
 import { toast } from "../toast";
-import { ConfirmDialog, Dialog, ErrorNote, Field, btnPrimary, btnSecondary, btnSmall, inputCls } from "../ui";
+import { ConfirmDialog, Dialog, ErrorNote, Field, SlideDrawer, btnPrimary, btnSecondary, btnSmall, inputCls } from "../ui";
 import { CodeBlock, CopyButton } from "./code";
 
 const fmt = (n: number) => n.toLocaleString("zh-CN");
@@ -213,7 +213,7 @@ function CreateTokenDialog({ open, onClose, onCreated }: { open: boolean; onClos
   }
 
   return (
-    <Dialog
+    <SlideDrawer
       open={open}
       onClose={() => {
         setError(null);
@@ -258,7 +258,7 @@ function CreateTokenDialog({ open, onClose, onCreated }: { open: boolean; onClos
           </button>
         </div>
       </form>
-    </Dialog>
+    </SlideDrawer>
   );
 }
 

@@ -20,6 +20,6 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   if (text.length > MAX_BYTES) throw new HttpError(413, "画布内容太大，请拆分成多个画布");
   const body = runCanvasSchema.parse(JSON.parse(text));
   const graph = body.graph as { nodes: GraphNode[]; edges: GraphEdge[] };
-  const result = await runCanvas(user.id, id, graph, body.mode, body.nodeIds);
+  const result = await runCanvas(user.id, id, graph, body.mode, body.nodeIds, body.expected);
   return NextResponse.json({ runs: result.runs, skipped: result.skipped, tasks: result.tasks.map(toTaskView) }, { status: 201 });
 });

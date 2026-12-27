@@ -37,6 +37,13 @@ export const EDIT_META: Record<EditOp, EditOpMeta> = {
   cutout: { label: "抠图", hint: "去掉背景，得到透明底 PNG（本机处理，不消耗额度）", mask: false, prompt: "none", multi: false, canvas: true },
 };
 
+export function centerCrop(width:number,height:number,ratio:string){
+  const [a,b]=ratio.split(":").map(Number);
+  const w=Math.max(1,Math.min(width,Math.round(height*a!/b!)));
+  const h=Math.max(1,Math.min(height,Math.round(width*b!/a!)));
+  return {width:w,height:h,left:Math.floor((width-w)/2),top:Math.floor((height-h)/2)};
+}
+
 export const isMaskOp = (op: EditOp) => EDIT_META[op].mask;
 
 /** 扩图每边最多扩出原图尺寸的 100%（百炼的上限是 2 倍）。 */
@@ -106,7 +113,7 @@ export function nearestRatio(width: number, height: number): "1:1" | "3:4" | "9:
  * 发给模型的提示词。消除、去文字用固定的指令；局部重绘和指令编辑以用户的描述为主，
  * 加一句「其他保持不变」——指令式模型（Seedream、Gemini）不加这句容易把整张图重画。
  */
-export function editPrompt(op: EditOp, userPrompt: string | undefined): string {
+export function editPrompt(op: EditOp, userPrompt: string | undefined, protect?: string[]): string {
   const text = userPrompt?.trim() ?? "";
   switch (op) {
     case "erase":
@@ -123,7 +130,7 @@ export function editPrompt(op: EditOp, userPrompt: string | undefined): string {
     case "instruct":
       return `${text}。除此之外保持画面其他内容、商品外观和构图不变`;
     case "remove_text":
-      return "去掉图片上所有的文字、水印和 Logo，用周围的内容自然补全，保持其他内容不变";
+      return protect?.includes("包装文字与 Logo") ? "仅清除画面背景和贴纸中的文字，保留包装上的所有文字与 Logo" : "去掉图片上所有的文字、水印和 Logo，用周围的内容自然补全，保持其他内容不变";
     case "cutout":
       return "抠图";
   }

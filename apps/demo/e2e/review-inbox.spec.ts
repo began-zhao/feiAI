@@ -1,0 +1,31 @@
+import { expect, test } from "./fixtures";
+
+test("同事确认：常驻入口、协作详情和完成记录", async ({ demo, page }) => {
+  await demo.open("/admin?tab=members");
+  const search = page.getByLabel("搜索姓名或邮箱");
+  await search.fill("admin");
+  const trigger = page.getByRole("button", { name: "同事确认", exact: true });
+  await trigger.click();
+  const inbox = page.getByRole("dialog", { name: "同事确认" });
+  await expect(inbox.getByText("我发起的")).toBeVisible();
+  await expect(inbox.getByText("已完成")).toBeVisible();
+  const { body } = await demo.api("/api/library");
+  const pending = body.reviews.find((r: { group: string }) => r.group === "pending");
+  expect(pending).toBeDefined();
+  await expect(trigger).toHaveText("1");
+  await inbox.getByRole("button", { name: /待我确认/ }).click();
+  await inbox.getByText(pending.latest.text, { exact: false }).first().click();
+  await page.getByRole("button", { name: "可以用" }).click();
+  await expect(page.getByRole("button", { name: "协作 · 已确认" })).toBeVisible();
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(search).toHaveValue("admin");
+  await expect(page).toHaveURL(/admin\?tab=members$/);
+  await trigger.click();
+  await inbox.getByRole("button", { name: "已完成" }).click();
+  await expect(inbox.getByText(pending.title, { exact: true }).first()).toBeVisible();
+  await inbox.getByRole("button", { name: "关闭" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await trigger.click();
+  await expect(inbox).toBeInViewport({ ratio: 0.99 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

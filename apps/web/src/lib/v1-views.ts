@@ -23,7 +23,7 @@ export function toV1Result(r: Result, origin: string) {
     width: r.width,
     height: r.height,
     posterUrl: r.type === "video" ? v1FileUrl(origin, r.posterKey) : null,
-    durationMs: r.type === "video" ? r.durationMs : null,
+    durationMs: r.type === "video" || r.type==="audio" ? r.durationMs : null,
     text: r.type === "text" ? r.text : null,
   };
 }
@@ -42,7 +42,8 @@ export function toV1Task(t: TaskWithResults, origin: string) {
     cost: t.cost,
     count: t.input.count,
     aspectRatio: t.tool === "edit" ? null : t.input.aspectRatio,
-    duration: t.tool === "video" ? (t.input.duration ?? 5) : null,
+    sourceResultId:t.sourceResultId,mediaEdit:t.input.mediaEdit,
+    duration: t.input.mediaEdit ? (t.input.mediaEdit.to-t.input.mediaEdit.from) : t.tool === "video" ? (t.input.duration ?? 5) : null,
     prompt: t.input.userPrompt ?? null,
     productId: t.input.productId ?? null,
     templateId: t.input.templateId ?? null,

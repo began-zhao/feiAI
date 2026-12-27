@@ -169,37 +169,45 @@ export function LayoutList({ layouts }: { layouts: LayoutSummaryView[] }) {
             </button>
           </div>
         ) : (
-          <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <ul className="grid grid-cols-2 items-start gap-x-4 gap-y-7 sm:flex sm:flex-wrap">
             {visible.map((l) => (
               <li
                 key={l.id}
-                className="group relative overflow-hidden rounded-2xl border border-border bg-panel transition-colors hover:border-border-strong"
+                className="group relative min-w-0 sm:min-w-36"
+                style={{
+                  flexGrow: l.width / l.height,
+                  flexBasis: 212 * l.width / l.height,
+                  maxWidth: `min(100%, max(144px, ${300 * l.width / l.height}px))`,
+                }}
               >
-                <Link href={`/layouts/${l.id}`} className="block p-2.5">
-                  <div className="studio-stage mb-2.5 grid aspect-square place-items-center overflow-hidden rounded-xl border border-line p-2">
+                <Link href={`/layouts/${l.id}`} className="block rounded-2xl focus-visible:outline-offset-4">
+                  <div className="relative overflow-hidden rounded-2xl bg-surface after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-line after:ring-inset">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={l.thumbUrl}
                       alt={`${l.name} 缩略图`}
                       loading="lazy"
-                      className="max-h-full max-w-full rounded-md object-contain shadow-sm transition-transform duration-300 group-hover:scale-[1.03]"
-                      style={{ aspectRatio: `${l.width} / ${l.height}` }}
+                      width={l.width}
+                      height={l.height}
+                      className="block h-auto max-h-[300px] w-full object-contain"
                     />
                   </div>
-                  <div className="truncate px-1 text-[13px] font-medium text-fg">{l.name}</div>
-                  <div className="mt-0.5 px-1 text-[11.5px] text-fg-3 tabular-nums">
-                    {l.width}×{l.height} · {l.layerCount} 图层 · {l.author}
+                  <div className="mt-3 truncate px-0.5 text-[13px] font-semibold text-fg" title={l.name}>{l.name}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 px-0.5 text-[11.5px] text-fg-3">
+                    <span className="tabular-nums">{l.width} × {l.height}</span>
+                    <span>{l.layerCount} 图层</span>
+                    <span className="truncate sm:ml-auto" title={l.author}>{l.author}</span>
                   </div>
                 </Link>
 
-                <div className="absolute top-4 right-4 flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100">
+                <div className="absolute top-2.5 right-2.5 flex gap-1 rounded-full bg-black/60 p-1 text-white opacity-0 backdrop-blur-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
                   <button
                     type="button"
                     aria-label={`复制 ${l.name}`}
                     title="复制排版"
                     disabled={busy === l.id}
                     onClick={() => void duplicate(l)}
-                    className="glass-sm grid size-7 place-items-center rounded-lg text-fg-2 transition-colors hover:text-fg"
+                    className="grid size-7 place-items-center rounded-full transition-colors hover:bg-white/20"
                   >
                     <Copy className="size-3.5" />
                   </button>
@@ -210,7 +218,7 @@ export function LayoutList({ layouts }: { layouts: LayoutSummaryView[] }) {
                       title="删除排版"
                       disabled={busy === l.id}
                       onClick={() => setDeleting(l)}
-                      className="glass-sm grid size-7 place-items-center rounded-lg text-fg-2 transition-colors hover:text-danger"
+                      className="grid size-7 place-items-center rounded-full transition-colors hover:bg-white/20 hover:text-red-300"
                     >
                       <Trash2 className="size-3.5" />
                     </button>

@@ -19,6 +19,8 @@ import * as tasksRoute from "@/app/api/v1/tasks/route";
 import * as templatesRoute from "@/app/api/v1/templates/route";
 import * as uploadsRoute from "@/app/api/v1/uploads/route";
 import * as workflowsRoute from "@/app/api/v1/workflows/route";
+import * as localImages from "@/app/api/v1/edits/local/route";
+import * as localMedia from "@/app/api/v1/media/local/route";
 import * as mcpRoute from "@/app/api/mcp/route";
 
 const ORIGIN = "http://feiai.test";
@@ -291,6 +293,54 @@ describe("远程 MCP（/api/mcp）", () => {
     const list = await rpc("tools/list");
     const names = list.json.result.tools.map((t: { name: string }) => t.name).sort();
     expect(names).toEqual(MCP_TOOLS.filter((t) => !t.localOnly).map((t) => t.name).sort());
+  });
+
+  it("保存本地精修结果后可通过 MCP 核对商品参考、移除并归入批次", async () => {
+    const productId = s.p1.id;
+    const form = new FormData();
+    form.set("body", JSON.stringify({ source: { kind: "product", id: productId }, step: { tool: "adjust", brightness: 65 } }));
+    form.set("file", new Blob([new Uint8Array(await productImage("#336699", false))], {type: "image/png"}), "adjust.png");
+    const saved = await localImages.POST(req("/api/v1/edits/local", { form }));
+    expect(saved.status).toBe(201);
+    const { task } = await body(saved);
+    expect(task).toMatchObject({ productId, cost: 0 });
+    const call = async (name: string, args: object) => {
+      const res = await rpc("tools/call", { name, arguments: args });
+      expect(res.json.result.isError, res.json.result.content[0].text).not.toBe(true);
+      return JSON.parse(res.json.result.content[0].text);
+    };
+    const result = task.results[0].id;
+    await call("confirm_product_reference", { productId, result, confirmed: true, angle: "正面" });
+    const { items } = await call("list_product_references", { productId });
+    expect(items).toMatchObject([{ angle: "正面", result }]);
+    await call("remove_product_reference", { productId, ref: items[0].id });
+    expect((await call("list_product_references", { productId })).items).toEqual([]);
+    const batch = await call("group_retouch_results", { name: "精修确认", ids: [task.id] });
+    expect(batch.id).toBeTruthy();
+  });
+
+  it("本地视频保存拒绝错误轨道，返回零点版本并支持分段下载", async () => {
+    const json = { tool: "video", ...s.video, productId: s.p1.id, templateId: s.push.id, aspectRatio: "3:4", count: 1, duration: 5 };
+    const { task } = await body(await tasksRoute.POST(req("/api/v1/tasks", { json })));
+    await drain();
+    const result = (await body(await taskRoute.GET(req("/api/v1/tasks/" + task.id), ctx({id: task.id})))).task.results[0];
+    const read = (url: string, headers?: Record<string, string>) => {
+      const path = new URL(url).pathname;
+      return filesRoute.GET(req(path, { headers }), ctx({key: path.slice("/api/v1/files/".length).split("/")}));
+    };
+    const file = await (await read(result.url)).arrayBuffer();
+    const submit = (audio: boolean) => {
+      const form = new FormData();
+      form.set("body", JSON.stringify({source: result.id, operation: audio ? "提取原声" : "视频静音", from: 0, to: 5}));
+      form.set("file", new Blob([file], { type: audio ? "audio/webm" : "video/webm" }), "clip.webm");
+      return localMedia.POST(req("/api/v1/media/local", { form }));
+    };
+    expect((await submit(true)).status).toBe(400);
+    const saved = await submit(false);
+    expect(saved.status).toBe(201);
+    const version = (await body(saved)).task;
+    expect(version).toMatchObject({ cost: 0, sourceResultId: result.id, mediaEdit: {operation: "视频静音"} });
+    expect((await read(version.results[0].url, { range: "bytes=0-50" })).status).toBe(206);
   });
 
   it("工具调用走同一套接口：查额度、提交生成（记下 Token）", async () => {

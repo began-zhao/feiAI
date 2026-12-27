@@ -1,15 +1,16 @@
 "use client";
-import { Inbox } from "./library/work";
 
 import * as Popover from "@radix-ui/react-popover";
 import { Code2, KeyRound, LogOut, Settings } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "@/lib/client";
+import { useConsole } from "./admin/console-state";
 import { toast } from "./toast";
 import { Dialog, ErrorNote, Field, btnPrimary, btnSecondary, inputCls } from "./ui";
 
 export function UserMenu({ name, email, role }: { name: string; email: string; role: string }) {
+  const { setScope } = useConsole();
   const [open, setOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
 
@@ -53,7 +54,6 @@ export function UserMenu({ name, email, role }: { name: string; email: string; r
               </div>
               <div className="mt-0.5 truncate text-xs text-fg-3">{email}</div>
             </div>
-            <Inbox close={()=>setOpen(false)}/>
             <div className="mb-1 border-t border-line" />
 
             {role === "admin" ? (
@@ -65,6 +65,12 @@ export function UserMenu({ name, email, role }: { name: string; email: string; r
               <Link href="/developer" className={itemCls} onClick={() => setOpen(false)}>
                 <Code2 className="size-4 text-fg-3" strokeWidth={1.75} />
                 <span>API 与 MCP</span>
+              </Link>
+            )}
+            {role === "admin" && (
+              <Link href="/admin?tab=tokens" className={itemCls} onClick={() => { setScope("mine"); setOpen(false); }}>
+                <Code2 className="size-4 text-fg-3" strokeWidth={1.75} />
+                我的 Token 与 MCP
               </Link>
             )}
             <button

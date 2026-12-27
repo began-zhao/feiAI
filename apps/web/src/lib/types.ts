@@ -3,6 +3,7 @@
 export type TaskStatus = "blocked" | "queued" | "running" | "succeeded" | "failed" | "canceled";
 
 export interface TaskView {
+  referenceResultId?: string;
   audio?: boolean;
   frames?: import("@feiai/db").TaskInput["frames"];
   frameUrls?: string[];
@@ -35,6 +36,7 @@ export interface TaskView {
 }
 
 export interface EditInfoView {
+  studio?: import("@feiai/core/validation").StudioStep;
   op: EditOpName;
   /** 在哪张结果上编辑的（原图是上传图 / 商品图时为空） */
   sourceResultId: string | null;
@@ -44,6 +46,7 @@ export interface EditInfoView {
 
 /** 编辑器里的一张图：作品库结果、上传图或商品图。 */
 export interface EditImageView {
+  picked?: boolean;
   kind: "result" | "upload" | "product";
   id: string;
   /** 商品：原图还是透明图 */
@@ -66,7 +69,7 @@ export interface ResultView {
   batchSource?:string;
   id: string;
   url: string;
-  type: "image" | "video";
+  type: "image" | "video" | "audio";
   /** 视频封面 */
   posterUrl: string | null;
   durationMs: number | null;
@@ -74,6 +77,8 @@ export interface ResultView {
   height: number | null;
   picked: boolean;
 }
+
+export interface ProductReference { id:string;angle:string;url:string;result?:string }
 
 export interface ProductView {
   id: string;
@@ -142,6 +147,9 @@ export interface BatchSummaryView {
   products: number;
   /** 矩阵格数（商品 × 列） */
   cells: number;
+  pending: number;
+  works: number;
+  covers: { url: string | null; video: boolean; videoUrl: string | null }[];
   succeeded: number;
   failed: number;
   active: number;
@@ -168,6 +176,7 @@ export interface ColumnView {
 }
 
 export interface BatchDetailView {
+  credits: number;
   id: string;
   name: string;
   kind: BatchKind;
@@ -189,6 +198,7 @@ export interface WorkflowFieldView {
 }
 
 export interface WorkflowView {
+  scope?: "canvas" | "group";
   id: string;
   name: string;
   description: string;
@@ -205,7 +215,7 @@ export interface WorkflowView {
 export interface AssetView {
   id: string;
   url: string;
-  type: "image" | "video";
+  type: "image" | "video" | "audio";
   posterUrl: string | null;
   durationMs: number | null;
   width: number | null;

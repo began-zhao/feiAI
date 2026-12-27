@@ -9,7 +9,7 @@ export { editSourceParam, parseEditSource } from "./edit-source";
 /** 读出原图的地址、尺寸和说明。没有权限或不存在时返回 null。 */
 export async function loadEditSource(userId: string, source: CreateEditBody["source"]): Promise<EditImageView | null> {
   try {
-    const s = await resolveEditSource(userId, source);
+    const s = await resolveEditSource(userId, source,true);
     let label = "上传的图片";
     if (source.kind === "product") {
       const [p] = await getDb().select({ sku: products.sku }).from(products).where(eq(products.id, source.id));
@@ -23,15 +23,16 @@ export async function loadEditSource(userId: string, source: CreateEditBody["sou
 }
 
 /** 编辑记录。最初那张图是上传图 / 商品图时，从第一个编辑任务的原图还原出来。 */
-export async function loadEditHistory(resultId: string): Promise<EditHistoryView> {
+export async function loadEditHistory(resultId: string,userId:string): Promise<EditHistoryView> {
   const h = await editHistory(resultId);
   const versions = h.versions.map((v) => toTaskView({ ...v.task, results: v.results }));
   let root: EditImageView | null = null;
   if (h.rootResultId) {
     const [r] = await getDb().select().from(results).where(eq(results.id, h.rootResultId));
-    if (r?.storageKey) root = { kind: "result", id: r.id, url: fileUrl(r.storageKey)!, width: r.width ?? 0, height: r.height ?? 0, label: "原图" };
+    if (r?.storageKey) root = { kind: "result", id: r.id, url: fileUrl(r.storageKey)!, width: r.width ?? 0, height: r.height ?? 0, label: "原图",picked:r.picked };
   } else if (h.versions[0]) {
-    root = originOf(h.versions[0].task);
+    const first=h.versions[0].task;
+    if(first.input.edit?.origin?.kind!=="upload"||first.userId===userId)root = originOf(first);
   }
   return { root, versions };
 }
