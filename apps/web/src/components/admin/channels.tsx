@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { AudioSettings } from "./audio-settings";
 import {Vision} from "../edit/vision";
 import { api } from "@/lib/client";
 import { toast } from "../toast";
@@ -174,6 +175,7 @@ export function Channels({
   return (
     <div className="space-y-4">
       <Vision/>
+      <AudioSettings channels={channels}/>
       {!secretReady && (
         <div role="alert" className="flex items-start gap-2.5 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-xs text-danger">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />

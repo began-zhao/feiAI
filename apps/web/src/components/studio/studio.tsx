@@ -1831,7 +1831,7 @@ export function Studio(props: {
                                     onClick={() => setAudio(true)}
                                     className={`h-7 rounded-lg text-[11px] font-medium ${audio ? "bg-pill-active text-fg" : "text-fg-3"}`}
                                   >
-                                    音效开
+                                    模型原声开
                                   </button>
                                   <button
                                     type="button"

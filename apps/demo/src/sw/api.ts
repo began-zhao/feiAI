@@ -39,7 +39,7 @@ import { toAssetView, toBatchSummaryView, toLayoutSummaryView, toProductView, to
 import { z } from "zod";
 import type { DemoUser } from "./dataset";
 import { exportZip } from "./export";
-import {recording,recordingSpec} from "@/lib/recording";
+import {compositionProduct,recording,recordingSpec} from "@/lib/recording";
 import {files as mediaFiles} from "./idb";
 import { saveImage, serveFile, serveFont } from "./files";
 import { HttpError, handleError, json } from "./http";
@@ -297,13 +297,40 @@ on("POST", "/api/uploads", async ({ req, s }) => {
 });
 
 on("GET","/api/vision",()=>json({model:null}));
+on("GET", "/api/films", () => json({ online: false, demo: true, jobs: [] }));
+on("POST", "/api/films", () => json({ error: "演示站只提供本机 WebM 导出" }, 400));
+on("GET", "/api/admin/audio", () => json({ demo: true, routes: [] }));
+on("PUT", "/api/admin/audio", () => json({ error: DEMO_ONLY }, 400));
+on("GET", "/api/audio", ({ s }) =>
+  json({
+    demo: true,
+    sample:
+      s.data.results.find(
+        (r) =>
+          r.type === "video" &&
+          r.storageKey?.endsWith(".mp4") &&
+          s.data.tasks.some((t) => t.id === r.taskId && t.input.productId?.endsWith("0004")),
+      )?.id ?? s.data.results.find((r) => r.type === "video" && r.storageKey)?.id,
+    model: null,
+    voices: ["惠惠", "康康", "瑶瑶", "Zira"],
+    profiles:[["惠惠","女声","青年","中文","轻柔"],["康康","男声","成年","中文","沉稳"],["瑶瑶","女声","成年","中文","清晰"],["Zira","女声","成年","英语","清晰"]].map(([id,gender,age,language,traits])=>({id,gender,age,language,traits})),
+    price: 0,
+  }),
+);
+on("POST", "/api/audio", () => json({ error: "演示站仅支持本地示例" }, 400));
 on("POST","/api/vision",()=>json({error:"演示站仅提供免费本地分析"},400));
 on("POST","/api/media/local",async({s,req})=>{
   const {body,bytes,result,ext}=await recording(await req.formData());
-  const original=s.data.results.find(r=>r.id===body.source&&r.type==="video"&&r.storageKey);
+  if(body.sources?.some(id=>!s.data.results.some(r=>r.id===id&&r.storageKey)))throw new HttpError(404,"成片素材已失效");
+  const original=s.data.results.find(r=>r.id===(body.source??body.sources?.[0])&&(!body.source||r.type==="video")&&r.storageKey);
   const source=s.data.tasks.find(t=>t.id===original?.taskId);
-  if(!original||!source)throw new HttpError(404,"原片已失效，请重新选择视频");
-  const spec=recordingSpec(body,source.input,original.durationMs,result);
+  if(body.source&&(!original||!source))throw new HttpError(404,"原片已失效，请重新选择视频");
+  const spec=recordingSpec(body,source?.input,body.source?original?.durationMs??null:null,result);
+  if(body.sources){
+    const ids=new Set(body.sources);
+    const sources=new Set(s.data.results.filter(r=>ids.has(r.id)).map(r=>r.taskId));
+    spec.input.productId=compositionProduct(s.data.tasks.filter(t=>sources.has(t.id)).map(t=>t.input));
+  }
   const task=enqueueTasks(s,[spec])[0]!;
   task.status="succeeded";
   task.finishedAt=new Date();

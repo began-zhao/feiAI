@@ -19,6 +19,10 @@ const TOOL_LABEL: Record<string, string> = {
 const ACTIVE_STATES = new Set(["queued", "running", "blocked"]);
 
 function taskLabel(t: TaskView): string {
+  if (t.provider === "film") return t.model;
+  if(t.soundRole)return "AI "+t.soundRole;
+  if(t.provider.startsWith("speech-"))return "AI 配音";
+  if(t.provider==="local"&&t.tool==="video")return t.model;
   if (t.edit) return `${TOOL_LABEL.edit} · ${editLabel(t)}`;
   return TOOL_LABEL[t.tool] ?? t.tool;
 }
@@ -40,9 +44,10 @@ function taskHref(t: TaskView): string {
 }
 
 function taskSourceTag(t: TaskView): string {
+  if (t.provider === "film") return "成片合成";
   if (t.batchId) return "批量";
   if (t.canvasId) return "画布";
-  return "工作台";
+  return t.soundRole?"音频创作":t.provider==="local"&&t.tool==="video"?"媒体处理":"工作台";
 }
 
 export function TaskQueuePopover() {

@@ -139,6 +139,15 @@ export async function ensureAigcLabel(
   if (file.mime === "image/png" && isPng) return { data: insertPngXmp(file.data, xmp), outcome: "added" };
   if (file.mime === "image/jpeg" && isJpeg) return { data: insertJpegXmp(file.data, xmp), outcome: "added" };
   if (file.mime === "video/mp4" && isMp4(file.data)) return { data: appendMp4Xmp(file.data, xmp), outcome: "added" };
+  if (file.mime === "audio/wav" && file.data.toString("ascii", 0, 4) === "RIFF") {
+    const payload = Buffer.from(xmp);
+    const header = Buffer.alloc(8);
+    header.write("_PMX");
+    header.writeUInt32LE(payload.length, 4);
+    const data = Buffer.concat([file.data, header, payload, Buffer.alloc(payload.length % 2)]);
+    data.writeUInt32LE(data.length - 8, 4);
+    return { data, outcome: "added" };
+  }
   if (file.mime === "video/webm" || file.mime === "audio/webm") {
     const data = appendWebmTags(file.data, { AIGC: JSON.stringify(newAigcLabel(produceId)) });
     return data ? { data, outcome: "added" } : { data: file.data, outcome: "unsupported" };

@@ -123,7 +123,7 @@ export function useReview(asset: AssetView, open: boolean) {
   const [pending, setPending] = useState(false);
   const [focused, focus] = useState<number>();
   const input = useRef<HTMLTextAreaElement>(null);
-  const video = useRef<HTMLVideoElement>(null);
+  const video = useRef<HTMLMediaElement>(null);
   const bubbles = useRef(new Map<number, HTMLDivElement>());
   const pins = useRef(new Map<number, HTMLButtonElement>());
   const members = data?.members.filter((m) => m.id !== data.me) ?? [];
@@ -374,7 +374,7 @@ export function ReviewPanel({
                       <X />
                       取消标注
                     </>
-                  ) : asset.type==="audio"?<audio src={asset.url} controls/>:asset.type === "video" ? (
+                  ) : asset.type === "audio" || asset.type === "video" ? (
                     <>
                       <Clock />
                       标记此刻

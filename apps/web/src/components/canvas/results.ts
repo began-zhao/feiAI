@@ -24,6 +24,14 @@ export function collectWorks(
   const sources = new Map<string, string>();
   for (const n of nodes) {
     const base = { nodeId: n.id, label: labels.get(n.id)!, groupId: n.groupId ?? "", section: n.section ?? "未分组" };
+    if(n.type==="audio"||n.type==="movie"){
+      for(const id of [...n.data.versions].reverse()){
+        const r=derived.get(id);
+        if(!r||seen.has(id))continue;
+        seen.add(id);
+        items.push({...base,...r,sku:r.sku??"未关联商品",history:id!==n.data.versions.at(-1),derived:true});
+      }
+    }
     if(n.type==="media"){
       const r=derived.get(n.data.id);
       if(r&&!seen.has(r.id)){

@@ -12,6 +12,8 @@ import * as editsRoute from "@/app/api/v1/edits/route";
 import * as filesRoute from "@/app/api/v1/files/[...key]/route";
 import * as meRoute from "@/app/api/v1/me/route";
 import * as modelsRoute from "@/app/api/v1/models/route";
+import * as publicAudio from "@/app/api/v1/audio/route";
+import * as publicFilms from "@/app/api/v1/films/route";
 import * as openapiRoute from "@/app/api/v1/openapi.json/route";
 import * as productsRoute from "@/app/api/v1/products/route";
 import * as taskRoute from "@/app/api/v1/tasks/[id]/route";
@@ -286,6 +288,19 @@ describe("远程 MCP（/api/mcp）", () => {
     expect((await rpc("tools/list", {}, `feiai_${"y".repeat(32)}`)).status).toBe(401);
   });
 
+  it("音频和成片接口强制认证，拒绝定制音色和未知授权字段，MCP 可查报价", async () => {
+    expect((await publicAudio.GET(req("/api/v1/audio", { token: null }))).status).toBe(401);
+    const options = await body(await publicAudio.GET(req("/api/v1/audio")));
+    expect(options).not.toHaveProperty("managed");
+    expect(options).not.toHaveProperty("custom");
+    const call = await rpc("tools/call", { name: "list_audio_models", arguments: {} });
+    expect(JSON.parse(call.json.result.content[0].text)).toEqual(options);
+    const json = { model: "a", voice: "managed:" + crypto.randomUUID(), cost: 1, language: "Auto", text: "test" };
+    expect((await publicAudio.POST(req("/api/v1/audio", { method: "POST", json }))).status).toBe(403);
+    expect((await publicAudio.POST(req("/api/v1/audio", { method: "POST", json: { ...json, brand: "test" } }))).status).toBe(400);
+    expect((await publicFilms.POST(req("/api/v1/films", { method: "POST", token: null, json: {} }))).status).toBe(401);
+  });
+
   it("initialize 和 tools/list：远程版不提供读写本地文件的工具", async () => {
     const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     expect(init.status).toBe(200);
@@ -341,6 +356,17 @@ describe("远程 MCP（/api/mcp）", () => {
     const version = (await body(saved)).task;
     expect(version).toMatchObject({ cost: 0, sourceResultId: result.id, mediaEdit: {operation: "视频静音"} });
     expect((await read(version.results[0].url, { range: "bytes=0-50" })).status).toBe(206);
+    const compose = (sources:string[])=>{
+      const form=new FormData();
+      form.set("body",JSON.stringify({operation:"成片合成",from:0,to:5,sources}));
+      form.set("file",new Blob([file],{type:"video/webm"}),"movie.webm");
+      return localMedia.POST(req("/api/v1/media/local",{form}));
+    };
+    expect((await compose([])).status).toBe(400);
+    expect((await compose([crypto.randomUUID()])).status).toBe(404);
+    const movie=await compose([result.id]);
+    expect(movie.status).toBe(201);
+    expect((await body(movie)).task).toMatchObject({cost:0,composition:{sources:[result.id]},mediaEdit:{operation:"成片合成"}});
   });
 
   it("工具调用走同一套接口：查额度、提交生成（记下 Token）", async () => {

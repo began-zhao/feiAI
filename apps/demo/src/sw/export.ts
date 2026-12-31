@@ -98,7 +98,7 @@ export async function exportZip(
           const it = named[next++]!;
           const file = await readFile(it.storageKey).catch(() => null);
           if (!file) continue;
-          if (file.type.startsWith("video/") || /\.(mp4|webm|weba|mov)$/i.test(it.storageKey)) {
+          if (file.type.startsWith("video/") || /\.(mp4|webm|weba|mov|wav)$/i.test(it.storageKey)) {
             await add(`${it.folder}/${it.name}.${extOf(it.storageKey)}`, file);
             return;
           }

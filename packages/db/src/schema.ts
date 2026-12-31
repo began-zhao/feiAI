@@ -315,11 +315,57 @@ export const channelModels = pgTable(
   (t) => [uniqueIndex("channel_models_unique").on(t.channelId, t.model)],
 );
 
+export const audioRoutes = pgTable("audio_routes", {
+  role: text("role").primaryKey(),
+  channelId: uuid("channel_id").references(() => channels.id, { onDelete: "set null" }),
+  protocol: text("protocol").notNull(),
+  model: text("model").notNull(),
+  voices: text("voices").array().notNull(),
+  price: integer("price").notNull(),
+  enabled: boolean("enabled").notNull().default(false),
+});
+
+export const voiceGrants = pgTable("voice_grants", {
+  id: id(),
+  owner: uuid("owner").notNull().references(() => users.id),
+  kind: text("kind").$type<"设计" | "复刻">().notNull(),
+  name: text("name").notNull(),
+  brand: text("brand").notNull(),
+  canvas: uuid("canvas").notNull(),
+  purpose: text("purpose").notNull(),
+  expires: timestamp("expires", { withTimezone: true }).notNull(),
+  status: text("status").notNull(),
+  model: text("model").notNull(),
+  endpoint: text("endpoint").notNull(),
+  sample: text("sample"),
+  proof: text("proof"),
+  remote: text("remote"),
+  prompt: text("prompt"),
+  nextCheck: timestamp("next_check", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: createdAt(),
+}, t => [index("voice_grants_owner_idx").on(t.owner), index("voice_grants_check_idx").on(t.status, t.nextCheck)]);
+
+export const voiceEvents = pgTable("voice_events", {
+  id: id(),
+  grant: uuid("grant_id").notNull().references(() => voiceGrants.id),
+  actor: uuid("actor").references(() => users.id),
+  action: text("action").notNull(),
+  task: uuid("task_id"),
+  createdAt: createdAt(),
+}, t => [index("voice_events_grant_idx").on(t.grant, t.createdAt)]);
+
 export type VideoMode = "first_frame" | "first_last" | "text_to_video" | "omni_ref";
 
 type StudioFrame = { kind: "result" | "upload" | "product"; id: string };
 
+export const mediaWorkers = pgTable("media_workers", {
+  id: uuid("id").primaryKey(),
+  lastSeen: timestamp("last_seen", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type TaskInput = {
+  speech?: { pitch?:number; mood?:"舒缓"|"活泼"; movie?:string; clip?:string; brand?:string; purpose?:string; voice:string; language:string; endpoint:string; role?:"配音"|"配乐"|"音效"|"字幕";seconds?:number };
+  composition?: { sources: string[]; node?: string; timeline?: unknown };
   mediaEdit?:{operation:string;from:number;to:number};
   /** 工作台保留可重新校验的素材引用，复用时不能直接提交存储路径。 */
   frames?: { firstFrame?: StudioFrame; lastFrame?: StudioFrame; references?: StudioFrame[] };

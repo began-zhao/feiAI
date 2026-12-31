@@ -99,7 +99,11 @@ export function v1Error(status: number, code: V1ErrorCode, message: string, head
 }
 
 export function toV1Error(err: unknown): Response {
-  if(err instanceof HttpError)return v1Error(err.status,err.status===404?"not_found":"invalid_request",err.message);
+  if (err instanceof HttpError) {
+    const code: V1ErrorCode = err.status === 404 ? "not_found" : err.status === 403 ? "forbidden"
+      : err.status === 409 ? "conflict" : err.status >= 500 ? "internal" : "invalid_request";
+    return v1Error(err.status, code, err.message);
+  }
   if (err instanceof V1Error) return v1Error(err.status, err.code, err.message, err.headers);
   if (err instanceof ZodError) {
     const issue = err.issues[0];

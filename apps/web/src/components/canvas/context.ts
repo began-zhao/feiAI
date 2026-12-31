@@ -35,7 +35,7 @@ export interface CanvasContextValue {
   uploadImage: (id: string, file: File) => Promise<void>;
   preview: (url: string, title: string, items?: ResultView[], nodeId?: string, resultId?: string) => void;
   openPort: (id: string, port: PortType, side: "source" | "target", x: number, y: number) => void;
-  decorate: (id: string) => { label?: string; choosing: boolean; eligible: boolean; chosen: boolean; multiple: boolean };
+  decorate: (id: string) => { label?: string;timelineSource:boolean; choosing: boolean; eligible: boolean; chosen: boolean; multiple: boolean };
   toggleReference: (source: string) => void;
   attach: (id: string, kind: "product" | "asset" | "upload") => void;
   referenceEdges: (id: string) => (GraphEdge & { url?: string; bound?: boolean })[];
@@ -49,6 +49,7 @@ export interface CanvasContextValue {
   /** 进入皇家蓝「画布参考 / 标注」状态锁 */
   enterSelectMode: (nodeId: string) => void;
   /** 标星沉淀结果到资产中心 */
+  film:(id:string,mode?:import('./film/editor').FilmMode,auto?:boolean)=>void;
   review: (id:string)=>void;
   branch: (id:string,kind:"video"|"generate")=>void;
   creative: (nodeId: string, tool?: import("./creative-tools").CreativeState["tool"], frameMode?: import("./creative-tools").CreativeState["frameMode"]) => void;

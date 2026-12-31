@@ -24,6 +24,9 @@ import {
   Wand2,
   ZoomIn,
 } from "lucide-react";
+import { Wave } from "./film/editor";
+import { stamp,takePlayback } from "./film/media";
+import { Pause,Clapperboard,AudioLines } from "lucide-react";
 import { NodeTools } from "./creative-tools";
 import { memo, useState, useRef, useLayoutEffect } from "react";
 import { TemplateSwatch } from "@/components/template-swatch";
@@ -82,7 +85,7 @@ function MediaShell({
   children: React.ReactNode;
 }) {
   const { roleOf, openNodeMenu, decorate, toggleReference } = useCanvas();
-  const { label, choosing, eligible, chosen, multiple } = decorate(id);
+  const { label, choosing, eligible, chosen, multiple,timelineSource } = decorate(id);
   const role = roleOf(id);
 
   return (
@@ -132,6 +135,7 @@ function MediaShell({
         <span className="flex min-w-0 items-center gap-1.5 font-medium text-fg">
           {(dotClass.includes("accent") || dotClass.includes("danger")) && <span className={`size-1.5 shrink-0 rounded-full ${dotClass}`} />}
           <span className="truncate">{label || title}</span>
+          {timelineSource&&<span draggable className="nodrag cursor-grab whitespace-nowrap rounded-full bg-accent-soft px-2 py-1 text-[10px] text-accent-text" onDragStart={e=>{e.dataTransfer.setData("application/film",id);e.dataTransfer.effectAllowed="copy"}}>拖入时间线</span>}
         </span>
         <button
           type="button"
@@ -204,7 +208,7 @@ function Port({ port, side, top }: { port: PortType; side: "source" | "target"; 
   const id = useNodeId();
   const { openPort } = useCanvas();
   const start = useRef<{ x: number; y: number } | null>(null);
-  const name = { product: "商品", image: "图片", text: "提示词", template: "模板", video: "视频" }[port];
+  const name = { product: "商品", image: "图片", text: "提示词", template: "模板", video: "视频", audio:"音频" }[port];
   return (
     <Handle
       type={side}
@@ -439,7 +443,7 @@ function GenMediaNode({
     starResult,
     quickExport,
     spawnEditNode,
-    creative,refine,
+    creative,refine,film,
     review,
     branch,
     run,
@@ -478,6 +482,7 @@ function GenMediaNode({
           </button>
         </>
       )}
+      {isVid&&<button className={barBtn} onClick={()=>film(id)}><Clapperboard/>编辑成片</button>}
       <NodeTools kind={isVid ? "video" : "result"} button={barBtn} launch={(tool, mode) => creative(id, tool, mode)} />
       <button disabled={selectedRes.picked} onClick={() => void starResult(selectedRes.id)} className={barBtn + " !text-accent"}>
         <Star size={12} />
@@ -785,14 +790,177 @@ export const ExportNode = memo(function ExportNode({ id, selected }: NodeProps<F
 });
 
 function MediaNode({id,data,selected}:NodeProps<FlowNode & {type:"media"}>){
-  const {media,creative,preview}=useCanvas();
+  const {media,creative,preview,film}=useCanvas();
   const asset=media.get(data.id);
-  return <MediaShell id={id} title={asset?.type==="audio"?"原声音频":"视频素材"} dotClass={asset?"bg-success":"bg-fg-3"} selected={selected} width={248} toolbar={asset?<>{asset.type==="video"&&<NodeTools kind="video" button={barBtn} launch={(tool,mode)=>creative(id,tool,mode)}/>}<a className={barBtn} href={asset.url} download>下载文件</a></>:null}>
+  return <MediaShell id={id} title={asset?.type==="audio"?"原声音频":"视频素材"} dotClass={asset?"bg-success":"bg-fg-3"} selected={selected} width={248} toolbar={asset?<><button className={barBtn} onClick={()=>film(id)}>{asset.type==="video"?"编辑成片":"加入成片"}</button>{asset.type==="video"&&<NodeTools kind="video" button={barBtn} launch={(tool,mode)=>creative(id,tool,mode)}/>}<a className={barBtn} href={asset.url} download>下载文件</a></>:null}>
     {!asset?<a className="block p-3 text-xs text-fg-3" href="/assets">素材加载中或已失效 · 查看资产中心</a>:asset.type==="audio"?<audio className="nodrag w-full" controls preload="none" src={asset.url}/>:<video className="nodrag max-h-72 w-full rounded-xl" poster={asset.posterUrl??undefined} src={asset.url} controls playsInline preload="metadata" onDoubleClick={()=>preview(asset.url,"视频素材",[asset])}/>}
+    {asset&&asset.type!=="image"&&<Out port={asset.type}/>}
     {data.source && <span className="block pt-2 text-xs text-fg-3">派生版本 · 保留原片</span>}
   </MediaShell>
 }
+function AudioNode({ id, data, selected }: NodeProps<FlowNode & { type: "audio" }>) {
+  const { media } = useCanvas();
+  const asset = media.get(data.versions.at(-1) ?? "");
+  const ref = useRef<HTMLAudioElement>(null);
+  const gain=useRef<GainNode|null>(null);
+  const frame=useRef(0);
+  const current = useRef(data);
+  current.current = data;
+  function syncPlayback(){
+    const el=ref.current;
+    if(!el||el.paused)return;
+    const data=current.current;
+    const fade=Math.min(data.fade,data.length/2),out=Math.min(data.fadeOut??data.fade,data.length/2);
+    const t=(el.currentTime-data.offset)/data.speed;
+    if(t>=data.length){
+      el.currentTime=data.offset;
+      seek(0);
+      if(!data.loop){el.pause();return;}
+    }else seek(Math.max(0,t));
+    if(gain.current)gain.current.gain.value=data.gain*Math.max(0,Math.min(1,fade?t/fade:1,out?(data.length-t)/out:1));
+    frame.current=requestAnimationFrame(syncPlayback);
+  }
+  useLayoutEffect(()=>{
+    const el=ref.current;
+    seek(0);
+    play(false);
+    return ()=>{
+      el?.pause();
+      cancelAnimationFrame(frame.current);
+      if(gain.current)void (gain.current.context as AudioContext).close();
+      gain.current=null;
+    };
+  },[asset?.url]);
+  useLayoutEffect(()=>{
+    const el=ref.current;
+    if (!el) return;
+    el.pause();
+    seek(0);
+  },[data.offset,data.speed,data.length]);
+  const [progress, seek] = useState(0),
+    [playing, play] = useState(false);
+  return (
+    <MediaShell
+      id={id}
+      title={data.draft ? data.draft.mode + " · 草稿" : data.name || data.role}
+      selected={selected}
+      width={250}
+      dotClass={asset ? "bg-success" : "bg-fg-3"}
+
+    >
+      {asset ? (
+        <div className="fm fm-sound nodrag" data-role={data.role} draggable onDragStart={(e) => e.dataTransfer.setData("application/film", id)}>
+          <audio
+            key={asset.url}
+            ref={ref}
+            preload="none"
+            src={asset.url}
+            onPlay={()=>{ play(true);cancelAnimationFrame(frame.current);syncPlayback(); }}
+            onPause={()=>{play(false);cancelAnimationFrame(frame.current)}}
+            onEnded={e=>{seek(0); if(data.loop){e.currentTarget.currentTime=data.offset;void e.currentTarget.play().catch(()=>play(false));}}}
+          />
+          <button
+            aria-label={playing ? "暂停试听" : "试听音频"}
+            onClick={() => {
+              const a = ref.current!;
+              if (playing) return a.pause();
+              takePlayback();
+              if(!gain.current){
+                const context=new AudioContext();
+                gain.current=context.createGain();
+                context.createMediaElementSource(a).connect(gain.current).connect(context.destination);
+              }
+              void (gain.current.context as AudioContext).resume();
+              gain.current.gain.value=data.fade?0:data.gain;
+              a.preservesPitch=false;
+              a.playbackRate = data.speed;
+              a.currentTime = data.offset + progress * data.speed;
+              void a.play().catch(() => play(false));
+            }}
+          >
+            {playing ? <Pause /> : <Play />}
+          </button>
+          <div className="fm-scrub">
+            <div style={{width:Math.max(100,(asset.durationMs??0)/10/(data.length*data.speed))+"%",marginLeft:-100*data.offset/(data.length*data.speed)+"%"}} className="fm-signal"><Wave values={data.peaks} /></div>
+            <span style={{left:progress/data.length*100+"%"}}/>
+            <input
+              aria-label="试听进度"
+              type="range"
+              value={progress}
+              max={data.length}
+              step={0.01}
+              onChange={(e) => {
+                seek(+e.target.value);
+                ref.current!.currentTime = data.offset + +e.target.value * data.speed;
+              }}
+            />
+          </div>
+          <small>{stamp(playing ? progress : data.length)}</small>
+        </div>
+      ) : (
+        <button className="fm-empty nodrag">
+          <AudioLines size={19} />
+          {data.versions.length ? "读取音频 · 点击编辑" : data.draft?.forms.length ? "继续创作" : "等待生成"}
+        </button>
+      )}
+      <Out port="audio" />
+    </MediaShell>
+  );
+}
+function MovieNode({ id, data, selected }: NodeProps<FlowNode & { type: "movie" }>) {
+  const { media, film } = useCanvas();
+  const shots = data.clips.filter((c) => c.kind === "画面"),
+    cover = media.get(shots[0]?.result ?? "");
+  return (
+    <MediaShell
+      id={id}
+      selected={selected}
+      width={246}
+      title={"成片 · " + stamp(shots.reduce((t, c) => t + c.length, 0))}
+      dotClass={cover ? "bg-success" : "bg-fg-3"}
+      toolbar={
+        <>
+          <button className={barBtn} onClick={() => film(id)}>
+            快速合成
+          </button>
+          <button className={barBtn} onClick={() => film(id, "mini")}>
+            时间线
+          </button>
+          <button className={barBtn} onClick={() => film(id, "export")}>
+            导出
+          </button>
+        </>
+      }
+    >
+      <InPorts
+        ports={[
+          { port: "image", top: "30%" },
+          { port: "video", top: "50%" },
+          { port: "audio", top: "70%" },
+        ]}
+      />
+      <button className="fm-cover nodrag" aria-label={cover ? "预览成片" : "快速合成"} onClick={() => film(id, "quick", !!cover)}>
+        {cover ? (
+          <>
+            {cover.type === "image" || cover.posterUrl ? (
+              <img src={cover.posterUrl || cover.url} alt="" />
+            ) : (
+              <video src={cover.url} muted preload="metadata" />
+            )}
+            <Play />
+          </>
+        ) : (
+          <>
+            <Clapperboard />
+            添加画面与声音
+          </>
+        )}
+      </button>
+    </MediaShell>
+  );
+}
 export const nodeTypes = {
+  audio:AudioNode,movie:MovieNode,
   media:MediaNode,
   product: ProductNode,
   template: TemplateNode,

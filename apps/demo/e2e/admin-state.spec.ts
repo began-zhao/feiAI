@@ -25,10 +25,10 @@ test("数据存在浏览器里：刷新、新标签页都还在；重置后恢�
   const upload = await demo.postPng("/api/uploads", {}, "file");
 
   await page.reload();
-  await expect(page.getByText("持久化测试批次")).toBeVisible();
+  await expect(page.getByRole("heading",{name:"持久化测试批次"})).toBeVisible();
   const other = await context.newPage();
   await other.goto("/batch");
-  await expect(other.getByText("持久化测试批次")).toBeVisible();
+  await expect(other.getByRole("heading",{name:"持久化测试批次"})).toBeVisible();
   await other.close();
 
   page.once("dialog", (d) => d.accept());

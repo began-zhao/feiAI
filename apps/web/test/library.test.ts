@@ -1,3 +1,4 @@
+import {compositionProduct} from "@/lib/recording";
 import { describe, expect, it } from "vitest";
 import { latestPerCell } from "@feiai/core/shared";
 import type { TaskInput } from "@feiai/db";
@@ -193,5 +194,31 @@ describe("技能与团队案例", () => {
     const source = { input, createdAt: new Date(1) };
     const edit = { input: { ...input, batchSource: result }, createdAt: new Date(2) };
     expect(latestPerCell({ kind: "matrix", templateIds: ["tpl"], workflow: null }, [edit, source]).get(me + "|tpl")).toBe(source);
+  });
+});
+
+describe("声音与成片交付",()=>{
+  it("音频标记时间点沿用协作校验",()=>{
+    const b=emptyBook();
+    const item={...asset,type:"audio" as const,durationMs:2500};
+    const note={type:"request" as const,result,to:other,time:1,text:"此处慢一点"};
+    expect(updateBook(b,{type:"note",note:{...note,time:3}},me,[item],team)).toBe("标注位置无效");
+    expect(updateBook(b,{type:"note",note},me,[item],team)).toBeFalsy();
+    expect(b.notes[0]?.time).toBe(1);
+  });
+  it("管理员可发布团队品牌预设，个人读音不共享",()=>{
+    const b=emptyBook();
+    const members=team.map(m=>({...m,role:m.id===me?"admin":"member"}));
+    const preset=actionSchema.parse({type:"brandVoice",preset:{name:"品牌",voice:"Cherry",tone:"轻柔推荐"}});
+    expect(updateBook(b,preset,other,[],members)).toBeTruthy();
+    expect(updateBook(b,preset,me,[],members)).toBeFalsy();
+    updateBook(b,{type:"voicePrefs",prefs:{brand:"Cherry",recent:[],stars:[],dictionary:{型号:"读音"}}},me,[],members);
+    const view=libraryView(other,members,{[me]:b},[]);
+    expect(view.brandVoices[0]?.name).toBe("品牌");
+    expect(view.voicePrefs).toBeUndefined();
+  });
+  it("合成与输入顺序无关，多个商品不误归属",()=>{
+    expect(compositionProduct([{}, {productId:"A"}, {productId:"A"}])).toBe("A");
+    expect(compositionProduct([{productId:"A"}, {}, {productId:"B"}])).toBeUndefined();
   });
 });

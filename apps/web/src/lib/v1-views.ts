@@ -42,7 +42,7 @@ export function toV1Task(t: TaskWithResults, origin: string) {
     cost: t.cost,
     count: t.input.count,
     aspectRatio: t.tool === "edit" ? null : t.input.aspectRatio,
-    sourceResultId:t.sourceResultId,mediaEdit:t.input.mediaEdit,
+    sourceResultId:t.sourceResultId,mediaEdit:t.input.mediaEdit,composition:t.input.composition ? {sources:t.input.composition.sources} : undefined,
     duration: t.input.mediaEdit ? (t.input.mediaEdit.to-t.input.mediaEdit.from) : t.tool === "video" ? (t.input.duration ?? 5) : null,
     prompt: t.input.userPrompt ?? null,
     productId: t.input.productId ?? null,

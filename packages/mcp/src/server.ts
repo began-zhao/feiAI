@@ -86,6 +86,7 @@ export function summarizeTask(t: ApiTask) {
       resultId: r.id,
       type: r.type,
       url: r.url,
+      ...(r.type === "text" ? { text: r.text } : {}),
       ...(r.width ? { size: `${r.width}×${r.height}` } : {}),
       ...(r.durationMs ? { durationS: Math.round(r.durationMs / 100) / 10 } : {}),
     })),
@@ -95,7 +96,9 @@ export function summarizeTask(t: ApiTask) {
 function taskReply(t: ApiTask, waited: boolean): ToolResult {
   const note = isTerminal(t)
     ? t.status === "succeeded"
-      ? "已完成。可以用 view_image 查看图片，或用 edit_image（source.kind=result, source.id=resultId）继续编辑。"
+      ? t.results.some(r => r.type === "image")
+        ? "已完成。可以用 view_image 查看图片，或用 edit_image（source.kind=result, source.id=resultId）继续编辑。"
+        : "已完成。请查看任务结果中的文件地址或文本。"
       : "任务失败，额度已退回。"
     : waited
       ? `还没完成（${t.status}）。稍后用 get_task 查询（可以带 wait_seconds 等待）。`
@@ -129,6 +132,19 @@ export function createFeiaiServer(opts: ServerOptions): McpServer {
     return taskReply(await client.waitTask(task.id, wait, signal), true);
   }
 
+  server.registerTool("list_audio_models", {title:"音频模型、内置音色与点数", annotations:ro},
+    tool0(async () => json(await client.request("GET", "/audio"))));
+  const audioArgs = {
+    requestId: z.uuid(), canvasId: z.uuid().optional(), role: z.enum(["配音","配乐","音效","字幕"]),
+    model: z.string(), cost: z.number().int().positive(), voice: z.string().describe("内置音色 ID，其他用途传空字符串"),
+    text: z.string().min(1).max(600), language: z.enum(["Chinese","English","Auto"]),
+    seconds: z.number().min(0.5).max(30).optional(), source: z.uuid().optional(),
+    mood: z.enum(["舒缓","活泼"]).optional(), pitch: z.number().int().min(-5).max(5).optional(),
+  };
+  server.registerTool("generate_audio", {title:"生成音频或识别字幕", description:"先查询报价并确认点数。配乐、音效填写 seconds。字幕必须提供 source，百炼音效可参考视频。提交前确认允许发送到渠道。重试使用相同 requestId。用 get_task 查询。", inputSchema:audioArgs},
+    tool(async (a: z.infer<z.ZodObject<typeof audioArgs>>) => json(await client.request("POST","/audio",{json:a}))));
+  server.registerTool("render_film", {title:"合成本人画布中的高清成片", description:"按保存的时间线提交 MP4 合成，用 get_task 查询。",inputSchema:{canvas:z.uuid(),node:z.string().min(1).max(100)}},
+    tool(async (a:{canvas:string;node:string}) => json(await client.request("POST","/films",{json:a}))));
   server.registerTool("list_product_references",{title:"商品参考图",annotations:ro,inputSchema:{productId:z.uuid()}},
     tool(async({productId}:{productId:string})=>json(await client.request("GET","/products/"+productId+"/references"))));
   server.registerTool("confirm_product_reference",{title:"收录已核对的商品参考图",description:"仅在用户已明确核对商品外观和包装后使用。",inputSchema:{productId:z.uuid(),angle:z.enum(["正面","侧面","45°","俯视","特写"]),result:z.uuid(),confirmed:z.literal(true)}},
@@ -141,7 +157,7 @@ export function createFeiaiServer(opts: ServerOptions): McpServer {
   server.registerTool("group_retouch_results",{title:"精修结果归入批次",inputSchema:{name:z.string().min(1).max(80),ids:z.array(z.uuid()).min(1).max(100)}},
     tool(async(a:{name:string;ids:string[]})=>json(await client.request("POST","/batches/retouch",{json:a}))));
   if(localFiles){
-    server.registerTool("save_local_edit",{title:"保存本地处理版本",description:"仅保存已处理的图片、视频或原声。body 按 edits/local 或 media/local 传入 JSON 字符串。",inputSchema:{kind:z.enum(["image","video","audio"]),path:z.string(),body:z.string()}},
+    server.registerTool("save_local_edit",{title:"保存本地处理版本",description:"保存已处理的图片、视频、成片或音频。body 按 edits/local 或 media/local 传入 JSON 字符串。",inputSchema:{kind:z.enum(["image","video","audio"]),path:z.string(),body:z.string()}},
       tool(async({kind,path,body}:{kind:string;path:string;body:string})=>{
         const f=await localFiles.read(path);
         const form=new FormData();

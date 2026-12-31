@@ -7,7 +7,7 @@
  * 兼容约定：已经发布的字段不改名、不删除、不改类型，只能新增；要做不兼容的修改就开 /api/v2。
  */
 import { z } from "zod";
-import { createBatchSchema, createEditSchema, createTaskSchema, createWorkflowBatchSchema } from "../validation";
+import { publicAudioRequest, filmRequest, createBatchSchema, createEditSchema, createTaskSchema, createWorkflowBatchSchema } from "../validation";
 
 export const API_VERSION = "1.1.0";
 
@@ -267,6 +267,7 @@ const errors = (...codes: number[]) =>
             403: "账号已停用",
             404: "不存在或无权访问",
             409: "冲突",
+            503: "高清合成服务离线",
             415: "请求体格式不对",
             429: "请求太频繁（每个 Token 每分钟 300 次）",
           }[c] ?? "错误",
@@ -360,8 +361,23 @@ export function buildOpenApi(serverUrl = ""): Json {
       "/edits/local":{post:{tags:["素材"],operationId:"saveLocalImages",summary:"保存已在本地处理的图片",
         requestBody:{required:true,content:{"multipart/form-data":{schema:obj({body:str("JSON 字符串，包含 source 和 step，另可提供 replacement"),file:{type:"array",items:{type:"string",format:"binary"},maxItems:36}})}}},
         responses:{...ok("已保存",obj({task:ref("Task")}),undefined,"201"),...errors(400,401,404)}}},
-      "/media/local":{post:{tags:["素材"],operationId:"saveRecording",summary:"保存视频派生版本或原声",
-        requestBody:{required:true,content:{"multipart/form-data":{schema:obj({body:str("JSON 字符串，source 为源视频结果 ID，operation 为片段截取、画面裁切、视频静音或提取原声，from 和 to 单位为秒"),file:{type:"string",format:"binary",description:"WebM，最长 120 秒，最大 60 MB"}})}}},
+      "/audio": {
+        get: { tags: ["素材"], operationId: "audioOptions", summary: "音频模型、内置音色与当前点数",
+          responses: { ...ok("可用能力", obj({ model: nullable(str("配音模型")), voices: {type:"array", items:str("内置音色")},
+            price: int("每百字点数"), expressive: {type:"boolean"}, sounds: {type:"object", description:"配乐和音效分别提供 model、price、minSeconds 或 video"}, asr: {type:"object", description:"字幕模型 model 与每段点数 price"} }, ["model","voices","price","sounds"])), ...errors(401) } },
+        post: { tags: ["生成"], operationId: "generateAudio", summary: "生成内置配音、配乐、音效或识别字幕",
+          requestBody: {required:true,content:{"application/json":{schema:fromZod(publicAudioRequest, {
+            requestId:"重试时使用同一 UUID，避免重复扣点", cost:"按 GET /audio 报价确认点数", text:"口播或声音描述，识别时填字幕识别",
+            voice:"配音仅可用内置音色，其他用途传空字符串", source:"字幕必填音视频结果 ID，百炼音效可选视频结果 ID（从开头截取无声片段）",
+            seconds:"配乐、音效必填，音效最长 6 秒，百炼配乐至少 10 秒", pitch:"音高半音数，需 Worker 支持 FFmpeg",
+          })}}},
+          responses:{...ok("用 GET /tasks/{id} 查询",obj({id:uuid("任务 ID")}),undefined,"201"),...errors(400,401,402,403,404,409)} },
+      },
+      "/films": {post:{tags:["生成"],operationId:"renderFilm",summary:"合成本人已保存的成片节点，返回高清 MP4 任务",
+        requestBody:{required:true,content:{"application/json":{schema:fromZod(filmRequest,{canvas:"本人画布 ID",node:"成片节点 ID"})}}},
+        responses:{...ok("用 GET /tasks/{id} 查询",obj({id:uuid("任务 ID")}),undefined,"201"),...errors(400,401,404,409,503)}}},
+      "/media/local":{post:{tags:["素材"],operationId:"saveRecording",summary:"保存视频派生版本、音频或成片",
+        requestBody:{required:true,content:{"multipart/form-data":{schema:obj({body:str("JSON 字符串，from 和 to 单位为秒。operation 为片段截取、画面裁切、视频静音或提取原声时须传源视频结果 ID source。音频导入和成片合成使用 from=0，省略 source，成片需提供素材结果 ID 数组 sources。"),file:{type:"string",format:"binary",description:"WebM，最长 120 秒，最大 60 MB"}})}}},
         responses:{...ok("已保存",obj({task:ref("Task")}),undefined,"201"),...errors(400,401,404)}}},
       "/me": {
         get: {
