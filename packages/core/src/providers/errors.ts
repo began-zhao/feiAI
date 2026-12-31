@@ -27,6 +27,8 @@ export class ProviderError extends Error {
 /** 面向用户的错误说明。 */
 export function describeErrorCode(code: string | null | undefined): string {
   switch (code) {
+    case "media":
+      return "成片合成失败";
     case "content_policy":
       return "未通过内容审核";
     case "auth":

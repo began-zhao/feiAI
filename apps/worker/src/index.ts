@@ -3,7 +3,7 @@
  * 同时负责商品自动抠图（本地模型，CUTOUT_MODEL=off 关闭）。
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import { claimCutout, claimTask, cutoutEnabled, processTask, registerLocalProvider, releaseBlocked } from "@feiai/core";
+import { claimCutout, claimTask, processVoiceGrant, startFilmWorker, cutoutEnabled, processTask, registerLocalProvider, releaseBlocked } from "@feiai/core";
 import { closeDb, loadRootEnv, type Task } from "@feiai/db";
 
 loadRootEnv();
@@ -16,9 +16,16 @@ function log(task: Task, msg: string) {
   console.log(`[${new Date().toISOString()}] ${task.id.slice(0, 8)} ${task.provider}/${task.model} ${msg}`);
 }
 
+async function voiceLoop() {
+  while (!stopping) {
+    await processVoiceGrant().catch(() => console.warn("处理音色授权失败，请检查数据库迁移和 Worker 配置"));
+    await sleep(3000);
+  }
+}
+
 let nextRecovery = 0;
 
-async function loop(n: number): Promise<void> {
+async function loop(n: number, queue: "generation" | "film" = "generation"): Promise<void> {
   while (!stopping) {
     let task: Task | null = null;
     try {
@@ -27,7 +34,7 @@ async function loop(n: number): Promise<void> {
         // 上游已落库、下游尚未唤醒时进程可能退出。
         await releaseBlocked();
       }
-      task = await claimTask();
+      task = await claimTask(queue);
     } catch (err) {
       console.error(`[loop ${n}] 领取任务失败`, err);
       await sleep(3000);
@@ -96,6 +103,14 @@ if (cutout) {
   registerLocalProvider((req) => cutoutSubmit(req, cutoutLog));
 }
 console.log(`feiAI worker 已启动，并发 ${CONCURRENCY}${cutout ? "，自动抠图已开启" : ""}`);
-await Promise.all([...Array.from({ length: CONCURRENCY }, (_, i) => loop(i)), ...(cutout ? [cutoutLoop()] : [])]);
+const film = process.env.WORKER_FILM === "on"
+  ? await startFilmWorker().catch((err) => {
+      console.error("高清合成未启动，请检查 FFmpeg、ffprobe 和数据库迁移", err.message);
+    })
+  : undefined;
+if (film) console.log("高清成片队列已开启，并发 1");
+await Promise.all([voiceLoop(), ...Array.from({ length: CONCURRENCY }, (_, i) => loop(i)), ...(cutout ? [cutoutLoop()] : []),
+  ...(film ? [loop(CONCURRENCY, "film")] : [])]);
+await film?.();
 await closeDb();
 console.log("worker 已停止");

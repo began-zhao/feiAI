@@ -15,6 +15,7 @@ import {
   stripRuns,
   suggestFieldLabel,
   suggestOutputLabel,
+  workflowScope,
   type WorkflowForm,
 } from "../../src/canvas/workflow";
 
@@ -119,6 +120,14 @@ describe("结构", () => {
 
   it("checkForm 能发布", () => {
     expect(checkForm(graph(), form())).toEqual([]);
+  });
+
+  it.each(["audio", "movie"] as const)("发布时拦截 %s 草稿，其他分组仍可独立发布", (kind) => {
+    const g = graph();
+    g.nodes = g.nodes.map((n) => ({ ...n, groupId: "visual" }));
+    g.nodes.push(node("draft", kind));
+    expect(planWorkflow(g, form(), {}, lk).problems[0]?.message).toContain("暂不支持音频和成片节点");
+    expect(checkForm(workflowScope(g, "visual"), form())).toEqual([]);
   });
 
   it("checkForm 的各种问题", () => {

@@ -13,7 +13,7 @@ test("画布：整栏展开时图标固定，更多节点可选，收起后仍�
   const position = await icon.boundingBox();
   await image.hover();
   const labels = rail.locator("button span");
-  await expect(labels).toHaveText(["商品输入", "参考图片", "图片生成", "视频生成", "更多节点", "创作工具", "新建分组", "节点目录", "团队资产"]);
+  await expect(labels).toHaveText(["商品输入", "参考图片", "图片生成", "视频生成", "音频创作", "更多节点", "创作工具", "新建分组", "节点目录", "团队资产"]);
   await expect.poll(() => labels.evaluateAll((els) => els.every((el) => getComputedStyle(el).opacity === "1"))).toBe(true);
   expect((await rail.boundingBox())!.width).toBeGreaterThan(width);
   expect(await icon.boundingBox()).toEqual(position);

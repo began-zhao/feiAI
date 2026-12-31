@@ -11,6 +11,8 @@
  *
  * 借鉴 ComfyUI 的执行缓存：每次运行记录一个输入签名，「运行全部」只重跑签名变了的节点和它们的下游。
  */
+import type { AudioData,MovieData } from "./movie";
+export * from "./movie";
 import type { Task } from "@feiai/db";
 import { buildPrompt } from "../prompt";
 import { fileUrl } from "../shared";
@@ -18,7 +20,7 @@ import { EDIT_META, editSigExtra, expandIsEmpty, expandedSize, nearestRatio, typ
 
 export type Ratio = "1:1" | "3:4" | "9:16" | "16:9";
 export const RATIOS: Ratio[] = ["1:1", "3:4", "9:16", "16:9"];
-export type PortType = "product" | "template" | "text" | "image" | "video";
+export type PortType = "product" | "template" | "text" | "image" | "video" | "audio";
 export type Tool = "scene" | "white_bg" | "free" | "edit" | "video";
 
 /** 已经有图的参考：作品库里的结果，或者上传的图。 */
@@ -74,6 +76,8 @@ export interface NodeDataMap {
   product: ProductNodeData;
   template: TemplateNodeData;
   prompt: PromptNodeData;
+  audio: AudioData;
+  movie: MovieData;
   media: {id:string;source?:string;node?:string};
   image: ImageNodeData;
   generate: GenerateNodeData;
@@ -82,7 +86,7 @@ export interface NodeDataMap {
   export: ExportNodeData;
 }
 export type NodeKind = keyof NodeDataMap;
-export const NODE_KINDS: NodeKind[] = ["product", "template", "prompt", "image", "generate", "edit", "video", "export"];
+export const NODE_KINDS: NodeKind[] = ["product", "template", "prompt", "image", "generate", "edit", "video", "audio", "movie", "export"];
 /** 会产生任务的节点：生成（图片）、编辑和视频。 */
 export type GenKind = "generate" | "edit" | "video";
 export const isGenKind = (kind: string | undefined): kind is GenKind => kind === "generate" || kind === "edit" || kind === "video";
@@ -177,6 +181,8 @@ export const NODE_META: Record<NodeKind, { label: string; hint: string }> = {
   product: { label: "商品", hint: "从商品库选一个 SKU，提供商品图和卖点" },
   template: { label: "模板", hint: "场景或白底模板，决定画面风格" },
   prompt: { label: "提示词", hint: "可以复用的描述，能连到多个生成节点" },
+  audio:{label:"音频创作",hint:"配音、配乐、音效与音色设计"},
+  movie:{label:"成片",hint:"编排商品镜头、声音和字幕"},
   media:{label:"影音素材",hint:"从资产中心引用视频或音频"},
   image: { label: "图片", hint: "上传参考图，或从作品库选" },
   generate: { label: "生成", hint: "按连进来的商品、模板、提示词和参考图出图" },
@@ -190,6 +196,8 @@ export const NODE_PORTS: Record<NodeKind, { inputs: PortType[]; output?: PortTyp
   product: { inputs: [], output: "product" },
   template: { inputs: [], output: "template" },
   prompt: { inputs: [], output: "text" },
+  audio:{inputs:[],output:"audio"},
+  movie:{inputs:["image","video","audio"]},
   media: {inputs:[]},
   image: { inputs: [], output: "image" },
   generate: { inputs: ["product", "template", "text", "image"], output: "image" },
@@ -204,6 +212,8 @@ export function defaultData<K extends NodeKind>(kind: K): NodeDataMap[K] {
     template: {},
     prompt: { text: "" },
     media:{id:""},
+    audio:{versions:[],role:"配音",text:"",name:"",offset:0,length:5,speed:1,gain:1,fade:0,loop:false},
+    movie:{clips:[],versions:[],native:false,duck:true,captions:true,linked:true,font:"黑体",size:31,keyword:""},
     image: {},
     generate: { prompt: "", ratio: "1:1", count: 2, taskIds: [] },
     edit: { op: "upscale", prompt: "", count: 1, scale: 2, taskIds: [] },
@@ -215,13 +225,13 @@ export function defaultData<K extends NodeKind>(kind: K): NodeDataMap[K] {
 
 /** 端口 id 就是端口类型。 */
 export function portOf(handle: string | null | undefined): PortType | null {
-  return handle === "product" || handle === "template" || handle === "text" || handle === "image" || handle === "video" ? handle : null;
+  return handle === "product" || handle === "template" || handle === "text" || handle === "image" || handle === "video" || handle === "audio" ? handle : null;
 }
 
 /** 端口能不能连多条线：text、image、video 可以多条，商品、模板新连线会替换旧的；视频的首帧、编辑的原图只要一张图。 */
 export function isMultiInput(port: PortType, kind?: NodeKind) {
   if ((kind === "video" || kind === "edit") && port === "image") return false;
-  return port === "text" || port === "image" || port === "video";
+  return port === "text" || port === "image" || port === "video" || port === "audio";
 }
 
 /** 新连线 source → target 是否会形成环。 */

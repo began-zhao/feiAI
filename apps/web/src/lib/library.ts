@@ -45,7 +45,14 @@ const note = z.object({
   y: z.number().min(0).max(1).optional(),
   time: z.number().min(0).optional(),
 });
+const voicePrefs=z.object({
+  brand:z.string().max(100),stars:z.array(z.string().max(100)).max(200),recent:z.array(z.string().max(100)).max(10),
+  dictionary:z.record(z.string().min(1).max(60),z.string().min(1).max(100)).refine(dict=>Object.keys(dict).length<=200),
+});
+const brandVoice=z.object({name:title,voice:z.string().trim().min(1).max(100),tone:z.enum(["简洁直述","轻柔推荐","重点先行"]),updated:z.number().optional()});
 export const actionSchema = z.discriminatedUnion("type", [
+  z.object({type:z.literal("voicePrefs"),prefs:voicePrefs}),
+  z.object({type:z.literal("brandVoice"),preset:brandVoice,remove:z.boolean().optional()}),
   z.object({ type: z.literal("skill"), skill: skillSchema }),
   z.object({ type: z.literal("clip"), clip }),
   z.object({ type: z.literal("publish"), item: publication }),
@@ -56,6 +63,8 @@ export const actionSchema = z.discriminatedUnion("type", [
 ]);
 export type Action = z.infer<typeof actionSchema>;
 export interface Notebook {
+  voicePrefs?:z.infer<typeof voicePrefs>;
+  brandVoices?:z.infer<typeof brandVoice>[];
   skills: (Skill & { sharedAt?: number })[];
   clips: z.infer<typeof clip>[];
   cases: (z.infer<typeof publication> & { created: number })[];
@@ -123,6 +132,16 @@ export function updateBook(
 ) {
   const ids = new Set(assets.map((x) => x.id));
   switch (a.type) {
+    case "voicePrefs":
+      book.voicePrefs=a.prefs;
+      break;
+    case "brandVoice": {
+      if(!members.some(m=>m.id===me && m.role==="admin"))return "仅管理员可管理团队品牌声音";
+      const list=(book.brandVoices??[]).filter(v=>v.name!==a.preset.name);
+      if(!a.remove)list.unshift({...a.preset,updated:Date.now()});
+      book.brandVoices=list;
+      break;
+    }
     case "skill": {
       const s = a.skill;
       if (s.cover && !ids.has(s.cover)) return "封面不存在";
@@ -169,7 +188,7 @@ export function updateBook(
       if (
         (n.x == null) !== (n.y == null) ||
         (n.x != null && asset.type !== "image") ||
-        (n.time != null && (asset.type !== "video" || (asset.durationMs != null && n.time * 1000 > asset.durationMs + 100)))
+        (n.time != null && (asset.type === "image" || (asset.durationMs != null && n.time * 1000 > asset.durationMs + 100)))
       )
         return "标注位置无效";
       const notes = teamNotes(books, members, n.result);
@@ -281,6 +300,8 @@ export function libraryView(me: string, members: Member[], books: Books, media: 
     projects,
     notes,
     reviews,
+    voicePrefs:mine.voicePrefs,
+    brandVoices:members.flatMap(m=>m.role==="admin"?(books[m.id]?.brandVoices??[]).map(p=>({...p,owner:m.id})):[]).sort((a,b)=>(b.updated??0)-(a.updated??0)),
     clips: mine.clips,
     hearts: mine.hearts,
     recent: mine.uses.filter((k) => !k.startsWith("case:")),

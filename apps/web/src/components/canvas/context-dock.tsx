@@ -958,7 +958,7 @@ export function CanvasContextDock({
                   })}
                 </div>
 
-                {/* 数量 / 时长 / 配音 */}
+                {/* 数量 / 时长 / 模型原声 */}
                 {isVid && video ? (
                   <div className="mt-3 space-y-2 border-t border-line pt-3">
                     <div className="grid grid-cols-2 gap-1.5">
@@ -985,7 +985,7 @@ export function CanvasContextDock({
                           }`}
                         >
                           <Volume2 className="size-3" />
-                          配音
+                          模型原声
                         </button>
                         <button
                           type="button"

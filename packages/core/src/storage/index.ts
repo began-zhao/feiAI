@@ -33,6 +33,7 @@ const MIME_BY_EXT: Record<string, string> = {
   ".mp4": "video/mp4",
   ".webm": "video/webm",
   ".weba": "audio/webm",
+  ".wav":"audio/wav",
 };
 
 const EXT_BY_MIME: Record<string, string> = {
@@ -44,6 +45,7 @@ const EXT_BY_MIME: Record<string, string> = {
   "video/mp4": "mp4",
   "video/webm": "webm",
   "audio/webm": "weba",
+  "audio/wav":"wav",
 };
 
 export function extForMime(mime: string): string {

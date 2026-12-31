@@ -165,7 +165,7 @@ export function Works({
                         request ? review(r.id) : preview(r.url, r.label, visible, undefined, r.id);
                       }}
                     >
-                      {r.type==="audio"?<span>♫ 原声 · {((r.durationMs??0)/1000).toFixed(1)}s</span>:r.type === "video" ? (
+                      {r.type==="audio"?<span>♫ 音频 · {((r.durationMs??0)/1000).toFixed(1)}s</span>:r.type === "video" ? (
                         <VideoTile {...r} className="size-full" fit="contain" />
                       ) : (
                         <img loading="lazy" src={r.url} alt="" className="size-full object-contain" />

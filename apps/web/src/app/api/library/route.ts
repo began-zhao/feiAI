@@ -1,4 +1,4 @@
-import { assetsByIds } from "@feiai/core";
+import { assetsByIds, speechConfig } from "@feiai/core";
 import { eq, getDb, studioLibraries, results, users } from "@feiai/db";
 import { apiUser } from "@/lib/session";
 import { toAssetView } from "@/lib/view-model";
@@ -30,6 +30,10 @@ export const GET = route(async () => {
 export const POST = route(async (req: Request) => {
   const { id } = await apiUser();
   const action = actionSchema.parse(await req.json());
+  if (action.type === "brandVoice" && !action.remove) {
+    const config = await speechConfig();
+    if (!config?.voices.includes(action.preset.voice)) throw new HttpError(400, "请选择当前配音渠道已配置的内置音色");
+  }
   const [assets, team] = await Promise.all([media(id, references(action)), members()]);
   await getDb().transaction(async (tx) => {
     let books: Books | undefined;

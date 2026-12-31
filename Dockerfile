@@ -75,6 +75,9 @@ CMD ["node", "apps/web/server.js"]
 
 # ---------- Worker ----------
 FROM runtime AS worker
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk \
+ && rm -rf /var/lib/apt/lists/*
+ENV WORKER_FILM=on
 LABEL org.opencontainers.image.title="feiai-worker" \
       org.opencontainers.image.description="feiAI 生成任务和自动抠图"
 WORKDIR /app

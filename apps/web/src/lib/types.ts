@@ -3,6 +3,10 @@
 export type TaskStatus = "blocked" | "queued" | "running" | "succeeded" | "failed" | "canceled";
 
 export interface TaskView {
+  filmNode?: string;
+  filmAttempts?: number;
+  soundRole?:string;
+  transcript?:{start:number;end:number;text:string}[];
   referenceResultId?: string;
   audio?: boolean;
   frames?: import("@feiai/db").TaskInput["frames"];

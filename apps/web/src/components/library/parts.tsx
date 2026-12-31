@@ -187,7 +187,7 @@ export function Viewer({
   move?: (n: number, immersive: boolean) => void;
   startImmersive?: boolean;
   audio?:string;
-  videoRef?: Ref<HTMLVideoElement>;
+  videoRef?: Ref<HTMLMediaElement>;
   overlay?: ReactNode;
   cancelMark?: () => void;
 }) {
@@ -238,9 +238,9 @@ export function Viewer({
       <div className={"lib-viewer" + (full ? " immersive" : "")}>
         <section className="relative min-w-0 overflow-hidden bg-black/45">
           <div className="thin-scroll relative grid size-full overflow-auto">
-            {audio?<audio key={audio} src={audio} controls/>:video ? (
+            {audio?<audio ref={videoRef as Ref<HTMLAudioElement>} key={audio} src={audio} controls/>:video ? (
               <video
-                ref={videoRef}
+                ref={videoRef as Ref<HTMLVideoElement>}
                 src={video}
                 poster={image}
                 muted

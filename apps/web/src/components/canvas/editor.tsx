@@ -2,6 +2,12 @@
 
 import "@xyflow/react/dist/style.css";
 import "./canvas.css";
+import "./film/film.css";
+import { AudioPanel, recentSoundMode } from "./film/audio";
+import { SoundDock, type SoundTool } from "./film/sound-dock";
+import { MovieEditor, type FilmMode } from "./film/editor";
+import { type AudioData, type MovieData, fitsTimeline, sequence } from "./graph";
+import { takePlayback,type Source, makeClip, spoken, captionsFor } from "./film/media";
 import { Modal } from "../library/parts";
 import { Lightbox } from "../assets/lightbox";
 import { ReviewInbox } from "../library/review-inbox";
@@ -49,7 +55,7 @@ import {
   Ellipsis,
   Eye,
   EyeOff,
-  Film,
+  AudioLines, Film, Clapperboard,
   FolderOpen,
   GitBranch,
   Hand,
@@ -153,6 +159,7 @@ const ICONS: Record<NodeKind, LucideIcon> = {
   image: ImageIcon,
   generate: Sparkles,
   edit: Wand2,
+  audio:AudioLines, movie:Clapperboard,
   media: Film,
   video: Film,
   export: Download,
@@ -163,6 +170,7 @@ const PRIMARY_RAIL_ITEMS = [
   ["image", "参考图片"],
   ["generate", "图片生成"],
   ["video", "视频生成"],
+  ["audio", "音频创作"],
 ] as const;
 
 const MORE_RAIL_ITEMS = [
@@ -215,7 +223,16 @@ const edgeClass = (handle: string | null | undefined) => `feiai-edge-${portOf(ha
 const withClass = (e: Edge): Edge => ({ ...e, className: edgeClass(e.targetHandle) });
 
 /** 存盘 / 提交运行用的纯数据：去掉 React Flow 的选中、尺寸等界面状态。 */
+function temporarySound(n: FlowNode) {
+  return n.type === "audio" && !n.data.versions.length && n.data.draft?.forms.length === 0;
+}
+
 function toGraph(nodes: FlowNode[], edges: Edge[]) {
+  const temporary = new Set(nodes.filter(temporarySound).map((n) => n.id));
+  if (temporary.size) {
+    nodes = nodes.filter((n) => !temporary.has(n.id));
+    edges = edges.filter((e) => !temporary.has(e.source) && !temporary.has(e.target));
+  }
   return {
     nodes: nodes.map((n) => ({
       id: n.id,
@@ -234,6 +251,15 @@ function toGraph(nodes: FlowNode[], edges: Edge[]) {
       sourceHandle: e.sourceHandle ?? null,
       targetHandle: e.targetHandle ?? null,
     })),
+  };
+}
+
+function copyMovie(data: MovieData, ids: Map<string, string>): MovieData {
+  return {
+    ...data,
+    versions: [],
+    bindings: data.bindings?.flatMap((id) => ids.get(id) ?? []),
+    clips: data.clips.map((c) => ({ ...c, source: c.source ? ids.get(c.source) : undefined })),
   };
 }
 
@@ -339,7 +365,9 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
   const [tab, setTab] = useState<"目录" | "画布作品" | "团队资产">("目录");
   const [creative, tools] = useState<CreativeState>();
   const [moreNodes, setMoreNodes] = useState(false);
-  const rail = useToolRail(!!creative || moreNodes);
+  const [audioPanel, setAudioPanel] = useState<{node: string; tool?: SoundTool; editing?: boolean}>();
+  const [movie,setMovie]=useState<{id:string;mode:FilmMode;auto?:boolean;source?:string}>();
+  const rail = useToolRail(!!creative || moreNodes || !!audioPanel || !!movie);
   const { data: library } = useLibrary();
   const [idea, setIdea] = useState("");
   const [startSkills, setStartSkills] = useState(false);
@@ -466,6 +494,57 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
       });
     }
   }, [mergeTasks]);
+
+  const [filmService, setFilmService] = useState<{online: boolean; demo?: boolean}>();
+  const filmRefresh = useRef(0);
+  const refreshFilms = useCallback(async () => {
+    const request = ++filmRefresh.current;
+    const res = await api<{ online: boolean; demo?: boolean; jobs: TaskView[] }>("/api/films?canvas=" + canvas.id);
+    if (request !== filmRefresh.current) return;
+    if (!res.ok) {
+      setFilmService(undefined);
+      setNotice("合成队列暂时无法连接，请稍后刷新");
+      return;
+    }
+    setFilmService({ online: res.data.online, demo: res.data.demo });
+    if (res.data.jobs.length) mergeTasks(res.data.jobs);
+  }, [canvas.id, mergeTasks]);
+  const hasMovie = nodes.some(n => n.type === "movie");
+  const exportingFilm = movie?.mode === "export";
+  useEffect(() => {
+    if (!hasMovie) return;
+    void refreshFilms();
+    if (!exportingFilm) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void refreshFilms();
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [hasMovie, exportingFilm, refreshFilms]);
+
+  const filmJobs = useMemo(() => {
+    const latest = new Map<string, TaskView>();
+    for (const task of tasks.values()) {
+      if (!task.filmNode) continue;
+      const prior = latest.get(task.filmNode);
+      if (!prior || task.createdAt >= prior.createdAt) latest.set(task.filmNode, task);
+    }
+    return latest;
+  }, [tasks]);
+  const attachFilm = useCallback((node: string, result: string) => {
+    setNodes(list => list.map(n => {
+      if (n.id !== node || n.type !== "movie" || n.data.versions.includes(result)) return n;
+      return { ...n, data: { ...n.data, versions: [...n.data.versions, result].slice(-20) } };
+    }));
+  }, [setNodes]);
+  const attachedFilms = useRef(new Set<string>());
+  useEffect(() => {
+    for (const task of tasks.values()) {
+      const result = task.results[0];
+      if (!task.filmNode || task.status !== "succeeded" || !result || attachedFilms.current.has(task.id)) continue;
+      attachedFilms.current.add(task.id);
+      attachFilm(task.filmNode, result.id);
+    }
+  }, [tasks, attachFilm]);
 
   const activeIds = useMemo(() => [...tasks.values()].filter(isActive).map((t) => t.id), [tasks]);
   useEffect(() => {
@@ -622,7 +701,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
         ...groupOf(parent),
         id: newId(kind),
         type: kind,
-        position: availablePosition(nodesRef.current, at ?? centerOfView()),
+        position: availablePosition(nodesRef.current, at ?? centerOfView(), kind === "audio" ? 124 : 360),
         data: data ?? defaultData(kind),
         selected: true,
       } as FlowNode;
@@ -696,12 +775,12 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
       if(n.type==="image" && n.data.binding) n={...n,data:{...n.data,angleUrl:angleImages.get(n.id)}} as FlowNode;
       if (!from || !linking) return n;
       const [source, target] = linking.handleType === "source" ? [from, n] : [n, from];
-      const port = linking.handleType === "target" && !linking.previous ? NODE_PORTS[source.type].output : linking.port;
+      const port = linking.handleType === "target" && !linking.previous ? (source.type==="media"?derived.get(source.data.id)?.type:NODE_PORTS[source.type].output) : linking.port;
       if (!port || linkIssue(source, target, port, rest)) return n;
       const replacing = replacementLabel(target, port, rest);
       return { ...n, className: "cv-linkable" + (replacing ? " cv-link-replace" : "") };
     });
-  }, [nodes, edges, folded, linking, angleImages,angleIds]);
+  }, [nodes, edges, folded, linking, angleImages,angleIds,derived]);
 
   const onConnectEnd = useCallback(
     (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
@@ -720,7 +799,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
       if (other) {
         const [source, target] = handleType === "source" ? [nodeId, other] : [other, nodeId];
         const upstream = nodesRef.current.find((n) => n.id === source);
-        const output = handleType === "target" && !previous && upstream ? NODE_PORTS[upstream.type].output : port;
+        const output = handleType === "target" && !previous && upstream ? (upstream.type==='media'?derived.get(upstream.data.id)?.type:NODE_PORTS[upstream.type].output) : port;
         if (!output) return toast("这个节点没有可连接的输出");
         connect({ source, target, sourceHandle: output, targetHandle: output }, previous ?? undefined);
       } else if (!previous && hit?.matches(".react-flow__pane")) {
@@ -729,7 +808,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [connect],
+    [connect,derived],
   );
 
   function openAddMenu(clientX: number, clientY: number, kinds: NodeKind[], from?: Extract<Menu, { kind: "add" }>["from"]) {
@@ -748,6 +827,11 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
   function addFromMenu(m: Extract<Menu, { kind: "add" }>, kind: NodeKind, templateId?: string) {
     // 从输出端口拖出来的，新节点放在右边、端口对齐；从输入端口拖出来的放在左边
     const at = m.from?.handleType === "target" ? { x: m.at.x - 260, y: m.at.y - 24 } : { x: m.at.x, y: m.at.y - 24 };
+    if (kind === "audio") {
+      const id = createSound(at, nodes.find(n => n.id === m.from?.nodeId));
+      if (id && m.from) connect({source:id,sourceHandle:"audio",target:m.from.nodeId,targetHandle:"audio"});
+      return id;
+    }
     if (
       m.from?.handleType === "target" &&
       m.from.port === "image" &&
@@ -764,6 +848,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
       undefined,
       nodes.find((n) => n.id === m.from?.nodeId),
     );
+    if(kind==="movie")setMovie({id,mode:"quick"});
     if (m.from) {
       const { nodeId, handleType, port } = m.from;
       connect(
@@ -838,6 +923,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
           ({
             ...n,
             id: idMap.get(n.id)!,
+            data:n.type==='movie'?copyMovie(n.data,idMap):n.data,
             groupId: clonedGroups.get(n.groupId),
             section: n.section ? n.section.slice(0, 46) + " 副本 " + suffix : undefined,
             position: { x: n.position.x + offset, y: n.position.y },
@@ -1008,7 +1094,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
   // ---------- 快捷键 ----------
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (creative) return;
+      if (creative||movie||audioPanel) return;
       if (e.key === "Escape" && flowStore.getState().connection.inProgress) {
         linkCancelled.current = true;
         flowStore.getState().cancelConnection();
@@ -1055,7 +1141,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo, copy, paste, submit, selectLockNode, previewing, picking, exporting, naming, assetDrawerOpen, panel, menu, forceOpen, flowStore, creative]);
+  }, [undo, redo, copy, paste, submit, selectLockNode, previewing, picking, exporting, naming, assetDrawerOpen, panel, menu, forceOpen, flowStore, creative,movie,audioPanel]);
 
   // ---------- 一键自动整理（按 DAG 拓扑分层，可一键撤销） ----------
   const [arrangeBanner, setArrangeBanner] = useState(false);
@@ -1452,7 +1538,14 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
     setNodes((ns) => [...ns, item]);
     setNotice(src ? "精修版本已放回原图旁，原输出保持不变" : "原节点已移除，精修版本保留在未分组中");
   }, [canvas.id]);
-  const derivedIds = nodes.flatMap((n) => n.type==="media"?[n.data.id]:(n.type === "image" && n.data.derived && n.data.ref?.kind === "result" ? [n.data.ref.id] : [])).join(",");
+  const derivedIds = nodes
+    .flatMap((n) => {
+      if (n.type === "movie") return [...n.data.versions, ...n.data.clips.flatMap((c) => (c.result ? [c.result] : []))];
+      if (n.type === "audio") return n.data.versions;
+      if (n.type === "media") return [n.data.id];
+      return n.type === "image" && n.data.ref?.kind === "result" ? [n.data.ref.id] : [];
+    })
+    .join(",");
   useEffect(() => {
     let cancelled = false;
     const ids = [...new Set(derivedIds.split(",").filter((id) => id && !derived.has(id)))];
@@ -1460,7 +1553,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
       void api<{ items: AssetView[] }>("/api/assets?result=" + ids.slice(i, i + 100).join("&result=")).then((res) => {
         if (cancelled) return;
         if (!res.ok) {
-          setNotice("精修作品加载失败，请刷新重试");
+          setNotice("画布素材加载失败，请刷新重试");
           return;
         }
         if(res.data.items.length<ids.slice(i,i+100).length)setNotice("部分素材已失效，请从团队资产重新选择，原图及其他版本仍保留");
@@ -1492,6 +1585,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
           n.label ||
           (n.type === "product" && productById.get(n.data.productId ?? "")?.name) ||
           (n.type === "template" && templateById.get(n.data.templateId ?? "")?.name) ||
+          (n.type==="audio"&&n.data.name)||
           (n.type === "prompt" && n.data.text) ||
           (isGen(n) && (n.data.skill?.name || n.data.prompt)) ||
           NODE_META[n.type].label;
@@ -1502,6 +1596,229 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
     );
   }, [nodes, productById, templateById]);
   const canvasOutputs = useMemo(() => collectWorks(nodes, tasks, labels, derived, productById), [nodes, tasks, labels, derived, productById]);
+  const filmAssets = useMemo(() => {
+    const all = new Map<string, ResultView>(derived);
+    for (const t of tasks.values()) for (const r of t.results) all.set(r.id, r);
+    return all;
+  }, [derived, tasks]);
+  const filmSources = useMemo(
+    () =>
+      nodes.flatMap<Source>((n) => {
+        const id =
+          n.type === "audio"
+            ? n.data.versions.at(-1)
+            : n.type === "media"
+              ? n.data.id
+              : n.type === "image" && n.data.ref?.kind === "result"
+                ? n.data.ref.id
+                : isGen(n)
+                  ? outputOf(n.data, tasks)?.id
+                  : undefined;
+        const asset = id && filmAssets.get(id);
+        return asset ? [{ node: n.id, asset, name: labels.get(n.id)!, sound: n.type === "audio" ? n.data : undefined }] : [];
+      }),
+    [nodes, labels, tasks, filmAssets],
+  );
+  const currentMovie = nodes.find((n) => n.id === movie?.id);
+  useEffect(() => {
+    if (movie && !currentMovie) setMovie(undefined);
+  }, [movie, currentMovie]);
+  useEffect(() => {
+    if (audioPanel && !nodes.some(n => n.id === audioPanel.node && n.selected)) setAudioPanel(undefined);
+    const discard = nodes.filter(n => temporarySound(n) && (!n.selected || n.id !== audioPanel?.node));
+    if (!discard.length) return;
+    const ids = new Set(discard.map(n => n.id));
+    setNodes(ns => ns.filter(n => !ids.has(n.id)));
+    setEdges(es => es.filter(e => !ids.has(e.source) && !ids.has(e.target)));
+  }, [nodes, audioPanel, setNodes, setEdges]);
+  useEffect(() => {
+    for (const n of nodes) {
+      if (n.type !== "movie") continue;
+      const incoming = edges.filter((e) => e.target === n.id).map((e) => e.source);
+      const previous = n.data.bindings ?? [];
+      const removed = previous.filter((id) => !incoming.includes(id));
+      const added = incoming.flatMap((id) => (previous.includes(id) ? [] : (filmSources.find((s) => s.node === id) ?? [])));
+      if (!added.length && !removed.length) continue;
+      const clips = n.data.clips.filter((c) => !c.source || !removed.includes(c.source));
+      const failed=new Set<string>();
+      for (const s of added) {
+        const clip = makeClip(s);
+        const next = [clip, ...(clip.kind === "配音" ? captionsFor(clip) : [])];
+        if (
+          clips.length + next.length > 300 ||
+          (clip.kind === "画面" && clips.reduce((sum, c) => sum + (c.kind === "画面" ? c.length : 0), 0) + clip.length > 120)
+        ) {
+          failed.add(s.node!);
+          toast.error("已达成片上限，请精简后重新连接");
+          continue;
+        }
+        clips.push(...next);
+      }
+      if(failed.size)setEdges(old=>old.filter(e=>e.target!==n.id||!failed.has(e.source)));
+      update(n.id, {
+        clips: sequence(clips),
+        bindings: incoming.filter((id) => !failed.has(id)&&(previous.includes(id) || added.some((s) => s.node === id))),
+      });
+    }
+  }, [nodes, edges, filmSources, update]);
+
+  function openSound(node: string, tool?: SoundTool) {
+    takePlayback();
+    setAssetDrawerOpen(false);
+    setPanel(null);
+    tools(undefined);
+    setMenu(null);
+    setMoreNodes(false);
+    setAudioPanel(prev => ({ node, tool, editing: !tool || (prev?.node === node && prev.editing) }));
+  }
+  function createSound(at?: {x:number; y:number}, origin?:FlowNode) {
+    if (movie || selectLockNode) return;
+    if (nodes.length >= 300) {
+      toast.error("画布已满");
+      return;
+    }
+    const parent = origin ?? group?.[0] ?? (selectedNodes.length === 1 ? selectedNodes[0] : undefined);
+    if (parent?.groupId) setFolded(old => old.filter(id => id !== parent.groupId));
+    const mode = recentSoundMode(library?.me ?? "local");
+    const role = mode === "音色设计" ? "配音" : mode;
+    const data: AudioData = { ...defaultData("audio"), role, length: role === "音效" ? 1.6 : 15,
+      loop: role === "配乐", draft: { mode, forms: [] } };
+    const center = centerOfView();
+    const options = [center, {...center,x:center.x-306}, {...center,x:center.x+306}, ...[parent, ...(group ?? [])].flatMap(n => n ? [
+      {x:n.position.x+(n.measured?.width ?? 250)+56, y:n.position.y},
+      {x:n.position.x-306, y:n.position.y},
+      {x:n.position.x,y:n.position.y+(n.measured?.height ?? 150)+56},
+    ] : [])];
+    const pos = at ? availablePosition(nodes,at,124) : options.map(p => availablePosition(nodes, p, 124)).sort((a,b) =>
+      Math.hypot(a.x-center.x,a.y-center.y) - Math.hypot(b.x-center.x,b.y-center.y))[0]!;
+    const id = addNode("audio", pos, data, parent);
+    openSound(id);
+    const v = rf.getViewport();
+    const x = pos.x*v.zoom+v.x, y = pos.y*v.zoom+v.y;
+    const dx = Math.max(80, Math.min(x,stageSize.w-250*v.zoom-20))-x;
+    const dy = Math.max(80, Math.min(y,stageSize.h-130*v.zoom-64))-y;
+    if (dx || dy) void rf.setViewport({...v,x:v.x+dx,y:v.y+dy},{duration:160});
+    return id;
+  }
+
+  function changeMovie(node: FlowNode & { type: "movie" }, change: Partial<MovieData>, added?: Source) {
+    if (added && added.sound && added.node && !nodes.some(n => n.id === added.node)) {
+      const item: FlowNode = {
+        ...groupOf(node), id: added.node, type: "audio", data: added.sound,
+        position: availablePosition(nodes, {x:node.position.x-314,y:node.position.y}, 124),
+      };
+      setNodes(ns => [...ns, item]);
+    }
+    if (change.bindings) {
+      const before = new Set(node.data.bindings);
+      const after = new Set(change.bindings);
+      setEdges(es => {
+        const kept = es.filter(e => e.target !== node.id || !before.has(e.source) || after.has(e.source));
+        for (const id of after) {
+          if (before.has(id) || kept.some(e=>e.target===node.id && e.source===id)) continue;
+          if (id !== added?.node && !nodes.some(n=>n.id===id && (n.type==="audio"||n.type==="media"))) continue;
+          kept.push(withClass({id:newId("e"),source:id,target:node.id,sourceHandle:"audio",targetHandle:"audio"}));
+        }
+        return kept;
+      });
+    }
+    update(node.id, change);
+  }
+  function film(id: string, mode: FilmMode = "quick", auto = false) {
+    const parent = nodes.find((n) => n.id === id);
+    if (!parent) return;
+    setAssetDrawerOpen(false);
+    setPanel(null);
+    tools(undefined);
+    setMenu(null);
+    setAudioPanel(undefined);
+    takePlayback();
+    let target =
+      parent.type === "movie"
+        ? id
+        : edges.find((e) => e.source === id && nodes.some((n) => n.id === e.target && n.type === "movie"))?.target;
+    if(target && target!==id){
+      const dest=nodes.find(n=>n.id===target);
+      const src=filmSources.find(s=>s.node===id);
+      if(dest?.type==="movie" && src && dest.data.bindings?.includes(id) && !dest.data.clips.some(x=>x.source===id)){
+        const clip=makeClip(src);
+        const list=sequence([...dest.data.clips,clip,...(clip.kind==="配音"?captionsFor(clip):[])]);
+        if(!fitsTimeline(list))return toast.error("已达成片上限，请精简后重新加入");
+        update(target,{clips:list});
+      }
+    }
+    if (!target) {
+      const s = filmSources.find((s) => s.node === id);
+      if (!s) return toast("请等待素材加载完成");
+      const existing = nodes.find(
+        (n) => n.type === "movie" && (n.data.clips.some((c) => c.source === id) || (parent.groupId && n.groupId === parent.groupId)),
+      );
+      if (!existing && nodes.length >= 300) return toast.error("画布已满");
+      target = existing?.id ?? addNode("movie", { x: parent.position.x + 326, y: parent.position.y }, defaultData("movie"), parent);
+      if (existing?.type === "movie" && existing.data.clips.some((c) => c.source === id)) {
+        setMovie({ id: target, mode, auto, source: parent.type==="audio" ? id : undefined });
+        return;
+      }
+      connect({ source: id, target, sourceHandle: s.asset.type, targetHandle: s.asset.type });
+    }
+    if (id !== target) focusNode(target);
+    setMovie({ id: target, mode, auto, source: parent.type==="audio" ? id : undefined });
+  }
+
+  function addExample(items: Source[]) {
+    if (nodes.length > 295 || edges.length > 596) return toast.error("请先腾出 5 个节点和 4 条连线");
+    const groupId = newId("group"),
+      section = "夏日香氛 · 15 秒短片";
+    const y = nodes.length ? Math.max(...nodes.map((n) => n.position.y + (n.measured?.height ?? 400))) + 200 : 0;
+    const id = newId("movie");
+    const [video, ...sounds] = items.map((s, i) => ({ ...s, node: newId(i ? "audio" : "media") }));
+    const input = [video!, ...sounds].map(
+      (s, i) =>
+        ({
+          id: s.node,
+          groupId,
+          section,
+          label: s.name,
+          type: s.sound ? "audio" : "media",
+          data: s.sound ?? { id: s.asset.id },
+          position: { x: i ? 330 : 0, y: y + (i ? i * 139 : 0) },
+        }) as FlowNode,
+    );
+    const clips = spoken.flatMap((text, i) => {
+      const start = i * 5;
+      const shot = {
+        ...makeClip(video!, start),
+        name: ["商品展示", "细节特写", "品牌定格"][i]!,
+        length: 5,
+        offset: (video!.asset.durationMs ?? 0) >= 15000 ? start : 0,
+      };
+      const line = { ...makeClip(sounds[0]!, start), text, offset: start, length: 5 };
+      return [shot, line, ...captionsFor(line)];
+    });
+    clips.push({ ...makeClip(sounds[1]!), length: 15 }, makeClip(sounds[2]!, 5.2));
+    const final: FlowNode = {
+      id,
+      groupId,
+      section,
+      type: "movie",
+      selected: true,
+      position: { x: 695, y: y + 16 },
+      data: { ...defaultData("movie"), clips: sequence(clips), bindings: input.map((s) => s.id) },
+    };
+    record();
+    setActiveGroup("");
+    setAudioPanel(undefined);
+    setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), ...input, final]);
+    setEdges((es) => [
+      ...es,
+      ...input.map((s) => {
+        const port = s.type === "media" ? "video" : "audio";
+        return withClass({ id: newId("e"), source: s.id, target: id, sourceHandle: port, targetHandle: port });
+      }),
+    ]);
+    setTimeout(() => void rf.fitView({ nodes: [...input, final], padding: 0.19, maxZoom: 1, duration: 350 }), 120);
+  }
+
   function useOutput(r: Work) {
     setPreviewing(null);
     if (r.derived) {
@@ -1527,7 +1844,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
 
   const ctx: CanvasContextValue = {
     products,
-    productById,media:derived,
+    productById,media:filmAssets,film,
     templates,
     templateById,
     models,
@@ -1558,10 +1875,11 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
     },
     decorate: (id) => ({
       label: nodes.find((n) => n.id === id)?.label,
+      timelineSource: movie?.mode==="mini"&&filmSources.some(s=>s.node===id),
       choosing: !!selectLockNode,
       eligible: eligible.has(id),
       chosen: references.includes(id),
-      multiple: selectedNodes.length > 1,
+      multiple: !!movie||!!audioPanel||selectedNodes.length > 1,
     }),
     toggleReference,
     attach,
@@ -1605,6 +1923,13 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
   }
   const group = activeGroup ? groups.get(activeGroup) : undefined;
   const selectedNode = selectedNodes.length === 1 && !group && !selectLockNode && !panel ? selectedNodes[0] : null;
+  const sound = selectedNode?.type === "audio" ? selectedNode : undefined;
+  const linkedFilms = sound ? nodes.filter(n => n.type==="movie" && n.data.clips.some(c=>c.source===sound.id && c.kind!=="字幕")) : [];
+  const productFor = (node: FlowNode) => {
+    const list = node.groupId ? groups.get(node.groupId) : undefined;
+    const ids = new Set(list?.flatMap(n => n.type === "product" && n.data.productId ? [n.data.productId] : []));
+    return ids.size === 1 ? [...ids][0] : undefined;
+  };
   const groupIds = group?.map((n) => n.id) ?? [];
   const groupPlan = group ? planRun(nodes, edges, lookups, "changed", groupIds) : null;
   const groupPicks = canvasOutputs.filter((r) => r.groupId === activeGroup && r.picked);
@@ -1618,7 +1943,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
   const directory = nodes.map((n) => {
     const prod = n.type === "product" ? productById.get(n.data.productId ?? "") : null;
     const result = isGen(n) ? outputOf(n.data, tasks) : undefined;
-    const view = n.type==="media"?derived.get(n.data.id):result && canvasOutputs.find((r) => r.id === result.id);
+    const view = n.type==="audio"||n.type==="movie"?derived.get(n.data.versions.at(-1)??""):n.type==="media"?derived.get(n.data.id):result && canvasOutputs.find((r) => r.id === result.id);
     const label = labels.get(n.id)!;
     const task = isGen(n) ? currentTask(n.data, tasks) : undefined;
     const missing =
@@ -1675,7 +2000,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
         groupId: id,
         section: group[0]!.section!.slice(0, 54) + " 副本",
         groupColor: group[0]!.groupColor,
-        data: productId && n.type === "product" ? { productId } : n.type === "image" ? { ref: n.data.ref,binding:n.data.binding&&productId&&productId!==n.data.binding.productId ? {angle:n.data.binding.angle,productId}:n.data.binding } : n.data,
+        data: n.type==="movie"?copyMovie(n.data,ids):productId && n.type === "product" ? { productId } : n.type === "image" ? { ref: n.data.ref,binding:n.data.binding&&productId&&productId!==n.data.binding.productId ? {angle:n.data.binding.angle,productId}:n.data.binding } : n.data,
         position: { x: n.position.x + dx, y: n.position.y },
       } as FlowNode;
     });
@@ -1720,6 +2045,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
   const choosingTool = creative?.tool && !creative.source;
   const eligibleSources = new Set(materials.filter((m) => accepts(creative?.tool, m.kind)).map((m) => m.node));
   function openTools({ tool, source, frameMode }: CreativeState) {
+    setAudioPanel(undefined);setMovie(undefined);
     setAssetDrawerOpen(false);
     setPanel(null);
     setMenu(null);
@@ -1807,7 +2133,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
     }
   },[canvas.id]);
   const overlay = !!(
-    creative ||
+    creative || audioPanel || movie ||
     planDialog ||
     groupAction ||
     compare.length ||
@@ -1962,6 +2288,8 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
           ref={wrapper}
           data-detail={zoomPct < 40 ? "overview" : zoomPct < 80 ? "compact" : "full"}
           data-linking={linking?.port}
+          data-film={movie?.mode}
+          data-sound={audioPanel ? "open" : undefined}
           data-tools={creative ? (choosingTool ? "pick" : creative.tool ? "work" : "list") : undefined}
           onClickCapture={(e) => {
             if (!creative || !(e.target instanceof Element)) return;
@@ -1986,6 +2314,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
             if (selectLockNode || !NODE_KINDS.includes(kind)) return;
             e.preventDefault();
             const at = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+            if (kind === "audio") return createSound({ x: at.x - 120, y: at.y - 20 });
             addNode(kind, { x: at.x - 120, y: at.y - 20 });
           }}
           onDoubleClick={(e) => {
@@ -1996,7 +2325,17 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
           <ReactFlow<FlowNode, Edge>
             multiSelectionKeyCode={["Shift", "Control", "Meta"]}
             onlyRenderVisibleElements={nodes.length > 80}
-            onNodeClick={() => setActiveGroup("")}
+            onNodeClick={(e,n) => {
+              setActiveGroup("");
+              if (n.type !== "audio" || movie || selectLockNode || e.shiftKey || e.ctrlKey || e.metaKey) return;
+              if ((e.target as Element).closest(".fm-sound,.fm-empty") && !n.selected) {
+                setNodes(ns => ns.map(item => ({...item,selected:item.id === n.id})));
+              }
+              if (!n.data.versions.length || (e.target as Element).closest(".fm-empty")) openSound(n.id);
+            }}
+            onNodeDoubleClick={(e,n) => {
+              if (n.type === "audio" && n.data.versions.length && !movie && !selectLockNode && !(e.target as Element).closest("button")) openSound(n.id, "波形");
+            }}
             onSelectionStart={() => setActiveGroup("")}
             nodes={
               choosingTool
@@ -2046,6 +2385,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
             panOnDrag={panMode || creative ? true : [1, 2]}
             selectionOnDrag={!panMode && !creative}
             onPaneClick={() => {
+              setAudioPanel(undefined);
               if (creative) {
                 if (!creative.tool || !creative.source) tools(undefined);
                 return;
@@ -2343,10 +2683,12 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
                     e.dataTransfer.effectAllowed = "copy";
                   }}
                   onClick={() => {
+                    if (kind === "audio") return createSound();
                     tools(undefined);
+                    setAudioPanel(undefined);
                     addNode(kind);
                   }}
-                  aria-label={`添加${NODE_META[kind].label}节点`}
+                  aria-label={kind === "audio" ? "音频创作" : `添加${NODE_META[kind].label}节点`}
                   className="cv-tool"
                 >
                   <NodeIcon size={17} strokeWidth={1.75} />
@@ -2354,6 +2696,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
                 </button>
               );
             })}
+
             <Popover.Root open={moreNodes} onOpenChange={setMoreNodes}>
               <Popover.Trigger
                 className="cv-tool"
@@ -2417,6 +2760,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
                 setPanel(null);
                 tools(undefined);
                 setTab("目录");
+                setAudioPanel(undefined);
                 setAssetDrawerOpen(!assetDrawerOpen || tab !== "目录");
               }}
             >
@@ -2431,6 +2775,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
                 setPanel(null);
                 tools(undefined);
                 setTab("团队资产");
+                setAudioPanel(undefined);
                 setAssetDrawerOpen(!assetDrawerOpen || tab !== "团队资产");
               }}
             >
@@ -2529,7 +2874,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
           </div>
 
           {/* 节点就近悬浮上下文操作台（紧贴所点节点下方，自动夹紧于安全区不越界、不遮挡左工具轨与底控制条） */}
-          {selectedNode && dockPos && !creative && (
+          {selectedNode && !["movie", "audio"].includes(selectedNode.type) && dockPos && !creative && !movie && !audioPanel && (
             <div
               ref={dock}
               style={{ left: dockPos.left, top: dockPos.top, width: dockPos.width }}
@@ -2621,7 +2966,10 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
                         <NodeIcon className="size-3.5 text-fg-2" strokeWidth={1.75} />
                         {menu.from?.handleType === "source"
                           ? ((
-                              { generate: "继续生成", edit: "图片编辑", video: "制作视频", export: "多平台导出" } as Record<string, string>
+                              { generate: "继续生成", edit: "图片编辑", video: "制作视频", export: "多平台导出" } as Record<
+                                string,
+                                string
+                              >
                             )[kind] ?? NODE_META[kind].label)
                           : NODE_META[kind].label}
                       </button>
@@ -2665,6 +3013,73 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
             </div>
           )}
 
+          {movie && currentMovie?.type === "movie" && (
+            <MovieEditor
+              job={{canvas:canvas.id,user:library?.me??"local",target:"movie-"+movie.id}}
+              filmNode={movie.id}
+              filmService={filmService}
+              filmJob={filmJobs.get(movie.id)}
+              refreshFilms={refreshFilms}
+              key={movie.id}
+              title={currentMovie.label || currentMovie.section || labels.get(movie.id)!}
+              mode={movie.mode}
+              auto={movie.auto}
+              data={currentMovie.data}
+              sources={filmSources}
+              assets={filmAssets}
+              close={() => setMovie(undefined)}
+              change={(data, added) => changeMovie(currentMovie, data, added)}
+              exported={(id) => attachFilm(movie.id, id)}
+              save={() => persist(serialized)}
+              open={(mode) => setMovie({ id: movie.id, mode })}
+              products={products}
+              productId={productFor(currentMovie)}
+              focusSource={movie.source}
+              canAttach={(id) => {
+                if (!id && nodes.length >= 300) return "画布已满，音频保留在资产中心";
+                if (edges.length >= 600 && !edges.some(e=>e.source===id && e.target===currentMovie.id)) return "画布连线已满";
+                if (id && wouldCycle(edges, id, currentMovie.id)) return "不能形成循环连线";
+              }}
+              preview={(r) => setPreviewing({ url: r.url, title: "导出成片", items: [r], resultId: r.id })}
+              suspended={!!audioPanel || !!previewing}
+            />
+          )}
+          {sound && !movie && !creative && !assetDrawerOpen && !menu && !previewing && (
+            <SoundDock key={sound.id} node={sound} stage={stageSize} viewport={liveVp} nodes={nodes}
+              films={linkedFilms} asset={filmAssets.get(sound.data.versions.at(-1) ?? "")}
+              tool={audioPanel?.node === sound.id ? audioPanel.tool : undefined}
+              editing={audioPanel?.node === sound.id && !!audioPanel.editing}
+              open={tool => openSound(sound.id, tool)}
+              close={() => setAudioPanel(undefined)}
+              change={patch => update(sound.id, patch)}
+              locate={id => {
+                if (!id) return film(sound.id);
+                setAudioPanel(undefined);
+                takePlayback();
+                setMovie({id,mode:"mini",source:sound.id});
+              }}
+              more={(x,y)=>openNodeMenu(sound.id,x,y)}
+            >
+              {audioPanel?.node === sound.id && audioPanel.editing && (
+                <AudioPanel canvasId={canvas.id} user={library?.me ?? "local"}
+                  initial={sound.data} productId={productFor(sound)}
+                  media={filmAssets} canvasSources={filmSources} products={products} example={addExample}
+                  duration={linkedFilms[0]?.type==="movie" ? linkedFilms[0].data.clips.reduce((sum,c)=>sum+(c.kind==="画面"?c.length:0),0) : undefined}
+                  onDraft={draft => update(sound.id, {draft,role:draft.mode==="音色设计"?"配音":draft.mode})}
+                  hidden={!!audioPanel.tool}
+                  close={() => {
+                    setAudioPanel(undefined);
+                    if (!sound.data.versions.length) setNodes(ns=>ns.map(n=>n.id===sound.id?{...n,selected:false}:n));
+                  }}
+                  save={(data) => {
+                    record();
+                    update(sound.id,{...data,draft:undefined});
+                    setAudioPanel(undefined);
+                  }}
+                />
+              )}
+            </SoundDock>
+          )}
           {creative && (
             <CreativeTools
               key={creative.tool ?? "list"}
@@ -2675,13 +3090,14 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
               models={models}
               close={() => tools(undefined)}
               insert={insertTools}
-              attachMedia={(id,title,m)=>{
-                const src=nodes.find(n=>n.id===m.node);
-                if(nodes.length>=300)return toast.error("画布已满，素材可在资产中心找到");
-                const at=availablePosition(nodes,src?{x:src.position.x+312,y:src.position.y}:centerOfView());
-                const node=addNode("media",at,{id,source:id===m.id?undefined:m.id,node:m.node},src);
-                setNodes(ns=>ns.map(n=>n.id===node?{...n,label:title.slice(0,60)}:n));
-                tools(undefined);focusNode(node);
+              attachMedia={(id, title, m) => {
+                const src = nodes.find((n) => n.id === m.node);
+                if (nodes.length >= 300) return toast.error("画布已满，素材可在资产中心找到");
+                const at = availablePosition(nodes, src ? { x: src.position.x + 312, y: src.position.y } : centerOfView());
+                const node = addNode("media", at, { id, source: id === m.id ? undefined : m.id, node: m.node }, src);
+                setNodes((ns) => ns.map((n) => (n.id === node ? { ...n, label: title.slice(0, 60) } : n)));
+                tools(undefined);
+                focusNode(node);
               }}
               refine={(m, op, step, ref) => {
                 if (m.kind === "video") return;
@@ -2727,7 +3143,9 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
               <button
                 className="cv-primary"
                 disabled={busy || !group.some((n) => isGen(n))}
-                onClick={() => setPlanDialog({ mode: groupPlan.run.length || groupPlan.skipped.length ? "changed" : "all", ids: groupIds })}
+                onClick={() =>
+                  setPlanDialog({ mode: groupPlan.run.length || groupPlan.skipped.length ? "changed" : "all", ids: groupIds })
+                }
               >
                 {groupPlan.run.length || groupPlan.skipped.length
                   ? "运行本组 · " + costOf(groupPlan.run)
@@ -2806,7 +3224,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
             }}
           />
           {/* 空画布引导 */}
-          {nodes.length === 0 && (
+          {nodes.length === 0 && !audioPanel && !movie && (
             <div className="cv-start">
               <h2>从哪里开始创作？</h2>
               <div className="glass">
@@ -2991,7 +3409,8 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
                                 {thumb ? <img loading="lazy" src={thumb} alt="" /> : <Icon size={16} />}
                                 <span className="truncate">{label}</span>
                                 <span className="ml-auto shrink-0 text-[10px] text-fg-3">
-                                  {status || (n.type === "video" ? "▶ " + (duration || n.data.duration + "s") : NODE_META[n.type].label)}
+                                  {status ||
+                                    (n.type === "video" ? "▶ " + (duration || n.data.duration + "s") : NODE_META[n.type].label)}
                                 </span>
                               </button>
                             );
@@ -3011,7 +3430,9 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
           <WorkflowPanel
             graph={scopedGraph}
             canvasId={canvas.id}
-            dependencies={panel.groupId ? scopedGraph.nodes.filter((n) => n.groupId !== panel.groupId).map((n) => labels.get(n.id)!) : []}
+            dependencies={
+              panel.groupId ? scopedGraph.nodes.filter((n) => n.groupId !== panel.groupId).map((n) => labels.get(n.id)!) : []
+            }
             previews={canvasOutputs.filter((r) => !r.history && panel.draft.form.outputs.some((o) => o.node === r.nodeId)).slice(0, 5)}
             lookups={lookups}
             templateById={templateById}
@@ -3194,7 +3615,9 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
                 <button
                   className="cv-primary"
                   onClick={() => {
-                    setEdges((es) => es.map((e) => (downstream.includes(e) ? { ...e, id: newId("e"), source: replacement.nodeId } : e)));
+                    setEdges((es) =>
+                      es.map((e) => (downstream.includes(e) ? { ...e, id: newId("e"), source: replacement.nodeId } : e)),
+                    );
                     setReplacement(undefined);
                   }}
                 >
@@ -3292,9 +3715,7 @@ function Editor({ canvas, products, templates, models, presets, workflow, groupW
           setFolders({});
         }}
         count={exporting?.length ?? 0}
-        videoCount={
-          exporting ? canvasOutputs.filter(r=>r.type!=="image"&&exporting.includes(r.id)).length : 0
-        }
+        videoCount={exporting ? canvasOutputs.filter((r) => r.type !== "image" && exporting.includes(r.id)).length : 0}
         presets={presets}
         onExport={(c) => {
           const f = exportForm.current;

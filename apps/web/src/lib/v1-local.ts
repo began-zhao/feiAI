@@ -1,5 +1,7 @@
 import "server-only";
 import type { Fetch } from "@feiai/mcp/client";
+import * as audio from "@/app/api/v1/audio/route";
+import * as films from "@/app/api/v1/films/route";
 import * as retouch from "@/app/api/v1/batches/retouch/route";
 import * as localImages from "@/app/api/v1/edits/local/route";
 import * as localMedia from "@/app/api/v1/media/local/route";
@@ -23,6 +25,8 @@ type Module = Partial<Record<"GET" | "POST" | "DELETE", Handler>>;
 
 /** 路径 → 路由模块和路径参数。和 app/api/v1 的目录结构一一对应。 */
 const ROUTES: [RegExp, Module, (m: RegExpExecArray) => Record<string, unknown>][] = [
+  [/^\/api\/v1\/audio$/, audio as Module, () => ({})],
+  [/^\/api\/v1\/films$/, films as Module, () => ({})],
   [/^\/api\/v1\/batches\/retouch$/,retouch as Module,()=>({})],
   [/^\/api\/v1\/edits\/local$/,localImages as Module,()=>({})],
   [/^\/api\/v1\/media\/local$/,localMedia as Module,()=>({})],

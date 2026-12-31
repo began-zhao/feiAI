@@ -200,8 +200,9 @@ export async function createTask(
 }
 
 /** 领取一个到期的任务。没有可做的任务时返回 null。没注册本机处理（抠图）的进程不领取本机任务。 */
-export async function claimTask(): Promise<Task | null> {
+export async function claimTask(queue: "generation" | "film" = "generation"): Promise<Task | null> {
   const db = getDb();
+  const scope = queue === "film" ? sql`AND provider = 'film'` : sql`AND provider <> 'film'`;
   const skipLocal = hasLocalProvider() ? sql`` : sql`AND provider <> ${LOCAL_PROVIDER_ID}`;
   const [task] = await db.update(tasks).set({
     status: "running",
@@ -212,6 +213,7 @@ export async function claimTask(): Promise<Task | null> {
       WHERE status IN ('queued', 'running')
         AND run_after <= now()
         AND (locked_at IS NULL OR locked_at < now() - ${sql.raw(`interval '${LOCK_TIMEOUT}'`)})
+        ${scope}
         ${skipLocal}
       ORDER BY priority, run_after
       LIMIT 1
@@ -288,13 +290,13 @@ export async function completeTask(task: Task, files: GeneratedFile[]): Promise<
       id,
       taskId: task.id,
       index: i,
-      type: video ? "video" : "image",
+      type: video ? "video" : f.mime.startsWith("audio/") ? "audio" : "image",
       storageKey: key,
       mime: f.mime,
       width: f.width,
       height: f.height,
       posterKey,
-      durationMs: video ? f.durationMs : undefined,
+      durationMs: video || f.mime.startsWith("audio/") ? f.durationMs : undefined,
     });
   }
   const cost = (task.cost / task.input.count) * Math.min(files.length, task.input.count);
@@ -309,6 +311,17 @@ export async function completeTask(task: Task, files: GeneratedFile[]): Promise<
     return true;
   });
   if (completed) await releaseBlocked({ dependsOn: task.id });
+}
+
+export async function completeTranscript(task: Task, text: string) {
+  await getDb().transaction(async (tx) => {
+    const [done] = await tx
+      .update(tasks)
+      .set({ status: "succeeded", lockedAt: null, finishedAt: new Date() })
+      .where(ownsTask(task))
+      .returning({ id: tasks.id });
+    if (done) await tx.insert(results).values({ taskId: task.id, index: 0, type: "text", text });
+  });
 }
 
 async function refund(tx: DbTx, task: Task, delta: number) {
@@ -437,7 +450,7 @@ export function listTasks(userId: string, limit = 30, opts: { includeAll?: boole
   return listTasksWhere(
     opts.includeAll
       ? eq(tasks.userId, userId)
-      : and(eq(tasks.userId, userId), isNull(tasks.batchId), isNull(tasks.canvasId), sql`${tasks.input}->'mediaEdit' IS NULL`),
+      : and(eq(tasks.userId, userId), isNull(tasks.batchId), isNull(tasks.canvasId), sql`${tasks.input}->'mediaEdit' IS NULL AND ${tasks.input}->'speech' IS NULL`),
     limit,
   );
 }

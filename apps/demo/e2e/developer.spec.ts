@@ -113,6 +113,8 @@ test("MCP 接入：远程地址、本机配置和工具清单", async ({ demo, p
   const origin = new URL(page.url()).origin;
   await expect(page.getByText(`claude mcp add --transport http feiai ${origin}/api/mcp`)).toBeVisible();
   await expect(page.getByText('"FEIAI_URL"')).toBeVisible();
-  await expect(page.getByRole("cell", { name: /generate/ })).toBeVisible();
+  for (const name of ["generate", "list_audio_models", "generate_audio", "render_film"]) {
+    await expect(page.getByRole("cell", { name, exact: true })).toBeVisible();
+  }
   await expect(page.getByRole("cell", { name: /download_file\s*仅本机/ })).toBeVisible();
 });

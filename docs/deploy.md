@@ -26,7 +26,7 @@
 | 镜像 | 内容 |
 |---|---|
 | `ghcr.io/began-zhao/feiai-web` | 网页和接口；也带着初始化脚本（迁移、创建管理员） |
-| `ghcr.io/began-zhao/feiai-worker` | 生成任务和自动抠图 |
+| `ghcr.io/began-zhao/feiai-worker` | 生成任务、自动抠图、音频处理与高清成片 |
 
 标签：`0.4.0` 这样的具体版本、`0.4`（这个小版本的最新补丁）、`latest`（最新正式版）、`edge`（master 分支的最新代码，只有 amd64，不建议生产使用）。
 
@@ -88,6 +88,8 @@ docker compose logs migrate    # 没设 ADMIN_PASSWORD 时，这里有自动生�
 | `CUTOUT_MODEL` | 自动抠图模型：`u2net`、`u2netp`、`birefnet-lite`、`off` |
 | `HF_ENDPOINT` | 抠图模型的下载镜像，国内服务器可以用 `https://hf-mirror.com` |
 | `WORKER_CONCURRENCY` | 每个 Worker 同时执行的任务数，默认 4 |
+| `WORKER_FILM` | v0.6.0 起 Compose 默认开启。每个 Worker 额外串行合成一条高清成片。设为 `off` 可关闭高清队列 |
+| `SPEECH_*` | 可选。未保存后台配音配置时使用。Web 和 Worker 须配置一致，详见[音频模型与队列](audio-film.md) |
 | `VISION_CHAT_URL`、`VISION_API_KEY`、`VISION_MODEL`、`VISION_PRICE` | 可选，仅 Web 使用。接入前核对[采样图外发、报价和素材迁移说明](creative-tools.md) |
 | `MOCK_PROVIDER` | Mock 演示模型：`auto`（还没有真实模型时显示）、`on`、`off` |
 | `TZ` | 时区，默认 `Asia/Shanghai` |
@@ -137,6 +139,8 @@ server {
 ```
 
 ## 升级
+
+升级到 v0.6.0 时先暂停新任务并排空队列。保留原有 `FEIAI_SECRET`，更新部署目录的 Compose 文件，核对新增配置。恢复旧版本前须处理新增音色和成片草稿，详见[升级与回退](audio-film.md#升级与回退)。
 
 ```bash
 cd /opt/feiai

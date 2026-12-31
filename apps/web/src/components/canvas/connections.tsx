@@ -3,11 +3,11 @@ import { useLayoutEffect } from "react";
 import { isMultiInput, MAX_REFS, NODE_PORTS, wouldCycle, type CanvasEdge, type FlowNode, type PortType } from "./graph";
 
 export type LinkStart = { nodeId: string; port: PortType; handleType: "source" | "target" };
-const portNames = { product: "商品", image: "图片", video: "视频", template: "模板", text: "提示词" };
+const portNames = { product: "商品", image: "图片", video: "视频", audio:"音频", template: "模板", text: "提示词" };
 
 export function linkIssue(source: FlowNode, target: FlowNode, port: PortType, edges: CanvasEdge[]) {
   if (source.id === target.id) return "不能连接节点自身";
-  if (NODE_PORTS[source.type].output !== port) return `这个输入需要${portNames[port]}`;
+  if (source.type==="media"?target.type!=="movie"||!["video","audio"].includes(port):NODE_PORTS[source.type].output !== port) return `这个输入需要${portNames[port]}`;
   if (!NODE_PORTS[target.type].inputs.includes(port)) return `此节点不接收${portNames[port]}，请换一个节点`;
   const inputs = edges.filter((e) => e.target === target.id && e.targetHandle === port);
   if (inputs.some((e) => e.source === source.id)) return "这两个节点已连接";

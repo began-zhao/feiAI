@@ -1,3 +1,4 @@
+import { audioSchema, movieSchema } from "./canvas/movie";
 import { z } from "zod";
 import { EXPORT_PRESET_IDS } from "./shared";
 import { LAYOUT_FONTS, MAX_LAYERS, MAX_SIDE, MIN_SIDE } from "./layout/doc";
@@ -259,6 +260,8 @@ const promptText = z.string().max(2000, "提示词最多 2000 字");
 
 /** 按节点类型校验 data，保证存下来和拿去运行的图结构都是对的。多余字段会被丢掉。 */
 const graphNode = z.discriminatedUnion("type", [
+  z.object({...nodeBase,type:z.literal("audio"),data:audioSchema}),
+  z.object({...nodeBase,type:z.literal("movie"),data:movieSchema}),
   z.object({ ...nodeBase, type: z.literal("product"), data: z.object({ productId: uuid.optional() }) }),
   z.object({ ...nodeBase, type: z.literal("template"), data: z.object({ templateId: uuid.optional() }) }),
   z.object({ ...nodeBase, type: z.literal("prompt"), data: z.object({ text: promptText }) }),
@@ -331,8 +334,8 @@ const graphEdge = z.object({
   id: z.string().min(1).max(160),
   source: z.string().min(1).max(64),
   target: z.string().min(1).max(64),
-  sourceHandle: z.enum(["product", "template", "text", "image", "video"]).nullish(),
-  targetHandle: z.enum(["product", "template", "text", "image", "video"]).nullish(),
+  sourceHandle: z.enum(["product", "template", "text", "image", "video", "audio"]).nullish(),
+  targetHandle: z.enum(["product", "template", "text", "image", "video", "audio"]).nullish(),
 });
 
 export const canvasGraphSchema = z.object({
@@ -503,3 +506,24 @@ export const updateLayoutSchema = z
     sample: z.object({ productId: z.uuid().optional(), resultId: z.uuid().optional() }).optional(),
   })
   .refine((v) => v.name !== undefined || v.doc !== undefined || v.sample !== undefined, "没有要更新的内容");
+
+export const audioRequest = z.object({
+  requestId: z.uuid().optional(),
+  canvasId: z.uuid().optional(),
+  role: z.enum(["配音", "配乐", "音效", "字幕"]).default("配音"),
+  pitch: z.number().int().min(-5).max(5).optional(),
+  mood: z.enum(["舒缓", "活泼"]).optional(),
+  seconds: z.number().min(0.5).max(30).optional(),
+  source: z.uuid().optional(),
+  model: z.string(),
+  voice: z.string().max(100),
+  purpose: z.enum(["商品配音", "成片旁白"]).optional(),
+  brand: z.string().max(60).optional(),
+  movie: z.string().min(1).max(128).optional(),
+  clip: z.string().min(1).max(64).optional(),
+  language: z.enum(["Chinese", "English", "Auto"]),
+  text: z.string().trim().min(1).max(600),
+  cost: z.number().int().positive(),
+});
+export const publicAudioRequest = audioRequest.omit({ purpose: true, brand: true, movie: true, clip: true }).strict();
+export const filmRequest = z.object({ canvas: z.uuid(), node: z.string().min(1).max(100) });

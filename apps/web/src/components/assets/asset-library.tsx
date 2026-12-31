@@ -519,7 +519,7 @@ export function AssetLibrary({
             isMasonry ? "" : "aspect-square"
           } ${isWhiteBg ? "studio-stage" : "bg-surface"}`}
         >
-          {a.type==="audio"?<div className="flex h-full items-center justify-center text-sm text-fg-2">♫　原声音频 · {((a.durationMs??0)/1000).toFixed(1)}s</div>:a.type === "video" ? (
+          {a.type==="audio"?<div className="flex h-full items-center justify-center text-sm text-fg-2">♫　{assetTitle(a)} · {((a.durationMs??0)/1000).toFixed(1)}s</div>:a.type === "video" ? (
             <VideoTile
               url={a.url}
               posterUrl={a.posterUrl}

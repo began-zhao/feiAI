@@ -43,7 +43,7 @@ export function TasksScreen({ tasks }: { tasks: TaskView[] }) {
                 <tr key={t.id} className="transition-colors hover:bg-hover">
                   <td className="px-4 py-3 whitespace-nowrap text-fg-3 tabular-nums">{new Date(t.createdAt).toLocaleString("zh-CN")}</td>
                   <td className="px-4 py-3 whitespace-nowrap font-medium text-fg">
-                    {t.edit ? `${TOOL_LABEL.edit} · ${taskLabel(t)}` : (TOOL_LABEL[t.tool] ?? t.tool)}
+                    {t.provider === "film" ? "成片合成" : t.soundRole ? "AI "+t.soundRole : t.provider==="local" && t.tool==="video"? t.model : t.edit ? `${TOOL_LABEL.edit} · ${taskLabel(t)}` : (TOOL_LABEL[t.tool] ?? t.tool)}
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">
                     {t.batchId ? (
@@ -55,7 +55,7 @@ export function TasksScreen({ tasks }: { tasks: TaskView[] }) {
                         画布
                       </Link>
                     ) : (
-                      <span className="text-fg-3">工作台</span>
+                      <span className="text-fg-3">{t.soundRole?"音频创作":t.provider==="local"&&t.tool==="video"?"媒体处理":"工作台"}</span>
                     )}
                   </td>
                   <td className="max-w-[280px] truncate px-4 py-3 text-fg-2">{t.userPrompt ?? "—"}</td>

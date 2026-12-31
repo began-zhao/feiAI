@@ -19,7 +19,7 @@ export const TOOL_LABEL: Record<string, string> = {
   video: "商品视频",
 };
 
-export const assetTitle = (a: AssetView) => a.type==="audio"?"原声音频":a.tool==="video"&&a.provider==="local"?a.model:a.templateName ?? TOOL_LABEL[a.tool] ?? a.tool;
+export const assetTitle = (a: AssetView) => a.type==="audio"?(a.tool==="copy"?"AI 音频":a.provider.startsWith("speech-")?"AI 配音":a.model==="音频导入"?"音频素材":"原声音频"):a.tool==="video"&&a.provider==="local"?a.model:a.templateName ?? TOOL_LABEL[a.tool] ?? a.tool;
 
 export function Lightbox({
   review,
