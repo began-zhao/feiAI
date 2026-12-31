@@ -130,6 +130,9 @@ export function exposableFields(graph: Graph): { node: string; key: FieldKey }[]
 /** 工作流结构本身的问题（和商品、参数值无关）。为空表示可以发布。 */
 export function checkForm(graph: Graph, form: WorkflowForm): string[] {
   const problems: string[] = [];
+  if (graph.nodes.some((n) => n.type === "audio" || n.type === "movie")) {
+    problems.push("工作流暂不支持音频和成片节点。请将图片或视频制作步骤单独编组，再发布该分组。");
+  }
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   if (!graph.nodes.some((n) => n.type === "product")) problems.push("至少要有一个商品节点：批量时它会换成选中的每个商品");
   if (form.outputs.length === 0) problems.push("至少选一个输出：它的结果会进入审核矩阵");
